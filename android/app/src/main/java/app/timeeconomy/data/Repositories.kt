@@ -98,7 +98,7 @@ private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.to
 // ---- repositories -------------------------------------------------------------------------
 
 @Singleton
-class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
+class ConfigRepository @Inject constructor(private val dao: ConfigDao, private val events: EventLog) {
 
     val windows: Flow<List<WindowEntity>> = dao.windows()
 
@@ -119,7 +119,19 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
-    suspend fun save(rules: Rules) = dao.upsert(rules.toEntity())
+    suspend fun save(rules: Rules) {
+        dao.upsert(rules.toEntity())
+        events.log(
+            EventLog.Type.RULES_CHANGED,
+            detail = mapOf(
+                "workMinutes" to rules.workMinutes.toWeekText(),
+                "workMinutesB" to rules.workMinutesB.toWeekText(),
+                "weekAMonday" to rules.weekAMonday?.toString(),
+                "productiveMinutesPerDay" to rules.productiveMinutesPerDay,
+                "weeklyReset" to rules.weeklyReset,
+            ),
+        )
+    }
     suspend fun save(window: WindowEntity) = dao.upsert(window.copy(dirty = true, updatedAt = System.currentTimeMillis()))
     suspend fun deleteGrant(id: String) = dao.deleteGrant(id, System.currentTimeMillis())
     suspend fun deleteWindow(id: String) = dao.deleteWindow(id, System.currentTimeMillis())

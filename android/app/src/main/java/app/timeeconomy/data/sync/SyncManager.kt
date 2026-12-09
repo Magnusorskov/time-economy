@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.core.content.edit
 import app.timeeconomy.data.ActivityEntity
 import app.timeeconomy.data.ConfigDao
+import app.timeeconomy.data.EventDao
+import app.timeeconomy.data.EventEntity
 import app.timeeconomy.data.GrantEntity
 import app.timeeconomy.data.RewardEntity
 import app.timeeconomy.data.RulesEntity
@@ -52,6 +54,7 @@ class SyncManager @Inject constructor(
     private val api: SupabaseApi,
     private val configDao: ConfigDao,
     private val sessionDao: SessionDao,
+    private val eventDao: EventDao,
     private val appScope: CoroutineScope,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -134,6 +137,21 @@ class SyncManager @Inject constructor(
         api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
         val now = System.currentTimeMillis()
         sessions.forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
+
+        // Events only go up; ids make a retried batch harmless. A failure here (e.g. the events
+        // table isn't there yet) must not stop the rest of sync, so it's retried next time.
+        try {
+            while (true) {
+                val events = eventDao.unsynced(500)
+                if (events.isEmpty()) break
+                api.upsert("events", JSONArray(events.map { it.toJson() }))
+                eventDao.markSynced(events.map { it.id }, now)
+                if (events.size < 500) break
+            }
+            eventDao.pruneSynced(now - 30L * 24 * 60 * 60 * 1000)
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't push events; will retry", e)
+        }
     }
 
     // ---- pull -------------------------------------------------------------------------------------
@@ -250,3 +268,8 @@ private fun sessionFrom(o: JSONObject) = SessionEntity(
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
     minutes = o.optInt("minutes"),
 )
+
+private fun EventEntity.toJson() = JSONObject()
+    .put("id", id).put("at", iso(atMillis)).put("type", type).put("subject", subject ?: JSONObject.NULL)
+    .put("detail", runCatching { JSONObject(detail) }.getOrDefault(JSONObject()))
+    .put("device", android.os.Build.MODEL)

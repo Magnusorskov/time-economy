@@ -33,7 +33,10 @@ class ProtectionRepository @Inject constructor(
     @ApplicationContext context: Context,
     private val clock: Clock,
     appScope: CoroutineScope,
+    private val events: EventLog,
 ) {
+    private fun record(action: String) = events.log(EventLog.Type.PROTECTION, detail = mapOf("action" to action))
+
     private val prefs = context.getSharedPreferences("protection", Context.MODE_PRIVATE)
     val emergencyUnlock = EmergencyUnlock()
 
@@ -60,6 +63,7 @@ class ProtectionRepository @Inject constructor(
     fun setPassword(password: String): Boolean {
         if (!canChangeProtection()) return false
         update { it.copy(unlock = emergencyUnlock.setPassword(it.unlock, password)) }
+        record("PASSWORD_SET")
         return true
     }
 
@@ -67,20 +71,35 @@ class ProtectionRepository @Inject constructor(
         if (!strict && !canChangeProtection()) return false
         if (strict && _settings.value.unlock.passwordHash == null) return false
         update { it.copy(strict = strict) }
+        record(if (strict) "STRICT_ON" else "STRICT_OFF")
         return true
     }
 
     fun unlockWithPassword(password: String): Boolean {
-        val next = emergencyUnlock.unlockWithPassword(_settings.value.unlock, password, clock.now()) ?: return false
+        val next = emergencyUnlock.unlockWithPassword(_settings.value.unlock, password, clock.now())
+        if (next == null) {
+            record("UNLOCK_WRONG_PASSWORD")
+            return false
+        }
         update { it.copy(unlock = next) }
+        record("UNLOCK_PASSWORD")
         return true
     }
 
-    fun requestFallback() = update { it.copy(unlock = emergencyUnlock.requestFallback(it.unlock, clock.now())) }
+    fun requestFallback() {
+        update { it.copy(unlock = emergencyUnlock.requestFallback(it.unlock, clock.now())) }
+        record("FALLBACK_REQUESTED")
+    }
 
-    fun cancelFallback() = update { it.copy(unlock = emergencyUnlock.cancelFallback(it.unlock)) }
+    fun cancelFallback() {
+        update { it.copy(unlock = emergencyUnlock.cancelFallback(it.unlock)) }
+        record("FALLBACK_CANCELLED")
+    }
 
-    fun relock() = update { it.copy(unlock = emergencyUnlock.relock(it.unlock)) }
+    fun relock() {
+        update { it.copy(unlock = emergencyUnlock.relock(it.unlock)) }
+        record("RELOCKED")
+    }
 
     private fun update(change: (ProtectionSettings) -> ProtectionSettings) {
         val next = change(_settings.value)
