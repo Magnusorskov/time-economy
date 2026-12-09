@@ -372,8 +372,9 @@ public struct Economy: Sendable {
         if let cap = inFocus.map({ f, occ in
             Millis(f.capMinutes) * minuteMillis - (state.focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
         }).min() { room = min(room, cap - have) }
-        // Before the day is unlocked, a break only lets you buy what fits in it.
-        if locked, inFocus.isEmpty, let b = onBreak { room = min(room, b.end - t - bought) }
+        // No cap by the break's end: a break can be ended early, which must not undo a purchase
+        // made during it. Time left over stays bought (and is refunded at sleep).
+        _ = (locked, onBreak)
         return (max(0, room) / minuteMillis) * minuteMillis
     }
 

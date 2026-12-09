@@ -397,8 +397,8 @@ class Economy(
         nextBlackoutStart(t)?.let { bed -> room = minOf(room, Duration.between(t, bed).toMillis() - bought) }
         inFocus.minOfOrNull { (f, occ) -> f.capMinutes * MINUTE - (state.focusUsed[FocusKey(f.id, occ.start)] ?: 0) }
             ?.let { cap -> room = minOf(room, cap - have) }
-        // Before the day is unlocked, a break only lets you buy what fits in it.
-        if (locked && inFocus.isEmpty() && onBreak != null) room = minOf(room, Duration.between(t, onBreak.end).toMillis() - bought)
+        // No cap by the break's end: a break can be ended early, which must not undo a purchase
+        // made during it. Time left over stays bought (and is refunded at sleep).
         return (room.coerceAtLeast(0) / MINUTE) * MINUTE
     }
 
