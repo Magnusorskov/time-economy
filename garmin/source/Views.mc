@@ -41,7 +41,7 @@ class MainView extends WatchUi.View {
 
         var act = Snapshot.active();
         if (act != null) {
-            var reward = "REWARD".equals(act["kind"]);
+            var reward = "REWARD".equals(act["kind"] as Object?);
             dc.setColor(reward ? Graphics.COLOR_ORANGE : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h * 0.56, Graphics.FONT_SMALL, act["name"] as String, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
             var t = act["stop"] != null

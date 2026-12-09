@@ -16,3 +16,6 @@ xcuserdata/
 DerivedData/
 # Env
 .env
+
+# Connect IQ build output
+garmin/bin/

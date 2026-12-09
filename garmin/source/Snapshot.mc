@@ -12,7 +12,7 @@ module Snapshot {
     }
 
     function save(snap as Dictionary) as Void {
-        Application.Storage.setValue("snap", snap);
+        Application.Storage.setValue("snap", snap as Dictionary<Application.Storage.KeyType, Application.Storage.ValueType>);
     }
 
     function now() as Number {

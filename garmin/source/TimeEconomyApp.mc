@@ -10,14 +10,16 @@ class TimeEconomyApp extends Application.AppBase {
         AppBase.initialize();
     }
 
+    // onStart also runs when only the glance is loaded, where PhoneLink isn't available,
+    // so the phone link is started from getInitialView instead.
     function onStart(state as Dictionary?) as Void {
-        PhoneLink.start();
     }
 
     function onStop(state as Dictionary?) as Void {
     }
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
+        PhoneLink.start();
         var view = new MainView();
         return [view, new MainDelegate(view)];
     }
