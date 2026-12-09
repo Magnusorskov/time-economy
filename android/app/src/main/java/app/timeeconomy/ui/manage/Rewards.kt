@@ -207,7 +207,7 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     value = form.cost, onValueChange = { change(form.copy(cost = it)) },
                     label = { Text("Costs points per minute") }, isError = state.costError != null, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    supportingText = state.costError?.let { e -> { Text(e) } },
+                    supportingText = { state.costError?.let { Text(it) } },
                 )
                 OutlinedTextField(
                     value = form.packages, onValueChange = { change(form.copy(packages = it)) },
@@ -217,7 +217,7 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                 OutlinedTextField(
                     value = form.domains, onValueChange = { change(form.copy(domains = it)) },
                     label = { Text("Websites") }, minLines = 2, isError = state.domainError != null,
-                    placeholder = { Text("youtube.com") }, supportingText = state.domainError?.let { e -> { Text(e) } },
+                    placeholder = { Text("youtube.com") }, supportingText = { state.domainError?.let { Text(it) } },
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Hard block", Modifier.weight(1f))

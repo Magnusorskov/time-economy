@@ -266,7 +266,7 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                         label = { Text("Reward cap (min)") }, singleLine = true,
                         isError = state.capError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = state.capError?.let { e -> { Text(e) } },
+                        supportingText = { state.capError?.let { Text(it) } },
                     )
                 }
             }
