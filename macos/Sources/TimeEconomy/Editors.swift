@@ -88,7 +88,7 @@ struct SettingsView: View {
             Section {
                 ForEach(c.windows) { w in
                     let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    row(w.type == .BLACKOUT ? "Sleep" : "Work break",
+                    row(w.type == .BLACKOUT ? "Sleep" : "Fixed break",
                         w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
                         symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
@@ -372,14 +372,18 @@ private struct WindowEditor: View {
     }
 
     var body: some View {
-        EditorFrame(title: original == nil ? "New schedule" : "Edit schedule", canSave: valid, onSave: save,
+        EditorFrame(title: original == nil ? "New sleep schedule" : "Edit schedule", canSave: valid, onSave: save,
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
-            Picker("Type", selection: $type) {
-                Text("Sleep").tag(WindowType.BLACKOUT)
-                Text("Work break").tag(WindowType.FOCUS)
+            // New schedules are sleep only, as on the phone: the work break is a button now
+            // (Unlock rules). Older fixed break windows can still be edited or deleted.
+            if original?.type == .FOCUS {
+                Picker("Type", selection: $type) {
+                    Text("Sleep").tag(WindowType.BLACKOUT)
+                    Text("Fixed break").tag(WindowType.FOCUS)
+                }
             }
-            TextField("Starts (HH:MM)", text: $start)
-            TextField("Ends (HH:MM)", text: $end)
+            TextField(type == .BLACKOUT ? "Bedtime (HH:MM)" : "Starts (HH:MM)", text: $start)
+            TextField(type == .BLACKOUT ? "Wake up (HH:MM)" : "Ends (HH:MM)", text: $end)
             LabeledContent("Starts on") { DayPicker(days: $days) }
             if type == .FOCUS { TextField("Max minutes of rewards", text: $cap) }
         }
