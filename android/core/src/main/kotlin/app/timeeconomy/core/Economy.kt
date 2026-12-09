@@ -129,7 +129,24 @@ sealed interface Gate {
  * The economy rules. Pure and deterministic: the same config, sessions and clock always give
  * the same balances, so replaying a synced log on any device produces identical results.
  */
-class Economy(val config: Config, val zone: ZoneId) {
+/** The settings as they were from [since] until the next version (rule 16). */
+data class ConfigVersion(val since: Instant, val config: Config)
+
+/**
+ * @param history earlier settings, oldest first. Finished sessions and purchases are settled with
+ *   the settings in force when they started, so a later edit never rewrites the past (rule 16).
+ *   Empty = [config] has always applied.
+ */
+class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVersion> = emptyList()) {
+
+    private val past = HashMap<Config, Economy>()
+
+    /** The economy with the settings in force at [t]. */
+    private fun at(t: Instant): Economy {
+        val version = history.lastOrNull { !it.since.isAfter(t) } ?: return this
+        if (version.config == config) return this
+        return past.getOrPut(version.config) { Economy(version.config, zone) }
+    }
 
     fun dayOf(t: Instant): LocalDate = t.atZone(zone).toLocalDate()
 
@@ -165,7 +182,9 @@ class Economy(val config: Config, val zone: ZoneId) {
         var active: ActiveStatus? = null
 
         for (s in normalized) {
-            state = rollWeek(state, dayOf(s.start))
+            // Finished sessions use the settings of their time; the running one uses today's.
+            val e = if (s.end == null) this else at(s.start)
+            state = e.rollWeek(state, dayOf(s.start))
             if (s.end == null) {
                 val (projected, _) = settle(s, now.plus(HORIZON), state)
                 val (soFar, after) = settle(s, now, state)
@@ -177,7 +196,7 @@ class Economy(val config: Config, val zone: ZoneId) {
                 )
                 state = after
             } else {
-                val (settlement, after) = settle(s, s.end, state)
+                val (settlement, after) = e.settle(s, s.end, state)
                 settlements += settlement
                 state = after
             }

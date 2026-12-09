@@ -305,9 +305,9 @@ interface EventDao {
 @Database(
     entities = [
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
-        SessionEntity::class, RulesEntity::class, EventEntity::class,
+        SessionEntity::class, RulesEntity::class, EventEntity::class, ConfigVersionEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -315,6 +315,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun configDao(): ConfigDao
     abstract fun sessionDao(): SessionDao
     abstract fun eventDao(): EventDao
+    abstract fun configVersionDao(): ConfigVersionDao
 
     companion object {
         /** v2: sync bookkeeping (dirty/updatedAt) and soft deletes for grants and windows. */
@@ -336,6 +337,12 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS config_versions (sinceMillis INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(sinceMillis))")
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

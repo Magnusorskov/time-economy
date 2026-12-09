@@ -189,4 +189,27 @@ class PrepaidTest {
         val precise = Session("p", SessionKind.REWARD, youtube.id, at("2026-12-07T12:01").plusNanos(777), null)
         e.settle(precise, now, snap.state)
     }
+
+    @Test
+    fun `a bedtime added later doesn't undo an earlier purchase`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(18, 0), LocalTime.of(23, 0)))))
+        val e = Economy(withBed, ZONE, listOf(ConfigVersion(Instant.EPOCH, config), ConfigVersion(at("2026-12-07T18:53"), withBed)))
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T12:00"), buy("b", youtube, "2026-12-07T18:48", 15)),
+            at("2026-12-07T18:55"),
+        )
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+        assertEquals((180 - 45) * P, snap.points)
+    }
+
+    @Test
+    fun `a new rate only counts from when it was changed`() {
+        val double = config.copy(activities = listOf(coding.copy(earn = PointRate(2000))))
+        val e = Economy(double, ZONE, listOf(ConfigVersion(Instant.EPOCH, config), ConfigVersion(at("2026-12-07T12:00"), double)))
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), earn("c", "2026-12-07T13:00", "2026-12-07T14:00")),
+            at("2026-12-07T15:00"),
+        )
+        assertEquals((60 + 120) * P, snap.points)
+    }
 }

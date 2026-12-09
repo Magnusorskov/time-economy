@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 
 interface Clock {
@@ -230,6 +232,7 @@ class EconomyRepository @Inject constructor(
     sessionRepository: SessionRepository,
     private val clock: Clock,
     appScope: CoroutineScope,
+    configHistory: ConfigHistory,
 ) {
     private val ticker: Flow<Instant> = flow {
         while (true) {
@@ -240,8 +243,11 @@ class EconomyRepository @Inject constructor(
 
     data class Live(val economy: Economy, val snapshot: Snapshot)
 
-    val live: StateFlow<Live?> = combine(configRepository.config, sessionRepository.sessions, ticker) { c, s, now ->
-        val economy = Economy(c, clock.zone())
+    /** The settings, recorded in [ConfigHistory] whenever they change. */
+    private val config = configRepository.config.distinctUntilChanged().onEach { configHistory.record(it) }
+
+    val live: StateFlow<Live?> = combine(config, configHistory.versions, sessionRepository.sessions, ticker) { c, history, s, now ->
+        val economy = Economy(c, clock.zone(), history)
         Live(economy, economy.snapshot(s, now))
     }.stateIn(appScope, SharingStarted.Eagerly, null)
 }
