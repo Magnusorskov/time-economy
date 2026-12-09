@@ -13,7 +13,8 @@ public enum WebBlocker {
         if let a = snap.active, a.session.kind == .REWARD, a.session.targetId == browsingRewardId, !a.expired(snap.now) {
             return []
         }
-        if economy.config.reward(browsingRewardId).map({ !$0.archived }) == true,
+        if economy.config.rules.prepaid,
+           economy.config.reward(browsingRewardId).map({ !$0.archived }) == true,
            economy.spendable(browsingRewardId, snap) > 0 {
             return []
         }
