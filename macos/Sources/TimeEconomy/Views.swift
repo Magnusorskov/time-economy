@@ -120,7 +120,7 @@ private struct Row: View {
         HStack(spacing: 10) {
             IconBadge(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.callout.weight(.medium))
+                Text(title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

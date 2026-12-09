@@ -187,11 +187,11 @@ final class AppModel: ObservableObject {
             blockedPanel.hide()
             return
         case .blackout(let endsAt):
-            info = BlockedInfo(host: host, title: "Sleep time", message: "Sites open again at \(formatTime(endsAt)).", buyOptions: [], cost: cost)
+            info = BlockedInfo(host: host, title: "Sleep", message: "Sites open again at \(formatTime(endsAt)).", buyOptions: [], cost: cost)
         case .focusCapReached:
-            info = BlockedInfo(host: host, title: "Break limit reached", message: "You've used all the time this break allows.", buyOptions: [], cost: cost)
+            info = BlockedInfo(host: host, title: "Break used up", message: "You've used all the time this break allows.", buyOptions: [], cost: cost)
         case .locked:
-            info = BlockedInfo(host: host, title: "Locked for now", message: "Do today's work first, or start your break.", buyOptions: [], cost: cost)
+            info = BlockedInfo(host: host, title: "Not yet", message: "Do today's work first, or start your break.", buyOptions: [], cost: cost)
         case .zeroBalance:
             info = BlockedInfo(host: host, title: "Out of points", message: "You have \(formatPoints(snapshot.points)). Start an activity from the menu bar to earn more.", buyOptions: [], cost: cost)
         case .needsPurchase:
