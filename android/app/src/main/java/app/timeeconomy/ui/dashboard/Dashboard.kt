@@ -9,8 +9,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import app.timeeconomy.data.ConfigRepository
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Stop
@@ -163,6 +178,9 @@ sealed class DashboardEvent {
     data class OpenBuy(val rewardId: String) : DashboardEvent()
     data class Buy(val rewardId: String, val minutes: Int) : DashboardEvent()
     data object DismissBuy : DashboardEvent()
+    /** New order after a long-press drag on the Today page (same order as in Settings). */
+    data class ReorderActivities(val ids: List<String>) : DashboardEvent()
+    data class ReorderRewards(val ids: List<String>) : DashboardEvent()
 }
 
 sealed class DashboardNavIntent {
@@ -175,6 +193,7 @@ sealed class DashboardNavIntent {
 class DashboardViewModel @Inject constructor(
     economyRepository: EconomyRepository,
     private val controller: SessionController,
+    private val configRepository: ConfigRepository,
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -252,6 +271,8 @@ class DashboardViewModel @Inject constructor(
                 buying.value = null
                 if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy"
             }
+            is DashboardEvent.ReorderActivities -> viewModelScope.launch { configRepository.reorderActivityIds(event.ids) }
+            is DashboardEvent.ReorderRewards -> viewModelScope.launch { configRepository.reorderRewardIds(event.ids) }
         }
     }
 }
@@ -277,20 +298,41 @@ fun DashboardScreenContent(
 ) {
     ScreenResourceNotNull(resource = state.data) { data ->
         val colors = MaterialTheme.colorScheme
-        val listState = rememberLazyListState()
+        val listState = rememberLazyGridState()
+        val haptic = LocalHapticFeedback.current
+        // Local order while dragging; reset whenever the saved order changes.
+        val actIds = data.activities.map { it.id }
+        val rewIds = data.rewards.map { it.reward.id }
+        var actOrder by remember(actIds) { mutableStateOf(actIds) }
+        var rewOrder by remember(rewIds) { mutableStateOf(rewIds) }
+        val activities = actOrder.mapNotNull { id -> data.activities.firstOrNull { it.id == id } }
+        val rewards = rewOrder.mapNotNull { id -> data.rewards.firstOrNull { it.reward.id == id } }
+        val reorder = rememberReorderableLazyGridState(listState) { from, to ->
+            val a = from.key as? String ?: return@rememberReorderableLazyGridState
+            val b = to.key as? String ?: return@rememberReorderableLazyGridState
+            // Tiles only move within their own section.
+            when {
+                a.startsWith(ACT) && b.startsWith(ACT) -> actOrder = actOrder.moved(a.removePrefix(ACT), b.removePrefix(ACT))
+                a.startsWith(REW) && b.startsWith(REW) -> rewOrder = rewOrder.moved(a.removePrefix(REW), b.removePrefix(REW))
+                else -> return@rememberReorderableLazyGridState
+            }
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
         // The hero's tint runs behind the status bar; once scrolled, a scrim keeps text from
         // sliding under the clock.
         val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
         Box {
-        LazyColumn(
-            Modifier.fillMaxWidth(),
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxWidth(),
             state = listState,
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Hero(data, onStop = { onEvent(DashboardEvent.Stop) }) }
+            full { Hero(data, onStop = { onEvent(DashboardEvent.Stop) }) }
             state.message?.let { msg ->
-                item {
+                full {
                     AppCard(ScreenPadding, color = colors.errorContainer) {
                         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(msg, Modifier.weight(1f), color = colors.onErrorContainer)
@@ -299,11 +341,11 @@ fun DashboardScreenContent(
                     }
                 }
             }
-            item { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
+            full { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
-                item { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
+                full { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
-            items(data.focus) { f ->
+            items(data.focus, span = { GridItemSpan(maxLineSpan) }) { f ->
                 Notice(
                     Icons.Default.WorkOutline,
                     "Break until ${f.endsAt.format(TIME)} · ${formatMinutes(f.remainingMillis)} left",
@@ -312,16 +354,16 @@ fun DashboardScreenContent(
                 )
             }
 
-            item { SectionHeader("Earn", null) }
+            full { SectionHeader("Earn", null) }
             if (data.activities.isEmpty()) {
-                item {
+                full {
                     AppCard(ScreenPadding) {
                         CardRow("Add an activity", null, Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
                     }
                 }
             }
-            items(data.activities.chunked(2)) { pair ->
-                TileRow(pair) { a ->
+            itemsIndexed(activities, key = { _, a -> ACT + a.id }) { i, a ->
+                ReorderableItem(reorder, key = ACT + a.id) { dragging ->
                     val running = data.active?.kind == SessionKind.ACTIVITY && data.active.name == a.name
                     Tile(
                         name = a.name,
@@ -332,11 +374,16 @@ fun DashboardScreenContent(
                         tint = tintFor(a.style, colors.earn),
                         enabled = !running,
                         onClick = { onEvent(DashboardEvent.AskStart(a.id)) },
+                        lifted = dragging,
+                        modifier = Modifier.tilePadding(i).longPressDraggableHandle(
+                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragStopped = { onEvent(DashboardEvent.ReorderActivities(actOrder)) },
+                        ),
                     )
                 }
             }
 
-            item {
+            full {
                 SectionHeader(
                     "Spend",
                     when {
@@ -345,8 +392,9 @@ fun DashboardScreenContent(
                     },
                 )
             }
-            items(data.rewards.chunked(2)) { pair ->
-                TileRow(pair) { r ->
+            val reserveBadge = rewards.any { it.creditMillis + it.grantMillis > 0 }
+            itemsIndexed(rewards, key = { _, r -> REW + r.reward.id }) { i, r ->
+                ReorderableItem(reorder, key = REW + r.reward.id) { dragging ->
                     Tile(
                         name = r.reward.name,
                         detail = rewardDetail(r, data),
@@ -358,6 +406,12 @@ fun DashboardScreenContent(
                         enabled = r.canStart || r.canBuy,
                         onClick = { onEvent(DashboardEvent.OpenBuy(r.reward.id)) },
                         badge = (r.creditMillis + r.grantMillis).takeIf { it > 0 }?.let { formatMinutes(it) },
+                        reserveBadge = reserveBadge,
+                        lifted = dragging,
+                        modifier = Modifier.tilePadding(i).longPressDraggableHandle(
+                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragStopped = { onEvent(DashboardEvent.ReorderRewards(rewOrder)) },
+                        ),
                     )
                 }
             }
@@ -398,6 +452,24 @@ private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScre
     else -> "Not enough points"
 }
 
+private const val ACT = "a:"
+private const val REW = "r:"
+
+/** Moves [from] to where [to] is. */
+private fun List<String>.moved(from: String, to: String): List<String> {
+    val i = indexOf(from); val j = indexOf(to)
+    if (i < 0 || j < 0) return this
+    return toMutableList().apply { add(j, removeAt(i)) }
+}
+
+/** Tiles sit in two columns; keep the screen margin on the outer side only. */
+private fun Modifier.tilePadding(index: Int) =
+    if (index % 2 == 0) padding(start = 20.dp) else padding(end = 20.dp)
+
+/** A grid item that spans both columns. */
+private fun LazyGridScope.full(content: @Composable LazyGridItemScope.() -> Unit) =
+    item(span = { GridItemSpan(maxLineSpan) }, content = content)
+
 @Composable
 private fun SectionHeader(title: String, trailing: String?) {
     Row(
@@ -409,8 +481,7 @@ private fun SectionHeader(title: String, trailing: String?) {
     }
 }
 
-@Composable
-private fun <T> TileRow(items: List<T>, tile: @Composable (T) -> Unit) {
+@Composable (T) -> Unit) {
     Row(ScreenPadding.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { Box(Modifier.weight(1f).fillMaxHeight()) { tile(it) } }
         if (items.size == 1) Spacer(Modifier.weight(1f))
@@ -431,14 +502,21 @@ private fun Tile(
     badge: String? = null,
     /** Show this installed app's own icon instead of [icon]. */
     appPackage: String? = null,
+    /** Keep the badge line even without a badge, so tiles in a row line up. */
+    reserveBadge: Boolean = false,
+    /** Picked up by a long-press drag. */
+    lifted: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val appIcon = rememberAppIcon(appPackage)
+    val lift by animateDpAsState(if (lifted) 10.dp else 0.dp, label = "lift")
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxSize().alpha(if (enabled) 1f else 0.5f),
+        shadowElevation = lift,
+        modifier = modifier.fillMaxWidth().scale(if (lifted) 1.04f else 1f).alpha(if (enabled || lifted) 1f else 0.5f),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -447,8 +525,8 @@ private fun Tile(
                 RateChip(rate, earning)
             }
             Column {
-                if (badge != null) {
-                    Text(badge, style = MaterialTheme.typography.headlineSmall, color = tint)
+                if (badge != null || reserveBadge) {
+                    Text(badge ?: " ", style = MaterialTheme.typography.headlineSmall, color = tint)
                 }
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -10,8 +10,6 @@ import app.timeeconomy.data.InstalledApps
 import app.timeeconomy.data.InstalledApp
 import app.timeeconomy.parseWholeRate
 import app.timeeconomy.core.Style
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.height
@@ -62,6 +60,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.ui.common.AddFab
 import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.ReorderableCard
+import app.timeeconomy.ui.common.DragHint
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.ListHint
 import app.timeeconomy.ui.common.RateChip
@@ -103,8 +103,6 @@ private fun String.toEntries(): Set<String> =
 data class RewardsScreenState(
     val data: Resource<Data> = Resource.loading(),
     val form: RewardsForm? = null,
-    /** Reward whose long-press menu is open. */
-    val menuFor: String? = null,
     val confirmDelete: Reward? = null,
     /** Installed apps, while the app picker is open (null = closed). */
     val picker: List<InstalledApp>? = null,
@@ -130,8 +128,8 @@ sealed class RewardsEvent {
     data class FormChanged(val form: RewardsForm) : RewardsEvent()
     data object Save : RewardsEvent()
     data object Dismiss : RewardsEvent()
-    data class OpenMenu(val id: String) : RewardsEvent()
-    data class Move(val reward: Reward, val by: Int) : RewardsEvent()
+    /** Dragged from one place in the list to another. */
+    data class Move(val from: Int, val to: Int) : RewardsEvent()
     data class AskDelete(val reward: Reward) : RewardsEvent()
     data object ConfirmDelete : RewardsEvent()
     data object OpenPicker : RewardsEvent()
@@ -150,7 +148,6 @@ class RewardsViewModel @Inject constructor(
     private val installedApps: InstalledApps,
 ) : ViewModel() {
     private val form = MutableStateFlow<RewardsForm?>(null)
-    private val menuFor = MutableStateFlow<String?>(null)
     private val confirmDelete = MutableStateFlow<Reward?>(null)
     private val apps = MutableStateFlow<List<InstalledApp>>(emptyList())
     private val pickerOpen = MutableStateFlow(false)
@@ -160,16 +157,15 @@ class RewardsViewModel @Inject constructor(
         viewModelScope.launch { apps.value = installedApps.launchable() }
     }
 
-    private val ui = combine(form, menuFor, confirmDelete, pickerOpen, pickerQuery) { f, m, d, open, q -> arrayOf(f, m, d, open, q) }
+    private val ui = combine(form, confirmDelete, pickerOpen, pickerQuery) { f, d, open, q -> arrayOf(f, d, open, q) }
 
     val state: StateFlow<RewardsScreenState> = combine(repo.config, ui, apps) { config, u, installed ->
         RewardsScreenState(
             data = Resource.success(RewardsScreenState.Data(config.rewards.filter { !it.archived })),
             form = u[0] as RewardsForm?,
-            menuFor = u[1] as String?,
-            confirmDelete = u[2] as Reward?,
-            picker = if (u[3] as Boolean) installed else null,
-            pickerQuery = u[4] as String,
+            confirmDelete = u[1] as Reward?,
+            picker = if (u[2] as Boolean) installed else null,
+            pickerQuery = u[3] as String,
             appNames = installed.associate { it.packageName to it.label },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RewardsScreenState())
@@ -186,7 +182,6 @@ class RewardsViewModel @Inject constructor(
             is RewardsEvent.FormChanged -> form.value = event.form
             RewardsEvent.Dismiss -> {
                 form.value = null
-                menuFor.value = null
                 confirmDelete.value = null
             }
             RewardsEvent.Save -> {
@@ -210,18 +205,14 @@ class RewardsViewModel @Inject constructor(
                     form.value = null
                 }
             }
-            is RewardsEvent.OpenMenu -> menuFor.value = event.id
             is RewardsEvent.Move -> {
-                menuFor.value = null
                 val list = state.value.data.data?.rewards ?: return
-                val i = list.indexOfFirst { it.id == event.reward.id }
-                val j = i + event.by
-                if (i < 0 || j !in list.indices) return
-                val reordered = list.toMutableList().apply { add(j, removeAt(i)) }
+                if (event.from !in list.indices || event.to !in list.indices) return
+                val reordered = list.toMutableList().apply { add(event.to, removeAt(event.from)) }
                 viewModelScope.launch { repo.reorderRewards(reordered) }
             }
             is RewardsEvent.AskDelete -> {
-                menuFor.value = null
+                form.value = null
                 if (event.reward.id != BROWSING_REWARD_ID) confirmDelete.value = event.reward
             }
             RewardsEvent.ConfirmDelete -> {
@@ -264,41 +255,32 @@ fun RewardsScreenContent(
             val colors = MaterialTheme.colorScheme
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
                 item {
-                    AppCard(ScreenPadding) {
-                        data.rewards.forEachIndexed { i, r ->
-                            if (i > 0) RowDivider()
-                            val detail = if (r.id == BROWSING_REWARD_ID) {
-                                if (r.domains.isEmpty()) "No sites blocked yet" else r.domains.sorted().joinToString()
-                            } else {
-                                val names = r.packages.map { state.appNames[it] ?: it }.sorted()
-                                listOfNotNull(
-                                    names.joinToString().ifEmpty { "No apps" },
-                                    "not blocked".takeIf { !r.hardBlock },
-                                ).joinToString(" · ")
-                            }
-                            Box {
-                                CardRow(
-                                    title = r.name,
-                                    subtitle = detail,
-                                    icon = iconFor(r.style, r.name, isReward = true),
-                                    tint = tintFor(r.style, colors.spend),
-                                    appPackage = r.packages.sorted().firstOrNull()?.takeIf { r.style.icon == null },
-                                    onClick = { onEvent(RewardsEvent.Edit(r)) },
-                                    onLongClick = { onEvent(RewardsEvent.OpenMenu(r.id)) },
-                                ) { RateChip(r.cost.milliPerMinute, earning = false) }
-                                DropdownMenu(expanded = state.menuFor == r.id, onDismissRequest = { onEvent(RewardsEvent.Dismiss) }) {
-                                    if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { onEvent(RewardsEvent.Move(r, -1)) })
-                                    if (i < data.rewards.lastIndex) {
-                                        DropdownMenuItem(text = { Text("Move down") }, onClick = { onEvent(RewardsEvent.Move(r, 1)) })
-                                    }
-                                    if (r.id != BROWSING_REWARD_ID) {
-                                        DropdownMenuItem(text = { Text("Delete") }, onClick = { onEvent(RewardsEvent.AskDelete(r)) })
-                                    }
-                                }
-                            }
+                    ReorderableCard(
+                        items = data.rewards,
+                        key = { it.id },
+                        onMove = { from, to -> onEvent(RewardsEvent.Move(from, to)) },
+                    ) { r, handle ->
+                        val detail = if (r.id == BROWSING_REWARD_ID) {
+                            if (r.domains.isEmpty()) "No sites blocked yet" else r.domains.sorted().joinToString()
+                        } else {
+                            val names = r.packages.map { state.appNames[it] ?: it }.sorted()
+                            listOfNotNull(
+                                names.joinToString().ifEmpty { "No apps" },
+                                "not blocked".takeIf { !r.hardBlock },
+                            ).joinToString(" · ")
                         }
+                        CardRow(
+                            title = r.name,
+                            subtitle = detail,
+                            icon = iconFor(r.style, r.name, isReward = true),
+                            tint = tintFor(r.style, colors.spend),
+                            appPackage = r.packages.sorted().firstOrNull()?.takeIf { r.style.icon == null },
+                            onClick = { onEvent(RewardsEvent.Edit(r)) },
+                            modifier = handle,
+                        ) { RateChip(r.cost.milliPerMinute, earning = false) }
                     }
                 }
+                item { DragHint() }
             }
         }
     }
@@ -367,6 +349,13 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     defaultTint = MaterialTheme.colorScheme.spend,
                     onIcon = { change(form.copy(icon = it)) }, onColor = { change(form.copy(color = it)) },
                 )
+                // Browsing is built in and can't be deleted.
+                val existing = state.data.data?.rewards?.firstOrNull { it.id == form.id }
+                if (existing != null && existing.id != BROWSING_REWARD_ID) {
+                    TextButton(onClick = { onEvent(RewardsEvent.AskDelete(existing)) }) {
+                        Text("Delete reward", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         },
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(RewardsEvent.Save) }) { Text("Save") } },

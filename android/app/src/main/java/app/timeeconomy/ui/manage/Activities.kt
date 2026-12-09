@@ -5,8 +5,6 @@ import app.timeeconomy.ui.common.iconFor
 import app.timeeconomy.ui.common.StylePicker
 import app.timeeconomy.parseWholeRate
 import app.timeeconomy.core.Style
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
@@ -52,6 +50,8 @@ import app.timeeconomy.ui.common.BackTopBar
 import androidx.compose.foundation.layout.PaddingValues
 import app.timeeconomy.ui.common.AddFab
 import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.ReorderableCard
+import app.timeeconomy.ui.common.DragHint
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.ListHint
 import app.timeeconomy.ui.common.RateChip
@@ -88,8 +88,6 @@ data class ActivitiesScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Non-null while the edit dialog is open. */
     val form: ActivitiesForm? = null,
-    /** Activity whose long-press menu is open. */
-    val menuFor: String? = null,
     /** Activity waiting for "delete?" confirmation. */
     val confirmDelete: Activity? = null,
 ) {
@@ -107,8 +105,8 @@ sealed class ActivitiesEvent {
     data class FormChanged(val form: ActivitiesForm) : ActivitiesEvent()
     data object Save : ActivitiesEvent()
     data object Dismiss : ActivitiesEvent()
-    data class OpenMenu(val id: String) : ActivitiesEvent()
-    data class Move(val activity: Activity, val by: Int) : ActivitiesEvent()
+    /** Dragged from one place in the list to another. */
+    data class Move(val from: Int, val to: Int) : ActivitiesEvent()
     data class AskDelete(val activity: Activity) : ActivitiesEvent()
     data object ConfirmDelete : ActivitiesEvent()
 }
@@ -120,15 +118,13 @@ sealed class ActivitiesNavIntent {
 @HiltViewModel
 class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository) : ViewModel() {
     private val form = MutableStateFlow<ActivitiesForm?>(null)
-    private val menuFor = MutableStateFlow<String?>(null)
     private val confirmDelete = MutableStateFlow<Activity?>(null)
 
-    val state: StateFlow<ActivitiesScreenState> = combine(repo.config, form, menuFor, confirmDelete) { config, f, menu, del ->
+    val state: StateFlow<ActivitiesScreenState> = combine(repo.config, form, confirmDelete) { config, f, del ->
         ActivitiesScreenState(
             // Deleted activities are kept (past sessions still count) but not shown.
             data = Resource.success(ActivitiesScreenState.Data(config.activities.filter { !it.archived })),
             form = f,
-            menuFor = menu,
             confirmDelete = del,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivitiesScreenState())
@@ -145,7 +141,6 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
             is ActivitiesEvent.FormChanged -> form.update { event.form }
             ActivitiesEvent.Dismiss -> {
                 form.value = null
-                menuFor.value = null
                 confirmDelete.value = null
             }
             ActivitiesEvent.Save -> {
@@ -165,18 +160,13 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
                     form.value = null
                 }
             }
-            is ActivitiesEvent.OpenMenu -> menuFor.value = event.id
             is ActivitiesEvent.Move -> {
-                menuFor.value = null
                 val list = state.value.data.data?.activities ?: return
-                val i = list.indexOfFirst { it.id == event.activity.id }
-                val j = i + event.by
-                if (i < 0 || j !in list.indices) return
-                val reordered = list.toMutableList().apply { add(j, removeAt(i)) }
+                if (event.from !in list.indices || event.to !in list.indices) return
+                val reordered = list.toMutableList().apply { add(event.to, removeAt(event.from)) }
                 viewModelScope.launch { repo.reorderActivities(reordered) }
             }
             is ActivitiesEvent.AskDelete -> {
-                menuFor.value = null
                 form.value = null
                 if (!event.activity.work) confirmDelete.value = event.activity
             }
@@ -214,29 +204,22 @@ fun ActivitiesScreenContent(
             val colors = MaterialTheme.colorScheme
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
                 item {
-                    AppCard(ScreenPadding) {
-                        data.activities.forEachIndexed { i, a ->
-                            if (i > 0) RowDivider()
-                            Box {
-                                CardRow(
-                                    title = a.name,
-                                    subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Not productive",
-                                    icon = iconFor(a.style, a.name, isReward = false, work = a.work),
-                                    tint = tintFor(a.style, colors.earn),
-                                    onClick = { onEvent(ActivitiesEvent.Edit(a)) },
-                                    onLongClick = { onEvent(ActivitiesEvent.OpenMenu(a.id)) },
-                                ) { RateChip(a.earn.milliPerMinute, earning = true) }
-                                DropdownMenu(expanded = state.menuFor == a.id, onDismissRequest = { onEvent(ActivitiesEvent.Dismiss) }) {
-                                    if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { onEvent(ActivitiesEvent.Move(a, -1)) })
-                                    if (i < data.activities.lastIndex) {
-                                        DropdownMenuItem(text = { Text("Move down") }, onClick = { onEvent(ActivitiesEvent.Move(a, 1)) })
-                                    }
-                                    if (!a.work) DropdownMenuItem(text = { Text("Delete") }, onClick = { onEvent(ActivitiesEvent.AskDelete(a)) })
-                                }
-                            }
-                        }
+                    ReorderableCard(
+                        items = data.activities,
+                        key = { it.id },
+                        onMove = { from, to -> onEvent(ActivitiesEvent.Move(from, to)) },
+                    ) { a, handle ->
+                        CardRow(
+                            title = a.name,
+                            subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Not productive",
+                            icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                            tint = tintFor(a.style, colors.earn),
+                            onClick = { onEvent(ActivitiesEvent.Edit(a)) },
+                            modifier = handle,
+                        ) { RateChip(a.earn.milliPerMinute, earning = true) }
                     }
                 }
+                item { DragHint() }
             }
         }
     }
@@ -284,6 +267,13 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
                     defaultTint = MaterialTheme.colorScheme.earn,
                     onIcon = { change(form.copy(icon = it)) }, onColor = { change(form.copy(color = it)) },
                 )
+                // Work is built in and can't be deleted.
+                val existing = state.data.data?.activities?.firstOrNull { it.id == form.id }
+                if (existing != null && !existing.work) {
+                    TextButton(onClick = { onEvent(ActivitiesEvent.AskDelete(existing)) }) {
+                        Text("Delete activity", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         },
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(ActivitiesEvent.Save) }) { Text("Save") } },

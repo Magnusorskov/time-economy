@@ -111,11 +111,12 @@ fun CardRow(
     onLongClick: (() -> Unit)? = null,
     /** Show this installed app's own icon instead of [icon]. */
     appPackage: String? = null,
+    modifier: Modifier = Modifier,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val appIcon = rememberAppIcon(appPackage)
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .then(
                 if (onClick != null || onLongClick != null) {
