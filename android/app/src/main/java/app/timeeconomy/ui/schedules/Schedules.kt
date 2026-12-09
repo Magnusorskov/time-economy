@@ -218,7 +218,7 @@ fun SchedulesScreenContent(
                         CardRow("Add blackout", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
-                item { SectionTitle("Focus windows") }
+                item { SectionTitle("Work breaks") }
                 item {
                     AppCard(ScreenPadding) {
                         data.focus.forEachIndexed { i, w ->
@@ -232,7 +232,7 @@ fun SchedulesScreenContent(
                             ) { Pill("max ${w.capMinutes} min", colors.night) }
                         }
                         if (data.focus.isNotEmpty()) RowDivider()
-                        CardRow("Add focus window", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
+                        CardRow("Add work break", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
                     }
                 }
             }
@@ -251,13 +251,18 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Blackout") })
-                    FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Focus cap") })
+                    FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(form.start, { change(form.copy(start = it)) }, Modifier.weight(1f), label = { Text("Start") }, singleLine = true)
                     OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text("End") }, singleLine = true)
                 }
                 state.timeError?.let { Text(it) }
+                val s = parseMinute(form.start)
+                val e = parseMinute(form.end)
+                if (s != null && e != null && e < s) {
+                    Text("Ends next day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 DayPicker(form.days) { d -> change(form.copy(days = if (d in form.days) form.days - d else form.days + d)) }
                 state.daysError?.let { Text(it) }
                 if (form.type == WindowType.FOCUS) {

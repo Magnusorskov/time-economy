@@ -87,7 +87,7 @@ struct SettingsView: View {
             Section {
                 ForEach(c.windows) { w in
                     let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Focus window",
+                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Work break",
                         w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
                         symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
@@ -330,7 +330,7 @@ private struct WindowEditor: View {
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
             Picker("Type", selection: $type) {
                 Text("Sleep blackout").tag(WindowType.BLACKOUT)
-                Text("Focus window").tag(WindowType.FOCUS)
+                Text("Work break").tag(WindowType.FOCUS)
             }
             TextField("Starts (HH:MM)", text: $start)
             TextField("Ends (HH:MM)", text: $end)
@@ -411,8 +411,8 @@ private struct RulesEditor: View {
                 ForEach(0..<7, id: \.self) { i in
                     GridRow {
                         Text(weekdayNames[i])
-                        TextField("0", text: $weekA[i]).frame(width: 70)
-                        if alternating { TextField("0", text: $weekB[i]).frame(width: 70) }
+                        TextField("0:00", text: $weekA[i]).frame(width: 70)
+                        if alternating { TextField("0:00", text: $weekB[i]).frame(width: 70) }
                     }
                 }
                 GridRow {

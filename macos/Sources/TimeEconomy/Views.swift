@@ -65,7 +65,7 @@ struct MenuContent: View {
                     let left = model.timeLeft(r.id)
                     let options = model.buyOptions(r.id)
                     let isBrowsing = r.id == browsingRewardId
-                    let subtitle = left > 0 ? "\(formatMinutes(left)) left"
+                    let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
                         : options.isEmpty ? "Locked" : "Buy time"
                     Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,

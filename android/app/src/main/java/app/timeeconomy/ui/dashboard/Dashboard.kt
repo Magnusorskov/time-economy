@@ -557,6 +557,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                     buildList {
                         if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
                         add(formatPoints(points))
+                        add("only counts while open")
                     }.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,

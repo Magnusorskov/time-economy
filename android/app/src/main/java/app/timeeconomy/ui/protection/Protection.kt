@@ -254,11 +254,15 @@ fun ProtectionScreenContent(
                 AppCard(ScreenPadding) {
                     CardRow(
                         "Guard the blocker",
-                        null,
+                        if (!data.passwordSet && !data.strict) "Set a password first" else null,
                         Icons.Default.Shield,
                         colors.night,
                     ) {
-                        Switch(checked = data.strict, onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) })
+                        Switch(
+                            checked = data.strict,
+                            enabled = data.strict || data.passwordSet,
+                            onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) },
+                        )
                     }
                 }
 
