@@ -213,7 +213,7 @@ private struct ActivityEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(rate, min: isWork ? 0 : 1) != nil, onSave: save,
                     onDelete: original == nil || isWork ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Points per minute (whole number)", text: $rate)
+            TextField("Earns per minute", text: $rate)
             if !isWork { Toggle("Productive", isOn: $productive) }
         }
         .onAppear {
@@ -267,7 +267,7 @@ private struct RewardEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(cost) != nil, onSave: save,
                     onDelete: original == nil || isBrowsing ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Costs points per minute (whole number)", text: $cost)
+            TextField("Cost per minute", text: $cost)
             if isBrowsing {
                 Section {
                     ForEach(sites, id: \.self) { site in
@@ -286,9 +286,6 @@ private struct RewardEditor: View {
                     }
                 } header: {
                     Text("Blocked websites")
-                } footer: {
-                    Text("Browsing time unlocks all of them. A site also blocks its subdomains in Chrome and Safari.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 Toggle("Hard block", isOn: $hardBlock)
@@ -339,8 +336,8 @@ private struct GrantEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (Int(minutes) ?? 0) > 0 && !rewardIds.isEmpty,
                     onSave: save, onDelete: original.map { g in { model.store.deleteGrant(g.id); model.configChanged() } }) {
             TextField("Name", text: $name)
-            TextField("Free minutes per day", text: $minutes)
-            Section("For these rewards") {
+            TextField("Minutes per day", text: $minutes)
+            Section("Rewards that can use it") {
                 ForEach(rewards.filter { !$0.archived }) { r in
                     Toggle(r.name, isOn: Binding(get: { rewardIds.contains(r.id) },
                                                  set: { if $0 { rewardIds.insert(r.id) } else { rewardIds.remove(r.id) } }))
@@ -476,7 +473,7 @@ private struct RulesEditor: View {
             if workOn { workFields }
             Toggle("Productive time", isOn: $productiveOn).font(.headline)
             if productiveOn { TextField("Minutes per day", text: $productive) }
-            Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
+            Toggle("Reset points every Monday", isOn: $weeklyReset)
             HStack {
                 Spacer()
                 Button("Save rules") {

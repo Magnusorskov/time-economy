@@ -73,7 +73,7 @@ private struct BlockedCard: View {
                     .background(Circle().fill(theme.spend.opacity(0.15)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(info.title).font(.headline)
-                    Text("\(info.host) is blocked by Time Economy, your internet is fine.")
+                    Text("\(info.host) is blocked by Time Economy. Your internet is fine.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
