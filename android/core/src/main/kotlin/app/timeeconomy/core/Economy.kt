@@ -74,17 +74,19 @@ data class FocusStatus(val focus: FocusWindow, val occurrence: Interval, val rem
 
 /** Progress toward today's unlock: work first (on work days), then productive time. */
 data class UnlockStatus(
+    /** Work logged today. */
     val workMillis: Long,
+    /** Work still needed today: today's hours minus extra work from earlier days this week. */
     val workNeededMillis: Long,
-    val weekWorkMillis: Long,
-    val weekNeededMillis: Long,
-    val workDay: Boolean,
+    /** Today's hours as set in the rules. */
+    val dayTargetMillis: Long,
     val productiveMillis: Long,
     val productiveNeededMillis: Long,
 ) {
-    /** True when the week's work target is already met, so today needs no work. */
-    val weekMet: Boolean get() = weekNeededMillis > 0 && weekWorkMillis >= weekNeededMillis
-    val workMet: Boolean get() = !workDay || workMillis >= workNeededMillis || weekMet
+    val workDay: Boolean get() = dayTargetMillis > 0
+    /** Today's work is already covered by extra work earlier in the week. */
+    val coveredByEarlierWork: Boolean get() = workDay && workNeededMillis <= 0
+    val workMet: Boolean get() = workMillis >= workNeededMillis
     val productiveMet: Boolean get() = productiveMillis >= productiveNeededMillis
     val unlocked: Boolean get() = workMet && productiveMet
     val workLeftMillis: Long get() = if (workMet) 0 else workNeededMillis - workMillis
@@ -242,14 +244,18 @@ class Economy(val config: Config, val zone: ZoneId) {
     /** Work and productive progress for [day] given the replayed [state]. */
     fun unlockStatus(day: LocalDate, state: LedgerState): UnlockStatus {
         val rules = config.rules
-        val monday = mondayOf(day)
-        val weekWork = state.workByDay.filterKeys { !it.isBefore(monday) && !it.isAfter(day) }.values.sum()
+        // Extra work earlier this week (net of any shortfall) lowers today's need (rule 12).
+        var surplus = 0L
+        var d = mondayOf(day)
+        while (d.isBefore(day)) {
+            surplus += (state.workByDay[d] ?: 0) - rules.workMinutesOn(d) * MINUTE
+            d = d.plusDays(1)
+        }
+        val target = rules.workMinutesOn(day) * MINUTE
         return UnlockStatus(
             workMillis = state.workByDay[day] ?: 0,
-            workNeededMillis = rules.workMinutesPerDay * MINUTE,
-            weekWorkMillis = weekWork,
-            weekNeededMillis = rules.workMinutesPerWeek * MINUTE,
-            workDay = day.dayOfWeek in rules.workDays,
+            workNeededMillis = (target - surplus.coerceAtLeast(0)).coerceAtLeast(0),
+            dayTargetMillis = target,
             productiveMillis = state.productiveByDay[day] ?: 0,
             productiveNeededMillis = rules.productiveMinutesPerDay * MINUTE,
         )

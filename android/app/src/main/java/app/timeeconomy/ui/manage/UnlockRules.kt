@@ -3,6 +3,8 @@ package app.timeeconomy.ui.manage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +45,7 @@ import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
@@ -53,47 +56,77 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Hours are typed as text so "7.5" works; the rules store minutes. */
+/** Hours per weekday are typed as text ("6:18" or "6.3"); the rules store minutes. Index 0 = Monday. */
 data class UnlockRulesForm(
-    val workHoursPerDay: String = "",
-    val workHoursPerWeek: String = "",
-    val workDays: Set<DayOfWeek> = emptySet(),
+    val weekA: List<String> = List(7) { "" },
+    val weekB: List<String> = List(7) { "" },
+    val alternating: Boolean = false,
+    val thisWeekIsB: Boolean = false,
     val productiveMinutes: String = "",
     val weeklyReset: Boolean = false,
 ) {
     companion object {
-        fun from(r: Rules) = UnlockRulesForm(
-            workHoursPerDay = hours(r.workMinutesPerDay),
-            workHoursPerWeek = hours(r.workMinutesPerWeek),
-            workDays = r.workDays,
+        fun from(r: Rules, today: LocalDate) = UnlockRulesForm(
+            weekA = DayOfWeek.entries.map { formatHours(r.workMinutes[it] ?: 0) },
+            weekB = DayOfWeek.entries.map { formatHours(r.workMinutesB[it] ?: 0) },
+            alternating = r.weekAMonday != null,
+            thisWeekIsB = r.isWeekB(today),
             productiveMinutes = r.productiveMinutesPerDay.toString(),
             weeklyReset = r.weeklyReset,
         )
-
-        private fun hours(minutes: Int) = (minutes / 60.0).toBigDecimal().stripTrailingZeros().toPlainString()
     }
 }
 
-private fun String.hoursToMinutes(): Int? =
-    trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..168.0 }?.let { Math.round(it * 60).toInt() }
+/** 378 -> "6:18"; 0 -> "". */
+fun formatHours(minutes: Int): String = if (minutes <= 0) "" else "%d:%02d".format(minutes / 60, minutes % 60)
+
+/** "6:18" or "6.3" (hours) -> minutes; blank = 0; null when it can't be read. */
+fun parseHours(text: String): Int? {
+    val t = text.trim()
+    if (t.isEmpty()) return 0
+    val parts = t.split(":")
+    if (parts.size == 2) {
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        return if (h in 0..24 && m in 0..59) h * 60 + m else null
+    }
+    return t.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..24.0 }?.let { Math.round(it * 60).toInt() }
+}
+
+private fun List<String>.toWeek(): Map<DayOfWeek, Int>? {
+    val minutes = map { parseHours(it) ?: return null }
+    return DayOfWeek.entries.zip(minutes).filter { it.second > 0 }.toMap()
+}
 
 data class UnlockRulesScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Null until the user edits something; then it holds the edited values. */
     val form: UnlockRulesForm? = null,
 ) {
-    data class Data(val saved: Rules)
+    data class Data(val saved: Rules, val today: LocalDate)
 
-    val shown: UnlockRulesForm? get() = form ?: data.data?.saved?.let(UnlockRulesForm::from)
+    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today) }
+
+    /** Total minutes of a week as typed, or null if a day can't be read. */
+    fun total(week: List<String>): Int? = week.toWeek()?.values?.sum()
 
     val parsed: Rules?
         get() {
             val f = shown ?: return null
-            return Rules(
-                workMinutesPerDay = f.workHoursPerDay.hoursToMinutes() ?: return null,
-                workMinutesPerWeek = f.workHoursPerWeek.hoursToMinutes() ?: return null,
-                workDays = f.workDays,
-                productiveMinutesPerDay = f.productiveMinutes.trim().toIntOrNull()?.takeIf { it in 0..1440 } ?: return null,
+            val d = data.data ?: return null
+            val productive = f.productiveMinutes.trim().toIntOrNull()?.takeIf { it in 0..1440 } ?: return null
+            val weekA = f.weekA.toWeek() ?: return null
+            val anchor = if (!f.alternating) null else {
+                val monday = d.today.with(DayOfWeek.MONDAY)
+                // Keep the saved anchor when it already gives this week the chosen letter.
+                d.saved.weekAMonday?.takeIf { d.saved.isWeekB(d.today) == f.thisWeekIsB }
+                    ?: if (f.thisWeekIsB) monday.plusWeeks(1) else monday
+            }
+            return d.saved.copy(
+                workMinutes = weekA,
+                weekAMonday = anchor,
+                workMinutesB = if (f.alternating) f.weekB.toWeek() ?: return null else d.saved.workMinutesB,
+                productiveMinutesPerDay = productive,
                 weeklyReset = f.weeklyReset,
             )
         }
@@ -115,7 +148,7 @@ class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepositor
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
 
     val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form) { rules, f ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules)), f)
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
@@ -163,26 +196,41 @@ fun UnlockRulesScreenContent(
                             IconBadge(Icons.Default.Work, colors.earn)
                             Text("Work", style = MaterialTheme.typography.titleMedium)
                         }
-                        OutlinedTextField(
-                            value = form.workHoursPerDay, onValueChange = { change(form.copy(workHoursPerDay = it)) },
-                            label = { Text("Hours per work day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            supportingText = { Text("Logged with activities marked as work. 0 = no work needed") },
+                        Text(
+                            "Hours per day, logged with activities marked as work. Type 6:18 or 6.3. " +
+                                "Extra work counts toward later days of the same week.",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                         )
-                        OutlinedTextField(
-                            value = form.workHoursPerWeek, onValueChange = { change(form.copy(workHoursPerWeek = it)) },
-                            label = { Text("Hours per week") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            supportingText = { Text("Once reached (Mon–Sun), the daily need is skipped. 0 = off") },
-                        )
-                        Text("Work days", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            DayOfWeek.entries.forEach { d ->
-                                FilterChip(
-                                    selected = d in form.workDays,
-                                    onClick = { change(form.copy(workDays = if (d in form.workDays) form.workDays - d else form.workDays + d)) },
-                                    label = { Text(d.getDisplayName(TextStyle.NARROW, Locale.getDefault())) },
-                                )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Alternating weeks (A/B)", Modifier.weight(1f))
+                            Switch(checked = form.alternating, onCheckedChange = { change(form.copy(alternating = it)) })
+                        }
+                        if (form.alternating) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("This week is", Modifier.weight(1f))
+                                FilterChip(selected = !form.thisWeekIsB, onClick = { change(form.copy(thisWeekIsB = false)) }, label = { Text("Week A") })
+                                FilterChip(selected = form.thisWeekIsB, onClick = { change(form.copy(thisWeekIsB = true)) }, label = { Text("Week B") })
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(48.dp))
+                            Text(if (form.alternating) "Week A" else "Every week", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            if (form.alternating) Text("Week B", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        }
+                        DayOfWeek.entries.forEachIndexed { i, d ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(d.getDisplayName(TextStyle.SHORT, Locale.getDefault()), Modifier.width(48.dp))
+                                HoursField(form.weekA[i], Modifier.weight(1f)) { v -> change(form.copy(weekA = form.weekA.toMutableList().also { it[i] = v })) }
+                                if (form.alternating) {
+                                    HoursField(form.weekB[i], Modifier.weight(1f)) { v -> change(form.copy(weekB = form.weekB.toMutableList().also { it[i] = v })) }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Week", Modifier.width(48.dp), style = MaterialTheme.typography.labelLarge)
+                            Text(state.total(form.weekA)?.let(::formatHours)?.ifEmpty { "0:00" } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            if (form.alternating) {
+                                Text(state.total(form.weekB)?.let(::formatHours)?.ifEmpty { "0:00" } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -215,4 +263,13 @@ fun UnlockRulesScreenContent(
             }
         }
     }
+}
+
+@Composable
+private fun HoursField(value: String, modifier: Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, singleLine = true, modifier = modifier,
+        placeholder = { Text("0:00") }, isError = parseHours(value) == null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    )
 }

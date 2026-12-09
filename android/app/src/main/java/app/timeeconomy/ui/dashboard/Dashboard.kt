@@ -484,7 +484,7 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () ->
 @Composable
 private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val showWork = u.workDay && u.workNeededMillis > 0
+    val showWork = u.workDay
     val showProductive = u.productiveNeededMillis > 0
     if (!showWork && !showProductive) return
     AppCard(ScreenPadding) {
@@ -494,7 +494,7 @@ private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
                 Ring(
                     label = "Work",
                     detail = when {
-                        u.weekMet -> "Week done"
+                        u.coveredByEarlierWork -> "Covered"
                         done -> "Done"
                         else -> "${formatMinutes(u.workLeftMillis)} left"
                     },

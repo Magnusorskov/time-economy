@@ -301,7 +301,7 @@ class EconomyTest {
     }
 
     private val work = Activity("work", "Work", PointRate(500), work = true)
-    private val rules = Rules(workMinutesPerDay = 450, workMinutesPerWeek = 2220, productiveMinutesPerDay = 30)
+    private val rules = Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30)
     private val gated = base.copy(
         rules = rules,
         activities = listOf(coding, study, work),
@@ -326,7 +326,7 @@ class EconomyTest {
 
     @Test
     fun `work activities don't count as productive time`() {
-        val e = Economy(gated.copy(rules = rules.copy(workMinutesPerDay = 0)), ZONE)
+        val e = Economy(gated.copy(rules = rules.copy(workMinutes = emptyMap())), ZONE)
         val snap = e.snapshot(listOf(activity("w", work, "2026-12-07T17:00", "2026-12-07T18:00")), at("2026-12-07T18:00"))
         assertEquals(0, snap.unlock.productiveMillis)
         assertIs<Gate.Locked>(e.gate(youtube.id, snap))
@@ -345,20 +345,55 @@ class EconomyTest {
     }
 
     @Test
-    fun `a week's work target skips the daily work need`() {
+    fun `extra work earlier in the week counts toward later days`() {
         val e = Economy(gated, ZONE)
-        // Mon-Thu: 9.25 h a day = 37 h by Thursday evening.
+        // Mon-Thu: 9.375 h a day = 37.5 h by Thursday evening, the whole week's 5 x 7.5 h.
         val week = (7..10).map { d ->
-            activity("w$d", work, "2026-12-%02dT07:00".format(d), "2026-12-%02dT16:15".format(d))
+            activity("w$d", work, "2026-12-%02dT07:00".format(d), "2026-12-%02dT16:22:30".format(d))
         }
         val friday = week + activity("c", coding, "2026-12-11T09:00", "2026-12-11T09:30")
         val snap = e.snapshot(friday, at("2026-12-11T17:00"))
-        assertTrue(snap.unlock.weekMet)
+        assertTrue(snap.unlock.coveredByEarlierWork)
         assertTrue(snap.unlock.unlocked)
+
+        // Mon-Wed: 3 x 1 h 52.5 m extra leaves Thursday needing only 1 h 52.5 m.
+        val thursday = e.snapshot(week.take(3), at("2026-12-10T07:00"))
+        assertEquals(450 * MIN - 3 * 112_500 * 60, thursday.unlock.workNeededMillis)
+        assertEquals(450 * MIN, thursday.unlock.dayTargetMillis)
 
         // Next Monday the week starts over.
         val monday = e.snapshot(friday, at("2026-12-14T17:00"))
         assertTrue(!monday.unlock.workMet)
+    }
+
+    @Test
+    fun `each weekday has its own work hours, and a short day doesn't raise the next`() {
+        val uneven = rules.copy(workMinutes = mapOf(DayOfWeek.MONDAY to 408, DayOfWeek.TUESDAY to 535))
+        val e = Economy(gated.copy(rules = uneven), ZONE)
+        val monday = e.snapshot(listOf(activity("w", work, "2026-12-07T08:00", "2026-12-07T13:00")), at("2026-12-07T13:00"))
+        assertEquals(408 * MIN, monday.unlock.workNeededMillis)
+        assertTrue(!monday.unlock.workMet)
+        val tuesday = e.snapshot(listOf(activity("w", work, "2026-12-07T08:00", "2026-12-07T13:00")), at("2026-12-08T09:00"))
+        assertEquals(535 * MIN, tuesday.unlock.workNeededMillis)
+        val wednesday = e.snapshot(emptyList(), at("2026-12-09T09:00"))
+        assertTrue(!wednesday.unlock.workDay)
+        assertTrue(wednesday.unlock.workMet)
+        assertEquals(943, uneven.workMinutesInWeek(weekB = false))
+    }
+
+    @Test
+    fun `alternating weeks use their own hours`() {
+        val ab = rules.copy(
+            workMinutes = mapOf(DayOfWeek.TUESDAY to 468),
+            workMinutesB = mapOf(DayOfWeek.TUESDAY to 505),
+            weekAMonday = LocalDate.parse("2026-12-14"),
+        )
+        val e = Economy(gated.copy(rules = ab), ZONE)
+        assertEquals(505 * MIN, e.snapshot(emptyList(), at("2026-12-08T09:00")).unlock.workNeededMillis) // B
+        assertEquals(468 * MIN, e.snapshot(emptyList(), at("2026-12-15T09:00")).unlock.workNeededMillis) // A
+        assertEquals(505 * MIN, e.snapshot(emptyList(), at("2026-12-22T09:00")).unlock.workNeededMillis) // B
+        assertEquals(468 * MIN, e.snapshot(emptyList(), at("2027-01-12T09:00")).unlock.workNeededMillis) // A, across New Year
+        assertEquals(0, e.snapshot(emptyList(), at("2026-12-16T09:00")).unlock.workNeededMillis)
     }
 
     @Test

@@ -156,13 +156,13 @@ private struct UnlockRings: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let showWork = unlock.workDay && unlock.workNeededMillis > 0
+        let showWork = unlock.workDay
         let showProductive = unlock.productiveNeededMillis > 0
         if showWork || showProductive {
             HStack(spacing: 12) {
                 if showWork {
                     item("Work",
-                         unlock.weekMet ? "Week done" : unlock.workMet ? "Done" : "\(formatMinutes(unlock.workLeftMillis)) left",
+                         unlock.coveredByEarlierWork ? "Covered" : unlock.workMet ? "Done" : "\(formatMinutes(unlock.workLeftMillis)) left",
                          unlock.workMet ? 1 : Double(unlock.workMillis) / Double(unlock.workNeededMillis))
                 }
                 if showProductive {

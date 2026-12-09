@@ -60,16 +60,19 @@ public struct FocusStatus: Sendable {
 }
 
 public struct UnlockStatus: Hashable, Sendable {
+    /// Work logged today.
     public var workMillis: Millis
+    /// Work still needed today: today's hours minus extra work from earlier days this week.
     public var workNeededMillis: Millis
-    public var weekWorkMillis: Millis
-    public var weekNeededMillis: Millis
-    public var workDay: Bool
+    /// Today's hours as set in the rules.
+    public var dayTargetMillis: Millis
     public var productiveMillis: Millis
     public var productiveNeededMillis: Millis
 
-    public var weekMet: Bool { weekNeededMillis > 0 && weekWorkMillis >= weekNeededMillis }
-    public var workMet: Bool { !workDay || workMillis >= workNeededMillis || weekMet }
+    public var workDay: Bool { dayTargetMillis > 0 }
+    /// Today's work is already covered by extra work earlier in the week.
+    public var coveredByEarlierWork: Bool { workDay && workNeededMillis <= 0 }
+    public var workMet: Bool { workMillis >= workNeededMillis }
     public var productiveMet: Bool { productiveMillis >= productiveNeededMillis }
     public var unlocked: Bool { workMet && productiveMet }
     public var workLeftMillis: Millis { workMet ? 0 : workNeededMillis - workMillis }
@@ -127,6 +130,8 @@ public struct Economy: Sendable {
     private func startOfDay(_ d: Day) -> Date {
         calendar.date(from: DateComponents(year: d.year, month: d.month, day: d.day))!
     }
+
+    public func addingDays(_ d: Day, _ n: Int) -> Day { addDays(d, n) }
 
     private func addDays(_ d: Day, _ n: Int) -> Day {
         let date = calendar.date(byAdding: .day, value: n, to: startOfDay(d))!
@@ -285,14 +290,33 @@ public struct Economy: Sendable {
 
     public func unlockStatus(_ day: Day, _ state: LedgerState) -> UnlockStatus {
         let r = config.rules
-        let monday = mondayOf(day)
-        let week = state.workByDay.filter { $0.key >= monday && $0.key <= day }.values.reduce(0, +)
+        // Extra work earlier this week (net of any shortfall) lowers today's need (rule 12).
+        var surplus: Millis = 0
+        var d = mondayOf(day)
+        while d < day {
+            surplus += (state.workByDay[d] ?? 0) - workTarget(d)
+            d = addDays(d, 1)
+        }
+        let target = workTarget(day)
         return UnlockStatus(
-            workMillis: state.workByDay[day] ?? 0, workNeededMillis: Millis(r.workMinutesPerDay) * minuteMillis,
-            weekWorkMillis: week, weekNeededMillis: Millis(r.workMinutesPerWeek) * minuteMillis,
-            workDay: r.workDays.contains(isoWeekday(day)),
+            workMillis: state.workByDay[day] ?? 0, workNeededMillis: max(0, target - max(0, surplus)),
+            dayTargetMillis: target,
             productiveMillis: state.productiveByDay[day] ?? 0,
             productiveNeededMillis: Millis(r.productiveMinutesPerDay) * minuteMillis)
+    }
+
+    /// True when `day` falls in a B week of alternating weeks.
+    public func isWeekB(_ day: Day) -> Bool {
+        guard let anchor = config.rules.weekAMonday else { return false }
+        let days = calendar.dateComponents([.day], from: startOfDay(mondayOf(anchor)), to: startOfDay(mondayOf(day))).day ?? 0
+        let weeks = Int((Double(days) / 7).rounded())
+        return ((weeks % 2) + 2) % 2 == 1
+    }
+
+    /// Work expected on `day`, from its A or B week.
+    public func workTarget(_ day: Day) -> Millis {
+        let r = config.rules
+        return Millis(max(0, (isWeekB(day) ? r.workMinutesB : r.workMinutes)[isoWeekday(day)] ?? 0)) * minuteMillis
     }
 
     private func rollWeek(_ state: LedgerState, _ day: Day) -> LedgerState {

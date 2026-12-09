@@ -128,10 +128,13 @@ public struct ScheduleWindow: Codable, Hashable, Identifiable, Sendable {
 
 /// Daily unlock requirements and the weekly reset (spec rules 11 and 12). Defaults require nothing.
 public struct Rules: Codable, Hashable, Sendable {
-    public var workMinutesPerDay = 0
-    public var workMinutesPerWeek = 0
-    /// ISO weekdays 1 (Mon) ... 7 (Sun).
-    public var workDays: Set<Int> = Set(1...5)
+    /// Work minutes needed per ISO weekday, 1 (Mon) ... 7 (Sun); missing or 0 = none.
+    /// Work beyond a day's need counts toward later days of the same week (rule 12).
+    public var workMinutes: [Int: Int] = [:]
+    /// Alternating weeks: when set, the week starting this Monday is an A week (uses `workMinutes`)
+    /// and every other week is a B week (uses `workMinutesB`). Nil = every week is the same.
+    public var weekAMonday: Day?
+    public var workMinutesB: [Int: Int] = [:]
     public var productiveMinutesPerDay = 0
     /// Points expire each Monday 00:00.
     public var weeklyReset = false
@@ -139,14 +142,50 @@ public struct Rules: Codable, Hashable, Sendable {
     /// Not stored or synced: the apps always turn it on.
     public var prepaid = false
 
-    public init(workMinutesPerDay: Int = 0, workMinutesPerWeek: Int = 0, workDays: Set<Int> = Set(1...5),
+    public init(workMinutes: [Int: Int] = [:], weekAMonday: Day? = nil, workMinutesB: [Int: Int] = [:],
                 productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false, prepaid: Bool = false) {
-        self.workMinutesPerDay = workMinutesPerDay; self.workMinutesPerWeek = workMinutesPerWeek
-        self.workDays = workDays; self.productiveMinutesPerDay = productiveMinutesPerDay; self.weeklyReset = weeklyReset
+        self.workMinutes = workMinutes; self.weekAMonday = weekAMonday; self.workMinutesB = workMinutesB
+        self.productiveMinutesPerDay = productiveMinutesPerDay; self.weeklyReset = weeklyReset
         self.prepaid = prepaid
     }
 
-    private enum CodingKeys: String, CodingKey { case workMinutesPerDay, workMinutesPerWeek, workDays, productiveMinutesPerDay, weeklyReset }
+    /// The same work minutes on each of `days` (Mon-Fri by default).
+    public static func sameEveryDay(_ minutes: Int, days: Set<Int> = Set(1...5)) -> [Int: Int] {
+        Dictionary(uniqueKeysWithValues: days.map { ($0, minutes) })
+    }
+
+    /// A week's total: the sum of its days.
+    public func workMinutesInWeek(weekB: Bool) -> Int { (weekB ? workMinutesB : workMinutes).values.reduce(0) { $0 + max(0, $1) } }
+
+    private enum CodingKeys: String, CodingKey {
+        case workMinutes, weekAMonday, workMinutesB, productiveMinutesPerDay, weeklyReset
+        // Before per-day hours (older data files).
+        case workMinutesPerDay, workDays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let byDay = try c.decodeIfPresent([Int: Int].self, forKey: .workMinutes) {
+            workMinutes = byDay
+        } else {
+            let perDay = try c.decodeIfPresent(Int.self, forKey: .workMinutesPerDay) ?? 0
+            let days = try c.decodeIfPresent(Set<Int>.self, forKey: .workDays) ?? Set(1...5)
+            workMinutes = perDay > 0 ? Self.sameEveryDay(perDay, days: days) : [:]
+        }
+        weekAMonday = try c.decodeIfPresent(Day.self, forKey: .weekAMonday)
+        workMinutesB = try c.decodeIfPresent([Int: Int].self, forKey: .workMinutesB) ?? [:]
+        productiveMinutesPerDay = try c.decodeIfPresent(Int.self, forKey: .productiveMinutesPerDay) ?? 0
+        weeklyReset = try c.decodeIfPresent(Bool.self, forKey: .weeklyReset) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(workMinutes, forKey: .workMinutes)
+        try c.encodeIfPresent(weekAMonday, forKey: .weekAMonday)
+        try c.encode(workMinutesB, forKey: .workMinutesB)
+        try c.encode(productiveMinutesPerDay, forKey: .productiveMinutesPerDay)
+        try c.encode(weeklyReset, forKey: .weeklyReset)
+    }
 }
 
 public struct Config: Codable, Hashable, Sendable {

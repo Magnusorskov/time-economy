@@ -27,8 +27,11 @@ session log. The reference implementation is `android/core` and its tests.
 11. **Weekly reset.** When on, the balance drops to zero at the start of each week (Monday 00:00
     local time), so points can be saved during the week but never pile up forever. A session that
     starts before the reset keeps using last week's balance (rule 7).
-12. **Daily unlock.** Rewards are locked each day until (a) on work days, the day's work target is
-    logged in activities marked *work*, unless the week's (Mon-Sun) work target is already met, and
+12. **Daily unlock.** Rewards are locked each day until (a) the day's work hours are logged in
+    activities marked *work*. Each weekday has its own hours (0 = none). Weeks may alternate A/B,
+    each with its own hours, counted from a Monday that starts an A week. Work beyond a day's need
+    counts toward later days of the same week (Mon-Sun): today's need is today's hours minus the
+    net extra work since Monday (never below 0, never above today's hours), and
     (b) the day's productive minutes are logged: any point-earning activity not marked work.
     Inside a focus window (the break during work) rewards may be used before the unlock, within its
     cap; a reward started there stops when the window ends if the day is still locked.
