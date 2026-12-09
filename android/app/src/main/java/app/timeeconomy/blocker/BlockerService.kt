@@ -281,7 +281,11 @@ class BlockerService : AccessibilityService() {
             is Block.LockedReward -> {
                 lockedRewardId = block.reward.id
                 // Blocked websites are all unlocked by one Browsing session.
-                val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
+                val name = if (block.reward.id == BROWSING_REWARD_ID) {
+                    fg?.url?.let(RewardMatcher::hostOf)?.removePrefix("www.") ?: "This website"
+                } else {
+                    block.reward.name
+                }
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
                         LockOverlayState.Kind.BEDTIME, "Sleep", "Until ${time(gate.endsAt, live)}",

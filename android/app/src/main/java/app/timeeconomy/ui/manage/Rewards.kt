@@ -311,12 +311,12 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
-                    label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
+                    label = { Text("Name") }, singleLine = true,
                 )
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = form.cost, onValueChange = { change(form.copy(cost = it)) },
-                    label = { Text("Points per minute") }, isError = state.costError != null, singleLine = true,
+                    label = { Text("Cost per minute") }, isError = state.costError != null, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     supportingText = { state.costError?.let { Text(it) } },
                 )

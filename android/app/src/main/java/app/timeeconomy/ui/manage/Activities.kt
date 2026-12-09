@@ -249,7 +249,7 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
-                    label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
+                    label = { Text("Name") }, singleLine = true,
                 )
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),

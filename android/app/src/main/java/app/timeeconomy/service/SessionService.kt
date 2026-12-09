@@ -38,6 +38,7 @@ class SessionService : LifecycleService() {
     private var lastNotification: Pair<String, String>? = null
     private var warnedSessionId: String? = null
     private var lastMinuteWarnedId: String? = null
+    private var seenSessionId: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -88,6 +89,13 @@ class SessionService : LifecycleService() {
         // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts with
         // little time already (opening an app with 2 minutes left isn't a "5 minutes left").
         val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
+        // A session that starts with 5 minutes or less (e.g. 5 minutes just bought) gets no
+        // "5 minutes left": it never crossed the mark.
+        if (session.id != seenSessionId) {
+            seenSessionId = session.id
+            if (left <= 300_000) warnedSessionId = session.id
+            if (left <= 60_000) lastMinuteWarnedId = session.id
+        }
         if (left in 240_001..300_000 && warnedSessionId != session.id) {
             warnedSessionId = session.id
             Notifications.alert(this, "5 minutes left on $name", why)
