@@ -125,14 +125,13 @@ sealed interface Gate {
     data class NeedsPurchase(val buyableMillis: Long) : Gate
 }
 
-/**
- * The economy rules. Pure and deterministic: the same config, sessions and clock always give
- * the same balances, so replaying a synced log on any device produces identical results.
- */
 /** The settings as they were from [since] until the next version (rule 16). */
 data class ConfigVersion(val since: Instant, val config: Config)
 
 /**
+ * The economy rules. Pure and deterministic: the same config, sessions and clock always give
+ * the same balances, so replaying a synced log on any device produces identical results.
+ *
  * @param history earlier settings, oldest first. Finished sessions and purchases are settled with
  *   the settings in force when they started, so a later edit never rewrites the past (rule 16).
  *   Empty = [config] has always applied.

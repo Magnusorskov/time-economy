@@ -17,6 +17,7 @@ import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.EventLog
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatPoints
 import app.timeeconomy.formatRate
 import app.timeeconomy.core.RewardMatcher
 import android.content.BroadcastReceiver
@@ -179,7 +180,9 @@ class BlockerService : AccessibilityService() {
             ?.let { config.activity(it.session.targetId) }?.takeIf { !it.archived }
             ?: config.activities.firstOrNull { !it.archived }
         earnActivityId = earn?.id
-        val earnLabel = earn?.let { "Start ${it.name}" }
+        // Nothing to suggest while an activity is already running: it's earning.
+        val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
+        val earnLabel = if (running != null) null else earn?.let { "Start ${it.name}" }
 
         val state = when (block) {
             Block.Tamper -> {
@@ -213,12 +216,12 @@ class BlockerService : AccessibilityService() {
                     )
                     Gate.ZeroBalance -> LockOverlayState(
                         LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
-                        "",
+                        running?.let { "${it.name} is running" } ?: "",
                         earnLabel = earnLabel,
                     )
                     is Gate.NeedsPurchase -> LockOverlayState(
                         LockOverlayState.Kind.BUY, "$name is locked",
-                        "",
+                        "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
                         buyOptions = buyOptions(gate.buyableMillis, block.reward.cost.milliPerMinute),
                     )

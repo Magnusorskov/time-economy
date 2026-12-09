@@ -18,7 +18,9 @@ public enum Meter {
         guard economy.config.rules.prepaid, !unknown else { return .none }
         let active = snap.active.flatMap { $0.session.kind == .REWARD && !$0.expired(snap.now) ? $0 : nil }
         if let a = active, a.session.targetId == inFront { return .none }
-        let stopOwn: MeterAction = active.map { $0.session.id == startedHere ? .stop(sessionId: $0.session.id) : .none } ?? .none
+        // A manual reward (no app or site, e.g. Reading) runs until stopped by hand.
+        let manual = active.flatMap { economy.config.reward($0.session.targetId) }?.isManual == true
+        let stopOwn: MeterAction = active.map { !manual && $0.session.id == startedHere ? .stop(sessionId: $0.session.id) : .none } ?? .none
         guard let target = inFront, economy.spendable(target, snap) > 0 else { return stopOwn }
         return .start(rewardId: target)
     }

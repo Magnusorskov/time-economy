@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.schedules
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -267,7 +268,7 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                 state.daysError?.let { Text(it) }
                 if (form.type == WindowType.FOCUS) {
                     OutlinedTextField(
-                        form.capMinutes, { change(form.copy(capMinutes = it)) },
+                        form.capMinutes, { change(form.copy(capMinutes = it)) }, Modifier.fillMaxWidth(),
                         label = { Text("Reward cap (min)") }, singleLine = true,
                         isError = state.capError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

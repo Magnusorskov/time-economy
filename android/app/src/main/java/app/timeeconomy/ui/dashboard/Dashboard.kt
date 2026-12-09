@@ -84,6 +84,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.alpha
@@ -332,7 +333,7 @@ fun DashboardScreenContent(
                 TileRow(pair) { r ->
                     Tile(
                         name = r.reward.name,
-                        detail = rewardDetail(r, data.unlock.unlocked),
+                        detail = rewardDetail(r, data),
                         rate = r.reward.cost.milliPerMinute,
                         earning = false,
                         icon = iconForName(r.reward.name, isReward = true),
@@ -357,12 +358,15 @@ fun DashboardScreenContent(
     }
 }
 
-private fun rewardDetail(r: DashboardScreenState.RewardItem, unlocked: Boolean): String = when {
+private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data): String = when {
+    // Why time that is there can't be used right now comes first.
+    data.blackoutEndsAt != null -> "Bedtime until ${data.blackoutEndsAt.format(TIME)}"
+    !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
+    !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
     r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + ${formatMinutes(r.grantMillis)} free"
     r.creditMillis > 0 -> if (r.reward.id == BROWSING_REWARD_ID) "Bought · all sites" else "Bought · ticks while open"
     r.grantMillis > 0 -> "${formatMinutes(r.grantMillis)} free today"
     r.canBuy -> "Tap to buy"
-    !unlocked && r.reward.hardBlock -> "Locked"
     else -> "Not enough points"
 }
 
@@ -572,6 +576,13 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                         if (r.buyableMillis <= 0) "Can't buy now" else "",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+                // Nothing to watch for these (e.g. Reading), so they're started by hand.
+                if (r.reward.isManual && r.canStart) {
+                    OutlinedButton(
+                        onClick = { onEvent(DashboardEvent.StartReward(r.reward.id)); onEvent(DashboardEvent.DismissBuy) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) { Text("Start now · ${formatMinutes(r.spendableMillis)}") }
                 }
                 options.forEach { m ->
                     Button(

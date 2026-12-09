@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.manage
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -187,10 +188,12 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
                     label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
                 )
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.earn, onValueChange = { change(form.copy(earn = it)) },
                     label = { Text("Points per minute") }, isError = state.rateError != null, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

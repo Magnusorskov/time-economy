@@ -178,7 +178,11 @@ fun AccountScreenContent(
                                 Column(Modifier.weight(1f)) {
                                     Text(account.email, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        (if (data.pending == 0) "Everything is synced" else "${data.pending} change(s) waiting") + " · last $last",
+                                        when {
+                                            data.sync.error != null -> "Can't reach the server"
+                                            data.pending == 0 -> "Everything is synced"
+                                            else -> "${data.pending} change(s) waiting"
+                                        } + " · last $last",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.onSurfaceVariant,
                                     )

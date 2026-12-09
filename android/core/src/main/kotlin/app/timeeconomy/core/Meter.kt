@@ -25,7 +25,9 @@ object Meter {
         if (!economy.config.rules.prepaid || unknown) return MeterAction.None
         val active = snapshot.active?.takeIf { it.session.kind == SessionKind.REWARD && !it.expired(snapshot.now) }
         if (active != null && active.session.targetId == inFront) return MeterAction.None
-        val stopOwn = if (active != null && active.session.id == startedHere) MeterAction.Stop(active.session.id) else MeterAction.None
+        // A manual reward (no app or site, e.g. Reading) runs until stopped by hand.
+        val manual = active != null && economy.config.reward(active.session.targetId)?.isManual == true
+        val stopOwn = if (active != null && !manual && active.session.id == startedHere) MeterAction.Stop(active.session.id) else MeterAction.None
         if (inFront == null || economy.spendable(inFront, snapshot) <= 0) return stopOwn
         return MeterAction.Start(inFront)
     }

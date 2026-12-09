@@ -62,4 +62,10 @@ final class MeterTests: XCTestCase {
         XCTAssertEqual(Hours.format(378), "6:18")
         XCTAssertEqual(Hours.format(0), "")
     }
+
+    func testManualRewardKeepsRunning() {
+        let reading = Reward(id: "rd2", name: "Reading", hardBlock: false, cost: PointRate(1000))
+        XCTAssertTrue(reading.isManual)
+        XCTAssertFalse(Reward(id: browsingRewardId, name: "Browsing").isManual)
+    }
 }

@@ -23,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -217,19 +221,20 @@ fun ProtectionScreenContent(
     onEvent: (ProtectionEvent) -> Unit,
     onNavigate: (ProtectionNavIntent) -> Unit,
 ) {
-    Scaffold(topBar = { BackTopBar("Blocking & protection") { onNavigate(ProtectionNavIntent.GoBack) } }) { padding ->
+    // Messages show as a snackbar at the bottom, where the controls that cause them are.
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        val msg = state.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(msg)
+        onEvent(ProtectionEvent.DismissMessage)
+    }
+    Scaffold(
+        topBar = { BackTopBar("Blocking & protection") { onNavigate(ProtectionNavIntent.GoBack) } },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
             Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-                state.message?.let { msg ->
-                    AppCard(ScreenPadding.padding(top = 8.dp), color = colors.tertiaryContainer) {
-                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg, Modifier.weight(1f), color = colors.onTertiaryContainer)
-                            TextButton(onClick = { onEvent(ProtectionEvent.DismissMessage) }) { Text("OK") }
-                        }
-                    }
-                }
-
                 SectionTitle("Setup")
                 val locked = data.strict && !data.unlocked
                 AppCard(ScreenPadding) {

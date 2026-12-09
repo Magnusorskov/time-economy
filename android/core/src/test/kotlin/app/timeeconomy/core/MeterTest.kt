@@ -48,6 +48,16 @@ class MeterTest {
     }
 
     @Test
+    fun `a manual reward (no app or site) keeps running whatever is in front`() {
+        val reading = Reward("rd2", "Reading", hardBlock = false, cost = PointRate(1000))
+        val m = Economy(e.config.copy(rewards = e.config.rewards + reading), ZONE)
+        val buy = Session("b2", SessionKind.PURCHASE, reading.id, at("2026-12-07T10:00"), at("2026-12-07T10:00"), 10)
+        val run = Session("r", SessionKind.REWARD, reading.id, at("2026-12-07T10:01"), null)
+        val snap = m.snapshot(listOf(earned, buy, run), at("2026-12-07T10:02"))
+        assertEquals(MeterAction.None, Meter.decide(m, snap, null, unknown = false, startedHere = "r"))
+    }
+
+    @Test
     fun `an unreadable browser keeps things as they are`() {
         assertEquals(MeterAction.None, Meter.decide(e, snap(runningYt), null, unknown = true, startedHere = "u"))
     }

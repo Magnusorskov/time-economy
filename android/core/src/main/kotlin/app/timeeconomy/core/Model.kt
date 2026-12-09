@@ -53,7 +53,13 @@ data class Reward(
     val archived: Boolean = false,
     /** Points per minute while a session for this reward runs (after any daily grant is used up). */
     val cost: PointRate = PointRate.ONE,
-)
+) {
+    /**
+     * No app or website to watch (e.g. Reading): its time can't be metered, so its sessions are
+     * started and stopped by hand and keep running whatever is in front.
+     */
+    val isManual: Boolean get() = packages.isEmpty() && domains.isEmpty() && id != BROWSING_REWARD_ID
+}
 
 /**
  * Free minutes that unlock [rewardIds] directly each day, without costing points.

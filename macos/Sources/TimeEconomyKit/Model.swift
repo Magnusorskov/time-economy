@@ -73,6 +73,10 @@ public struct Reward: Codable, Hashable, Identifiable, Sendable {
         self.hardBlock = hardBlock; self.archived = archived; self.cost = cost
     }
 
+    /// No app or website to watch (e.g. Reading): its sessions are started and stopped by hand
+    /// and keep running whatever is in front.
+    public var isManual: Bool { packages.isEmpty && domains.isEmpty && id != browsingRewardId }
+
     private enum CodingKeys: String, CodingKey { case id, name, packages, domains, hardBlock, archived, cost }
 
     public init(from decoder: Decoder) throws {

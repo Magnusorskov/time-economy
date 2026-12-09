@@ -276,6 +276,7 @@ func formatClock(_ millis: Millis) -> String {
 }
 
 func formatMinutes(_ millis: Millis) -> String {
+    if millis > 0 && millis < 60_000 { return "<1m" }
     let minutes = max(0, millis) / 60_000
     let h = minutes / 60, m = minutes % 60
     if h > 0 && m > 0 { return "\(h)h \(m)m" }

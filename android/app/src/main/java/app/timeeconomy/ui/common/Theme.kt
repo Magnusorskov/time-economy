@@ -134,12 +134,15 @@ private val AppShapes = Shapes(
 )
 
 @Composable
+fun isDark(appearance: Appearance): Boolean = when (appearance.mode) {
+    DarkMode.SYSTEM -> isSystemInDarkTheme()
+    DarkMode.LIGHT -> false
+    DarkMode.DARK -> true
+}
+
+@Composable
 fun TimeEconomyTheme(appearance: Appearance = Appearance(), content: @Composable () -> Unit) {
-    val dark = when (appearance.mode) {
-        DarkMode.SYSTEM -> isSystemInDarkTheme()
-        DarkMode.LIGHT -> false
-        DarkMode.DARK -> true
-    }
+    val dark = isDark(appearance)
     MaterialTheme(
         colorScheme = if (dark) darkScheme(appearance.palette) else lightScheme(appearance.palette),
         typography = AppTypography,
