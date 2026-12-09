@@ -1,5 +1,6 @@
 package app.timeeconomy.blocker
 
+import app.timeeconomy.ui.common.CoinText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -81,7 +82,7 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
             Text(state.title, style = MaterialTheme.typography.headlineMedium, color = colors.onBackground, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             if (state.message.isNotBlank()) {
-                Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                CoinText(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(32.dp))
             if (state.buyMaxMinutes > 0) {

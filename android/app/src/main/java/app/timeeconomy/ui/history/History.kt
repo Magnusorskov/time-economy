@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.history
 
+import app.timeeconomy.ui.common.CoinText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -281,10 +282,10 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     val amount = when {
                                         entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L -> "0"
-                                        isActivity || isRefund || isBonus -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
-                                        else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                        isActivity || isRefund || isBonus -> "+" + formatPoints(entry.amountPoints)
+                                        else -> "-" + formatPoints(entry.amountPoints)
                                     }
-                                    Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)
+                                    CoinText(amount, style = MaterialTheme.typography.titleMedium, color = tint)
                                 }
                             }
                         }

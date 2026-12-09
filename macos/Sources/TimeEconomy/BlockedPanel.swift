@@ -78,12 +78,12 @@ private struct BlockedCard: View {
                 }
             }
             if !info.message.isEmpty {
-                Text(info.message).font(.callout)
+                coinText(info.message).font(.callout)
             }
             if !info.buyOptions.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(info.buyOptions, id: \.self) { m in
-                        Button("\(m) min · \(formatPoints(info.cost.points(for: Millis(m) * 60_000)))") { onBuy(m) }
+                        Button { onBuy(m) } label: { coinText("\(m) min · \(formatPoints(info.cost.points(for: Millis(m) * 60_000)))") }
                             .buttonStyle(.borderedProminent)
                             .tint(theme.spend)
                             .controlSize(.small)

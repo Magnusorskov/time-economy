@@ -53,7 +53,7 @@ fun BuyPicker(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(
+        CoinText(
             formatPoints(minutes.toLong() * milliPerMinute),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
@@ -91,6 +91,6 @@ fun BuyPicker(
             onClick = { onBuy(minutes) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-        ) { Text("Buy ${formatMinutes(minutes * 60_000L)} · ${formatPoints(minutes.toLong() * milliPerMinute)}") }
+        ) { CoinText("Buy ${formatMinutes(minutes * 60_000L)} · ${formatPoints(minutes.toLong() * milliPerMinute)}") }
     }
 }

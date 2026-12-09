@@ -180,3 +180,16 @@ struct AppearanceView: View {
         .formStyle(.grouped)
     }
 }
+
+/// The points coin, as used in the rate chips.
+let coinSymbol = "circle.circle.fill"
+
+/// Text where every " pts" (as written by formatPoints) is drawn as the coin instead.
+func coinText(_ s: String) -> Text {
+    let parts = s.components(separatedBy: " pts")
+    var text = Text(parts[0])
+    for part in parts.dropFirst() {
+        text = Text("\(text)\u{2009}\(Image(systemName: coinSymbol))\(part)")
+    }
+    return text
+}

@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.dashboard
 
+import app.timeeconomy.ui.common.CoinText
 import app.timeeconomy.ui.common.tintFor
 import app.timeeconomy.ui.common.iconFor
 import app.timeeconomy.ui.common.rememberAppIcon
@@ -150,6 +151,8 @@ data class DashboardScreenState(
         val rewards: List<RewardItem>,
         /** The blocker is switched on but Android isn't running it (e.g. after an update). */
         val blockerStuck: Boolean = false,
+        /** The blocker is switched off in Android's accessibility settings. */
+        val blockerOff: Boolean = false,
     )
 
     data class ActiveSession(
@@ -222,6 +225,7 @@ class DashboardViewModel @Inject constructor(
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
+        val device = deviceStatus.read()
         val active = snap.active?.let { a ->
             val s = a.session
             val name = if (s.kind == SessionKind.ACTIVITY) e.config.activity(s.targetId)?.name else e.config.reward(s.targetId)?.name
@@ -259,7 +263,8 @@ class DashboardViewModel @Inject constructor(
                             buyableMillis = e.buyable(r.id, snap),
                         )
                     },
-                    blockerStuck = deviceStatus.read().blockerStuck,
+                    blockerStuck = device.blockerStuck,
+                    blockerOff = !device.accessibilityOn && !device.blockerStuck,
                 ),
             ),
             message = msg,
@@ -364,11 +369,15 @@ fun DashboardScreenContent(
                     }
                 }
             }
-            if (data.blockerStuck) {
+            if (data.blockerStuck || data.blockerOff) {
                 full {
                     Notice(
                         Icons.Default.Shield,
-                        "Blocking is off: Android stopped the blocker. Switch it off and on in Settings → Blocking & protection.",
+                        if (data.blockerStuck) {
+                            "Blocking is off: Android stopped the blocker. Switch it off and on in Settings → Blocking & protection."
+                        } else {
+                            "Blocking is off. Turn the blocker on in Settings → Blocking & protection."
+                        },
                         colors.error,
                         ScreenPadding,
                     )
@@ -649,7 +658,7 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
                 style = MaterialTheme.typography.displayLarge,
                 color = colors.earn,
             )
-            Text("points", style = MaterialTheme.typography.titleMedium, color = colors.earn, modifier = Modifier.padding(start = 8.dp, bottom = 10.dp))
+            Coin(colors.earn, Modifier.padding(start = 10.dp, bottom = 14.dp).size(28.dp))
         }
         val sub = buildList {
             if (data.weeklyReset) add("Expire Monday 00:00")
@@ -669,7 +678,7 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () ->
         Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(
+                CoinText(
                     if (isReward) "${active.name} · spending" else "${active.name} · +${formatPoints(active.earnedPoints)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
@@ -762,7 +771,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
         title = { Text("Buy ${r.reward.name} time") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
+                CoinText(
                     buildList {
                         if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
                         add(formatPoints(points))

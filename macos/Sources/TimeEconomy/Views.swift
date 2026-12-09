@@ -23,7 +23,8 @@ struct MenuContent: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(formatPoints(snap.points).replacingOccurrences(of: " pts", with: ""))
                         .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(theme.earn)
-                    Text("points").font(.headline).foregroundStyle(theme.earn)
+                    Image(systemName: coinSymbol).font(.system(size: 22)).foregroundStyle(theme.earn)
+                        .accessibilityLabel("points")
                 }
                 Text([model.config.rules.weeklyReset ? "Expire Monday 00:00" : nil,
                       snap.blackout.map { "sleep until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
@@ -125,7 +126,7 @@ private struct Row: View {
             if let onBuy, !buyOptions.isEmpty {
                 Menu {
                     ForEach(buyOptions, id: \.self) { m in
-                        Button("\(m) min · \(formatPoints(cost.points(for: Millis(m) * 60_000)))") { onBuy(m) }
+                        Button { onBuy(m) } label: { coinText("\(m) min · \(formatPoints(cost.points(for: Millis(m) * 60_000)))") }
                     }
                 } label: {
                     Text("Buy").font(.caption.weight(.semibold))
@@ -199,7 +200,7 @@ struct ActiveRow: View {
         HStack(spacing: 10) {
             Circle().fill(tint).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
-                Text(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
+                coinText(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
                     .font(.caption).foregroundStyle(.secondary)
                 if let stop = active.mustStopAt {
                     Text("\(formatClock(stop - now)) left").font(.title3.weight(.semibold)).monospacedDigit()
@@ -240,7 +241,7 @@ struct HistoryView: View {
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
-                Section("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))") {
+                Section {
                     ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
                         let isActivity = s.session.kind == .ACTIVITY
                         let isPurchase = s.session.kind == .PURCHASE
@@ -259,10 +260,12 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
+                            coinText(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
                                  : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
                         }
                     }
+                } header: {
+                    coinText("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))")
                 }
             }
         }
