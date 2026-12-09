@@ -27,6 +27,18 @@ public actor SupabaseClient {
 
     public nonisolated var signedInEmail: String? { UserDefaults.standard.string(forKey: "sb.email") }
 
+    /// The signed-in user's id, for tables keyed by user (rules). Refreshed with every token.
+    public func userId() async throws -> String {
+        if let id = defaults.string(forKey: "sb.user") { return id }
+        _ = try await accessToken()
+        if let id = defaults.string(forKey: "sb.user") { return id }
+        // Older sign-ins didn't store the id: force a refresh, whose answer includes the user.
+        defaults.set(0, forKey: "sb.expires")
+        _ = try await accessToken()
+        guard let id = defaults.string(forKey: "sb.user") else { throw SupabaseError(status: 401, message: "Sign in again") }
+        return id
+    }
+
     public func signIn(email: String, password: String) async throws {
         try await auth(path: "auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "password")],
                        body: ["email": email, "password": password])
@@ -37,7 +49,7 @@ public actor SupabaseClient {
     }
 
     public func signOut() {
-        for key in ["sb.access", "sb.refresh", "sb.expires", "sb.email"] { defaults.removeObject(forKey: key) }
+        for key in ["sb.access", "sb.refresh", "sb.expires", "sb.email", "sb.user"] { defaults.removeObject(forKey: key) }
     }
 
     private func auth(path: String, query: [URLQueryItem], body: [String: String]) async throws {
@@ -60,8 +72,9 @@ public actor SupabaseClient {
         defaults.set(obj["refresh_token"] as? String, forKey: "sb.refresh")
         let expiresIn = (obj["expires_in"] as? NSNumber)?.doubleValue ?? 3600
         defaults.set(Date().timeIntervalSince1970 + expiresIn, forKey: "sb.expires")
-        if let user = obj["user"] as? [String: Any], let email = user["email"] as? String {
-            defaults.set(email, forKey: "sb.email")
+        if let user = obj["user"] as? [String: Any] {
+            if let email = user["email"] as? String { defaults.set(email, forKey: "sb.email") }
+            if let id = user["id"] as? String { defaults.set(id, forKey: "sb.user") }
         }
     }
 
@@ -175,16 +188,29 @@ public final class SyncEngine: ObservableObject {
         let dirty = d.dirtyConfigIds
         try await client.upsert("activities", d.config.activities.filter { dirty.contains($0.id) }.map(Self.json))
         try await client.upsert("rewards", d.config.rewards.filter { dirty.contains($0.id) }.map(Self.json))
+        let deletedGrants = d.deletedGrants ?? []
         let grants = d.config.grants.filter { dirty.contains($0.id) }.map { Self.json($0, deleted: false) }
+            + deletedGrants.map { Self.json($0, deleted: true) }
         try await client.upsert("grants", grants)
+        let deletedWindows = d.deletedWindows ?? []
         let windows = d.config.windows.filter { dirty.contains($0.id) }.map { Self.json($0, deleted: false) }
+            + deletedWindows.map { Self.json($0, deleted: true) }
         try await client.upsert("windows", windows)
+        let rules = d.config.rules
+        let rulesDirty = d.rulesDirty == true
+        if rulesDirty {
+            try await client.upsert("rules", [Self.json(rules, userId: try await client.userId())])
+        }
         let sessions = d.sessions.filter { d.unsyncedSessionIds.contains($0.id) }
         try await client.upsert("sessions", sessions.map(Self.json))
 
         let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.end) })
         store.update { s in
             s.dirtyConfigIds.subtract(dirty)
+            let grantIds = Set(deletedGrants.map(\.id)), windowIds = Set(deletedWindows.map(\.id))
+            s.deletedGrants?.removeAll { grantIds.contains($0.id) }
+            s.deletedWindows?.removeAll { windowIds.contains($0.id) }
+            if rulesDirty && s.config.rules == rules { s.rulesDirty = nil }
             for (id, end) in pushedSessions where s.sessions.first(where: { $0.id == id })?.end == end {
                 s.unsyncedSessionIds.remove(id)
             }
@@ -242,6 +268,12 @@ public final class SyncEngine: ObservableObject {
     static func json(_ r: Reward) -> [String: Any] {
         ["id": r.id, "name": r.name, "packages": Array(r.packages), "domains": Array(r.domains),
          "hard_block": r.hardBlock, "archived": r.archived, "cost_milli": r.cost.milliPerMinute]
+    }
+
+    static func json(_ r: Rules, userId: String) -> [String: Any] {
+        ["user_id": userId, "work_minutes_per_day": r.workMinutesPerDay, "work_minutes_per_week": r.workMinutesPerWeek,
+         "work_days": Array(r.workDays).sorted(), "productive_minutes_per_day": r.productiveMinutesPerDay,
+         "weekly_reset": r.weeklyReset]
     }
 
     static func json(_ g: DailyGrant, deleted: Bool) -> [String: Any] {

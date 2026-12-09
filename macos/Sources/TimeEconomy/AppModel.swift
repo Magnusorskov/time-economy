@@ -52,6 +52,9 @@ final class AppModel: ObservableObject {
         afterChange()
     }
 
+    /// After an edit in Settings: recompute, re-apply blocking and push the change.
+    func configChanged() { afterChange() }
+
     private func afterChange() {
         snapshot = store.snapshot()
         applyWebBlocking()

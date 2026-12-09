@@ -117,7 +117,7 @@ struct MainWindow: View {
     var body: some View {
         TabView {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
-            RulesView().tabItem { Label("Rules", systemImage: "list.bullet") }
+            SettingsView().tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
             BlockingView().tabItem { Label("Website blocking", systemImage: "hand.raised") }
             AccountView().tabItem { Label("Sync account", systemImage: "icloud") }
         }
@@ -151,42 +151,6 @@ struct HistoryView: View {
             }
         }
     }
-}
-
-/// Read-only view of the rules; they are edited on the phone and arrive here by sync.
-struct RulesView: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        let c = model.config
-        List {
-            Section("Activities") {
-                ForEach(c.activities) { a in Text("\(a.name): \(formatRate(a.earn)) pt/min\(a.work ? " (work)" : "")") }
-            }
-            Section("Unlock") {
-                Text("Work: \(formatMinutes(Millis(c.rules.workMinutesPerDay) * minuteMillis)) per work day, or \(formatMinutes(Millis(c.rules.workMinutesPerWeek) * minuteMillis)) per week")
-                Text("Productive time: \(c.rules.productiveMinutesPerDay) min per day")
-                Text(c.rules.weeklyReset ? "Points expire every Monday" : "Points never expire")
-            }
-            Section("Rewards") {
-                ForEach(c.rewards) { r in
-                    Text("\(r.name) (\(formatRate(r.cost)) pt/min)\(r.domains.isEmpty ? "" : ": " + r.domains.sorted().joined(separator: ", "))")
-                }
-            }
-            Section("Daily free grants") {
-                ForEach(c.grants) { g in Text("\(g.name): \(g.minutesPerDay) min/day") }
-            }
-            Section("Schedules") {
-                ForEach(c.windows) { w in
-                    let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    Text(w.type == .BLACKOUT ? "Sleep blackout \(range)" : "Focus window \(range), max \(w.capMinutes) min")
-                }
-            }
-            Text("Edit rules in the Android app; changes sync here.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func hm(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
 }
 
 struct AccountView: View {
