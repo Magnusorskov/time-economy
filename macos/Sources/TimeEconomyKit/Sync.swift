@@ -274,12 +274,15 @@ public final class SyncEngine: ObservableObject {
     }
 
     static func json(_ a: Activity) -> [String: Any] {
-        ["id": a.id, "name": a.name, "earn_milli": a.earn.milliPerMinute, "work": a.work, "archived": a.archived]
+        ["id": a.id, "name": a.name, "earn_milli": a.earn.milliPerMinute, "work": a.work, "archived": a.archived,
+         "counts_productive": a.countsProductive, "position": a.style.position,
+         "icon": a.style.icon.map { $0 as Any } ?? NSNull(), "color": a.style.color.map { $0 as Any } ?? NSNull()]
     }
 
     static func json(_ r: Reward) -> [String: Any] {
         ["id": r.id, "name": r.name, "packages": Array(r.packages), "domains": Array(r.domains),
-         "hard_block": r.hardBlock, "archived": r.archived, "cost_milli": r.cost.milliPerMinute]
+         "hard_block": r.hardBlock, "archived": r.archived, "cost_milli": r.cost.milliPerMinute, "position": r.style.position,
+         "icon": r.style.icon.map { $0 as Any } ?? NSNull(), "color": r.style.color.map { $0 as Any } ?? NSNull()]
     }
 
     static func json(_ r: Rules, userId: String) -> [String: Any] {
@@ -300,7 +303,7 @@ public final class SyncEngine: ObservableObject {
 
     static func json(_ s: Session) -> [String: Any] {
         ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
-         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "device": Host.current().localizedName ?? "Mac"]
+         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "deleted": s.deleted, "device": Host.current().localizedName ?? "Mac"]
     }
 
     static func json(_ e: AppEvent) -> [String: Any] {
@@ -311,14 +314,20 @@ public final class SyncEngine: ObservableObject {
     static func activity(_ o: [String: Any]) -> Activity? {
         guard let id = o["id"] as? String, let name = o["name"] as? String else { return nil }
         return Activity(id: id, name: name, earn: PointRate(o["earn_milli"] as? Int ?? 1000),
-                        work: o["work"] as? Bool ?? false, archived: o["archived"] as? Bool ?? false)
+                        work: o["work"] as? Bool ?? false, archived: o["archived"] as? Bool ?? false,
+                        countsProductive: o["counts_productive"] as? Bool ?? true, style: style(o))
     }
 
     static func reward(_ o: [String: Any]) -> Reward? {
         guard let id = o["id"] as? String, let name = o["name"] as? String else { return nil }
         return Reward(id: id, name: name, packages: Set(o["packages"] as? [String] ?? []),
                       domains: Set(o["domains"] as? [String] ?? []), hardBlock: o["hard_block"] as? Bool ?? true,
-                      archived: o["archived"] as? Bool ?? false, cost: PointRate(o["cost_milli"] as? Int ?? 1000))
+                      archived: o["archived"] as? Bool ?? false, cost: PointRate(o["cost_milli"] as? Int ?? 1000), style: style(o))
+    }
+
+    static func style(_ o: [String: Any]) -> Style {
+        Style(position: o["position"] as? Int ?? 0, icon: o["icon"] as? String,
+              color: (o["color"] as? NSNumber).map { $0.int64Value })
     }
 
     static func rules(_ o: [String: Any]) -> Rules {
@@ -357,6 +366,7 @@ public final class SyncEngine: ObservableObject {
         guard let id = o["id"] as? String, let kind = (o["kind"] as? String).flatMap(SessionKind.init(rawValue:)),
               let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
         return Session(id: id.lowercased(), kind: kind, targetId: target.lowercased(), start: start,
-                       end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0)
+                       end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0,
+                       deleted: o["deleted"] as? Bool ?? false)
     }
 }

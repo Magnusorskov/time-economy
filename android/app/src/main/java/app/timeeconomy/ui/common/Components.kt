@@ -1,5 +1,8 @@
 package app.timeeconomy.ui.common
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -184,13 +187,26 @@ fun Notice(icon: ImageVector, text: String, color: Color, modifier: Modifier = M
 
 @Composable
 fun DayPicker(selected: Set<DayOfWeek>, onToggle: (DayOfWeek) -> Unit) {
+    // Seven equal round buttons, so the week always fits the width.
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DayOfWeek.entries.forEach { day ->
-            FilterChip(
-                selected = day in selected,
-                onClick = { onToggle(day) },
-                label = { Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault())) },
-            )
+            val on = day in selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(if (on) colors.primary else colors.surfaceVariant)
+                    .selectable(selected = on, role = Role.Checkbox, onClick = { onToggle(day) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    day.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).take(2),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (on) colors.onPrimary else colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }

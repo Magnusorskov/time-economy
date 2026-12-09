@@ -208,7 +208,8 @@ public struct Economy: Sendable {
 
     /// One entry per id (a stopped copy wins, earliest stop wins), sorted, single-active applied.
     public func normalize(_ sessions: [Session]) -> [Session] {
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.map { copies in
+        // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted } }.map { copies in
             copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
@@ -228,9 +229,16 @@ public struct Economy: Sendable {
     // ---- snapshot ----------------------------------------------------------------------------
 
     public func snapshot(_ sessions: [Session], now: Millis) -> Snapshot {
-        // The running session (if any) is settled last, so time bought while it runs counts for it.
+        // A running reward is settled last, so time bought while it runs counts for it. A running
+        // activity is settled before purchases made while it runs, so its points can pay for them.
         let all = normalize(sessions).filter { $0.start <= now }
-        let normalized = all.filter { $0.end != nil } + all.filter { $0.end == nil }
+        let normalized: [Session]
+        if let running = all.first(where: { $0.end == nil }), running.kind == .ACTIVITY {
+            normalized = all.filter { $0.end != nil && $0.start < running.start } + [running]
+                + all.filter { $0.end != nil && $0.start >= running.start }
+        } else {
+            normalized = all.filter { $0.end != nil } + all.filter { $0.end == nil }
+        }
         var state = LedgerState()
         var settlements: [Settlement] = []
         var active: ActiveStatus?

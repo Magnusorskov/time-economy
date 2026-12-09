@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.protection
 
+import androidx.compose.material3.AlertDialog
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
@@ -74,6 +75,8 @@ data class ProtectionForm(
     val newPassword: String = "",
     val confirmPassword: String = "",
     val unlockPassword: String = "",
+    /** The "how to turn on the blocker" steps are open. */
+    val blockerHelp: Boolean = false,
 )
 
 data class ProtectionScreenState(
@@ -239,7 +242,7 @@ fun ProtectionScreenContent(
                 val locked = data.strict && !data.unlocked
                 AppCard(ScreenPadding) {
                     Step("Blocker", "Accessibility", data.device.accessibilityOn, enabled = !locked) {
-                        onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
+                        onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = true)))
                     }
                     RowDivider()
                     Step("Uninstall protection", "Device admin", data.device.adminOn) {
@@ -330,6 +333,28 @@ fun ProtectionScreenContent(
                 }
             }
         }
+    }
+    if (state.form.blockerHelp) {
+        AlertDialog(
+            onDismissRequest = { onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false))) },
+            title = { Text("Turn on the blocker") },
+            text = {
+                Text(
+                    "1. On the next screen, tap Installed apps (or Downloaded apps).\n" +
+                        "2. Tap Time Economy and switch it on.\n" +
+                        "3. Tap Allow.\n\n" +
+                        "Switch greyed out? Go to Settings › Apps › Time Economy, tap ⋮ at the top and choose " +
+                        "Allow restricted settings, then try again.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false)))
+                    onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false))) }) { Text("Cancel") } },
+        )
     }
 }
 

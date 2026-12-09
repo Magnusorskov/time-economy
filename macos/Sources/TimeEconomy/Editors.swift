@@ -4,11 +4,10 @@ import TimeEconomyKit
 // Editing activities, rewards, grants, schedules and unlock rules on the Mac.
 // Every change is saved locally and pushed by the next sync; the newest edit wins on both devices.
 
-/// "1.5" / "1,5" -> 1500 milli-points per minute.
-private func parseRate(_ text: String) -> PointRate? {
-    guard let v = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
-          v >= 0, v <= 100 else { return nil }
-    return PointRate(Int((v * 1000).rounded()))
+/// Whole points per minute, 1...100 -> milli-points (rule 17: no fractions, nothing free to buy).
+private func parseWholeRate(_ text: String) -> PointRate? {
+    guard let v = Int(text.trimmingCharacters(in: .whitespaces)), (1...100).contains(v) else { return nil }
+    return PointRate(v * 1000)
 }
 
 private func hm(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
@@ -58,8 +57,8 @@ struct SettingsView: View {
         let c = model.config
         List {
             Section {
-                ForEach(c.activities) { a in
-                    row(a.name + (a.archived ? " (archived)" : ""), a.work ? "Work" : "Productive",
+                ForEach(c.activities.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { a in
+                    row(a.name, a.work ? "Work" : a.productive ? "Productive" : "Not productive",
                         symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
@@ -68,11 +67,11 @@ struct SettingsView: View {
             } header: { Text("Activities") }
 
             Section {
-                ForEach(c.rewards) { r in
+                ForEach(c.rewards.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { r in
                     let sites = r.id == browsingRewardId
                         ? (r.domains.isEmpty ? "No sites blocked yet" : r.domains.sorted().joined(separator: ", "))
                         : (r.packages.isEmpty ? "No apps" : r.packages.count == 1 ? "1 phone app" : "\(r.packages.count) phone apps")
-                    row(r.name + (r.archived ? " (archived)" : ""), sites,
+                    row(r.name, sites,
                         symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
                 Button("Add reward") { editing = .reward(nil) }
@@ -205,27 +204,38 @@ private struct ActivityEditor: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
     @State private var rate = "1"
-    @State private var work = false
-    @State private var archived = false
+    @State private var productive = true
+
+    private var isWork: Bool { original?.work == true }
 
     var body: some View {
         EditorFrame(title: original == nil ? "New activity" : "Edit activity",
-                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(rate) != nil, onSave: save) {
+                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(rate) != nil, onSave: save,
+                    onDelete: original == nil || isWork ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Points per minute", text: $rate)
-            Toggle("Work", isOn: $work)
-            if original != nil { Toggle("Archived", isOn: $archived) }
+            TextField("Points per minute (whole number)", text: $rate)
+            if !isWork { Toggle("Productive", isOn: $productive) }
         }
         .onAppear {
             guard let a = original else { return }
-            name = a.name; rate = formatRate(a.earn); work = a.work; archived = a.archived
+            name = a.name; rate = String(max(1, a.earn.milliPerMinute / 1000)); productive = a.countsProductive
         }
     }
 
     private func save() {
-        guard let earn = parseRate(rate) else { return }
-        model.store.save(activity: Activity(id: original?.id ?? UUID().uuidString.lowercased(),
-                                            name: name.trimmingCharacters(in: .whitespaces), earn: earn, work: work, archived: archived))
+        guard let earn = parseWholeRate(rate) else { return }
+        var a = original ?? Activity(id: UUID().uuidString.lowercased(), name: "", earn: earn,
+                                     style: Style(position: model.config.activities.count))
+        a.name = name.trimmingCharacters(in: .whitespaces); a.earn = earn; a.countsProductive = productive
+        model.store.save(activity: a)
+        model.configChanged()
+    }
+
+    /// Hidden everywhere; past sessions still count.
+    private func delete() {
+        guard var a = original else { return }
+        a.archived = true
+        model.store.save(activity: a)
         model.configChanged()
     }
 }
@@ -237,7 +247,6 @@ private struct RewardEditor: View {
     @State private var cost = "1"
     @State private var domains = ""
     @State private var hardBlock = true
-    @State private var archived = false
 
     private var isBrowsing: Bool { original?.id == browsingRewardId }
 
@@ -247,15 +256,15 @@ private struct RewardEditor: View {
 
     var body: some View {
         EditorFrame(title: original == nil ? "New reward" : "Edit reward",
-                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(cost) != nil, onSave: save) {
+                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(cost) != nil, onSave: save,
+                    onDelete: original == nil || isBrowsing ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Costs points per minute", text: $cost)
+            TextField("Costs points per minute (whole number)", text: $cost)
             if isBrowsing {
                 TextField("Blocked websites (comma separated)", text: $domains, axis: .vertical)
                 Text("Browsing time unlocks all of them").font(.caption).foregroundStyle(.secondary)
             } else {
                 Toggle("Hard block", isOn: $hardBlock)
-                if original != nil { Toggle("Archived", isOn: $archived) }
             }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
@@ -264,17 +273,27 @@ private struct RewardEditor: View {
         }
         .onAppear {
             guard let r = original else { return }
-            name = r.name; cost = formatRate(r.cost); domains = r.domains.sorted().joined(separator: ", ")
-            hardBlock = r.hardBlock; archived = r.archived
+            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); domains = r.domains.sorted().joined(separator: ", ")
+            hardBlock = r.hardBlock
         }
     }
 
     private func save() {
-        guard let price = parseRate(cost) else { return }
-        model.store.save(reward: Reward(id: original?.id ?? UUID().uuidString.lowercased(),
-                                        name: name.trimmingCharacters(in: .whitespaces), packages: original?.packages ?? [],
-                                        domains: isBrowsing ? domainSet : [], hardBlock: hardBlock || isBrowsing,
-                                        archived: isBrowsing ? false : archived, cost: price))
+        guard let price = parseWholeRate(cost) else { return }
+        var r = original ?? Reward(id: UUID().uuidString.lowercased(), name: "", cost: price,
+                                   style: Style(position: model.config.rewards.count))
+        r.name = name.trimmingCharacters(in: .whitespaces); r.cost = price
+        r.domains = isBrowsing ? domainSet : []
+        r.hardBlock = hardBlock || isBrowsing
+        model.store.save(reward: r)
+        model.configChanged()
+    }
+
+    /// Hidden everywhere; past sessions still count.
+    private func delete() {
+        guard var r = original, !isBrowsing else { return }
+        r.archived = true
+        model.store.save(reward: r)
         model.configChanged()
     }
 }

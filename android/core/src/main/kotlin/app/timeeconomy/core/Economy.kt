@@ -175,8 +175,16 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         // Everything is counted in whole milliseconds; a clock with finer precision would leave
         // sub-millisecond gaps that the settlement loop can never step over.
         val now = nowPrecise.truncatedTo(ChronoUnit.MILLIS)
-        // The running session (if any) is settled last, so time bought while it runs counts for it.
-        val normalized = normalize(sessions).filter { !it.start.isAfter(now) }.sortedBy { if (it.end == null) 1 else 0 }
+        // A running reward is settled last, so time bought while it runs counts for it. A running
+        // activity is settled before purchases made while it runs, so its points can pay for them.
+        val all = normalize(sessions).filter { !it.start.isAfter(now) }
+        val running = all.firstOrNull { it.end == null }
+        val normalized = if (running?.kind == SessionKind.ACTIVITY) {
+            all.filter { it.end != null && it.start.isBefore(running.start) } + running +
+                all.filter { it.end != null && !it.start.isBefore(running.start) }
+        } else {
+            all.sortedBy { if (it.end == null) 1 else 0 }
+        }
         var state = LedgerState()
         val settlements = mutableListOf<Settlement>()
         var active: ActiveStatus? = null

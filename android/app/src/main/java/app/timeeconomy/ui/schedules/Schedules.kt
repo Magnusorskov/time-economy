@@ -215,8 +215,6 @@ fun SchedulesScreenContent(
                                 onClick = { onEvent(SchedulesEvent.Edit(w)) },
                             )
                         }
-                        if (data.blackouts.isNotEmpty()) RowDivider()
-                        CardRow("Add blackout", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
                 item { SectionTitle("Work breaks") }
@@ -232,8 +230,11 @@ fun SchedulesScreenContent(
                                 onClick = { onEvent(SchedulesEvent.Edit(w)) },
                             ) { Pill("max ${w.capMinutes} min", colors.night) }
                         }
-                        if (data.focus.isNotEmpty()) RowDivider()
-                        CardRow("Add work break", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
+                    }
+                }
+                item {
+                    AppCard(ScreenPadding.padding(top = 12.dp)) {
+                        CardRow("Add schedule", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
             }
@@ -247,11 +248,11 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
     val change = { f: SchedulesForm -> onEvent(SchedulesEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(SchedulesEvent.Dismiss) },
-        title = { Text(if (form.type == WindowType.BLACKOUT) "Bedtime" else "Work break") },
+        title = { Text(if (form.id == null) "New schedule" else if (form.type == WindowType.BLACKOUT) "Bedtime" else "Work break") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Blackout") })
+                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Bedtime") })
                     FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,10 +270,10 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                 if (form.type == WindowType.FOCUS) {
                     OutlinedTextField(
                         form.capMinutes, { change(form.copy(capMinutes = it)) }, Modifier.fillMaxWidth(),
-                        label = { Text("Reward cap (min)") }, singleLine = true,
+                        label = { Text("Reward minutes allowed") }, singleLine = true,
                         isError = state.capError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { state.capError?.let { Text(it) } },
+                        supportingText = { Text(state.capError ?: "Total reward time you can use during the break") },
                     )
                 }
             }

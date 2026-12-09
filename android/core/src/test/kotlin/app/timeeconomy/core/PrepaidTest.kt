@@ -234,4 +234,17 @@ class PrepaidTest {
         val snap = e.snapshot(listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00")), at("2026-12-07T10:05"))
         assertEquals(0, e.buyable(youtube.id, snap))
     }
+
+    @Test
+    fun `points earned in a running activity can buy time right away`() {
+        val snap = e.snapshot(
+            listOf(
+                Session("c", SessionKind.ACTIVITY, coding.id, at("2026-12-07T09:00"), null),
+                buy("b", youtube, "2026-12-07T09:40", 10),
+            ),
+            at("2026-12-07T09:45"),
+        )
+        assertEquals(10 * MIN, snap.credit(youtube.id))
+        assertEquals((45 - 30) * P, snap.points)
+    }
 }

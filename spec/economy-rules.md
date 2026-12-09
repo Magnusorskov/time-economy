@@ -58,3 +58,13 @@ session log. The reference implementation is `android/core` and its tests.
     started (prices, earn rates, bedtimes, grants, unlock rules); the running session and
     everything from now on uses the current settings. Without a saved copy (older data), the
     current settings apply to everything.
+17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 100).
+    Activities earn only for each full minute, so a session earns rate × whole minutes. Activity
+    sessions shorter than 1 minute are not kept. A reward that would cost 0 points can't be bought.
+18. **Deleted sessions.** A session or purchase can be deleted from History. It is kept as a
+    `deleted` copy so the deletion syncs (a deleted copy on any device wins), and it is left out
+    of every balance, unlock and cap from then on. Activities and rewards are deleted by hiding
+    them (`archived`); their past sessions still count. Built-in Work and Browsing can't be deleted.
+19. **Running activity pays first.** When the balance is worked out, points from a running
+    activity are counted before purchases made after it started, so you can buy reward time
+    while earning without stopping first.
