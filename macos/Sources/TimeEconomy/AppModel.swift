@@ -69,11 +69,11 @@ final class AppModel: ObservableObject {
         afterChange()
     }
 
-    /// 15, 30 and 60 minutes, as far as they're allowed now, or the most that is.
+    /// 5, 10, 15, 30 and 60 minutes as far as they're allowed now, plus the most that is.
     func buyOptions(_ rewardId: String) -> [Int] {
         let max = Int(economy.buyable(rewardId, snapshot) / 60_000)
-        let options = [15, 30, 60].filter { $0 <= max }
-        return options.isEmpty ? (max > 0 ? [max] : []) : options
+        guard max > 0 else { return [] }
+        return [1, 5, 10, 15, 30, 60].filter { $0 < max } + [max]
     }
 
     /// Bought minutes plus free grant time left today.

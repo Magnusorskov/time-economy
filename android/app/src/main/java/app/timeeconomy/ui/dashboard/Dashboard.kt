@@ -117,6 +117,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import app.timeeconomy.ui.common.BuyPicker
 import app.timeeconomy.ui.common.IconBadge
 import app.timeeconomy.ui.common.RateChip
 
@@ -739,7 +740,6 @@ private fun Ring(label: String, detail: String, fraction: Float, color: Color, m
 private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent: (DashboardEvent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val max = (r.buyableMillis / 60_000).toInt()
-    val options = listOf(15, 30, 60).filter { it <= max }.ifEmpty { listOfNotNull(max.takeIf { it > 0 }) }
     AlertDialog(
         onDismissRequest = { onEvent(DashboardEvent.DismissBuy) },
         icon = { IconBadge(iconForName(r.reward.name, isReward = true), colors.spend) },
@@ -755,12 +755,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
-                if (options.isEmpty()) {
-                    Text(
-                        if (r.buyableMillis <= 0) "Can't buy now" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                if (max <= 0) Text("Can't buy now", style = MaterialTheme.typography.bodyMedium)
                 // Nothing to watch for these (e.g. Reading), so they're started by hand.
                 if (r.reward.isManual && r.canStart) {
                     OutlinedButton(
@@ -768,16 +763,9 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) { Text("Start now · ${formatMinutes(r.spendableMillis)}") }
                 }
-                options.forEach { m ->
-                    Button(
-                        onClick = { onEvent(DashboardEvent.Buy(r.reward.id, m)) },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.spend, contentColor = colors.onSecondary),
-                    ) {
-                        Text("$m min", Modifier.weight(1f))
-                        Text("${formatPoints(m.toLong() * r.reward.cost.milliPerMinute)}")
-                    }
-                }
+                BuyPicker(max, r.reward.cost.milliPerMinute, colors.spend, colors.onSecondary, onBuy = {
+                    onEvent(DashboardEvent.Buy(r.reward.id, it))
+                })
             }
         },
         confirmButton = {},

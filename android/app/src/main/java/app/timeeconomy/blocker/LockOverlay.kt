@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.timeeconomy.ui.common.TimeEconomyTheme
 import app.timeeconomy.ui.common.Appearance
+import app.timeeconomy.ui.common.BuyPicker
 
 /** Everything the lock screen shows. Built by the blocker from a [app.timeeconomy.core.Block]. */
 data class LockOverlayState(
@@ -44,12 +45,12 @@ data class LockOverlayState(
     val earnLabel: String? = null,
     /** e.g. "Start YouTube (25m available)". */
     val spendLabel: String? = null,
-    /** Prepaid: amounts of time that can be bought right here. */
-    val buyOptions: List<BuyOption> = emptyList(),
+    /** Prepaid: the most minutes that can be bought right here (0 = none). */
+    val buyMaxMinutes: Int = 0,
+    /** Price of the reward, milli-points per minute. */
+    val buyMilliPerMinute: Int = 0,
 ) {
     enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED, BUY }
-
-    data class BuyOption(val minutes: Int, val label: String)
 }
 
 sealed class LockOverlayAction {
@@ -83,12 +84,10 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
                 Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(32.dp))
-            state.buyOptions.forEach { option ->
-                Button(
-                    onClick = { onAction(LockOverlayAction.Buy(option.minutes)) },
-                    Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.spend, contentColor = colors.onSecondary),
-                ) { Text("Buy ${option.label}") }
+            if (state.buyMaxMinutes > 0) {
+                BuyPicker(state.buyMaxMinutes, state.buyMilliPerMinute, colors.spend, colors.onSecondary, onBuy = {
+                    onAction(LockOverlayAction.Buy(it))
+                })
                 Spacer(Modifier.height(8.dp))
             }
             state.spendLabel?.let {

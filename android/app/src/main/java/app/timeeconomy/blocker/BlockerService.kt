@@ -302,7 +302,8 @@ class BlockerService : AccessibilityService() {
                         LockOverlayState.Kind.BUY, "$name is locked",
                         "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
-                        buyOptions = buyOptions(gate.buyableMillis, block.reward.cost.milliPerMinute),
+                        buyMaxMinutes = (gate.buyableMillis / 60_000).toInt(),
+                        buyMilliPerMinute = block.reward.cost.milliPerMinute,
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
@@ -444,13 +445,6 @@ class BlockerService : AccessibilityService() {
         val site = fg.url?.let { matcher.forUrl(it) } ?: return null
         if (!site.hardBlock) return null
         return config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }?.id ?: site.id
-    }
-
-    /** 15, 30 and 60 minutes, as far as they're allowed now, or the most that is. */
-    private fun buyOptions(buyableMillis: Long, milliPerMinute: Int): List<LockOverlayState.BuyOption> {
-        val max = (buyableMillis / 60_000).toInt()
-        val minutes = listOf(15, 30, 60).filter { it <= max }.ifEmpty { listOf(max) }.filter { it > 0 }
-        return minutes.map { m -> LockOverlayState.BuyOption(m, "${m} min · ${formatRate(m * milliPerMinute)} pts") }
     }
 
     private fun time(instant: Instant, live: EconomyRepository.Live): String =
