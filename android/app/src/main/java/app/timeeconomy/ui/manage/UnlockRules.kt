@@ -186,21 +186,12 @@ fun UnlockRulesScreenContent(
                 Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ListHint(
-                    "Rewards stay locked each day until the work and productive time below are logged. " +
-                        "The work break (focus windows) is always allowed.",
-                )
                 AppCard(ScreenPadding) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBadge(Icons.Default.Work, colors.earn)
                             Text("Work", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(
-                            "Hours per day, logged with activities marked as work. Type 6:18 or 6.3. " +
-                                "Extra work counts toward later days of the same week.",
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Alternating weeks (A/B)", Modifier.weight(1f))
                             Switch(checked = form.alternating, onCheckedChange = { change(form.copy(alternating = it)) })
@@ -245,12 +236,11 @@ fun UnlockRulesScreenContent(
                             value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
                             label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            supportingText = { Text("Any activity that earns points and isn't work") },
                         )
                     }
                 }
                 AppCard(ScreenPadding) {
-                    CardRow("Points expire every Monday", "Save up during the week, spend on the weekend", Icons.Default.EventRepeat, colors.night) {
+                    CardRow("Points expire every Monday", null, Icons.Default.EventRepeat, colors.night) {
                         Switch(checked = form.weeklyReset, onCheckedChange = { change(form.copy(weeklyReset = it)) })
                     }
                 }

@@ -164,7 +164,6 @@ fun GrantsScreenContent(
                         }
                     }
                 }
-                item { ListHint("Free minutes for chosen rewards, every day. They never turn into points and expire at midnight.") }
             }
             state.form?.let { GrantDialog(state, it, data.rewards, onEvent) }
         }

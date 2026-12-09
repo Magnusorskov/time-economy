@@ -65,7 +65,7 @@ struct SettingsView: View {
                     }
                 }
                 Button("Add activity") { editing = .activity(nil) }
-            } header: { Text("Activities: what earns points") }
+            } header: { Text("Activities") }
 
             Section {
                 ForEach(c.rewards) { r in
@@ -74,7 +74,7 @@ struct SettingsView: View {
                         symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
                 Button("Add reward") { editing = .reward(nil) }
-            } header: { Text("Rewards: what costs points") }
+            } header: { Text("Rewards") }
 
             Section {
                 ForEach(c.grants) { g in
@@ -96,7 +96,7 @@ struct SettingsView: View {
 
             Section { RulesEditor(saved: c.rules) } header: { Text("Unlock rules") }
 
-            Section { ChromeSuggestions() } header: { Text("Block suggestions from Chrome") }
+            Section { ChromeSuggestions() } header: { Text("Block suggestions") }
         }
         .sheet(item: $editing) { e in
             switch e {
@@ -135,10 +135,9 @@ private struct ChromeSuggestions: View {
             .filter { $0.millis >= 5 * minuteMillis || $0.visits >= 20 }
             .prefix(12)
         if sites == nil {
-            Button("Scan the last 7 days of Chrome history") { scan() }
-            Text("Read on this Mac only. Nothing is uploaded.").font(.caption).foregroundStyle(.secondary)
+            Button("Scan Chrome history") { scan() }
         } else if open.isEmpty {
-            Text(ChromeHistory.historyFiles().isEmpty ? "Chrome history wasn't found on this Mac." : "Nothing to suggest right now.")
+            Text(ChromeHistory.historyFiles().isEmpty ? "Chrome history not found" : "Nothing to suggest")
                 .foregroundStyle(.secondary)
             Button("Scan again") { scan() }
         } else {
@@ -219,7 +218,7 @@ private struct ActivityEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(rate) != nil, onSave: save) {
             TextField("Name", text: $name)
             TextField("Points per minute", text: $rate)
-            Toggle("Work (counts toward the work target, not productive time)", isOn: $work)
+            Toggle("Work", isOn: $work)
             if original != nil { Toggle("Archived", isOn: $archived) }
         }
         .onAppear {
@@ -254,8 +253,8 @@ private struct RewardEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(cost) != nil, onSave: save) {
             TextField("Name", text: $name)
             TextField("Costs points per minute", text: $cost)
-            TextField("Websites (comma separated, e.g. youtube.com)", text: $domains, axis: .vertical)
-            Toggle("Block when out of points or at bedtime", isOn: $hardBlock)
+            TextField("Websites (comma separated)", text: $domains, axis: .vertical)
+            Toggle("Hard block", isOn: $hardBlock)
             if original != nil { Toggle("Archived", isOn: $archived) }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
@@ -331,10 +330,10 @@ private struct WindowEditor: View {
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
             Picker("Type", selection: $type) {
                 Text("Sleep blackout").tag(WindowType.BLACKOUT)
-                Text("Focus window (work break cap)").tag(WindowType.FOCUS)
+                Text("Focus window").tag(WindowType.FOCUS)
             }
             TextField("Starts (HH:MM)", text: $start)
-            TextField("Ends (HH:MM, can be after midnight)", text: $end)
+            TextField("Ends (HH:MM)", text: $end)
             LabeledContent("Starts on") { DayPicker(days: $days) }
             if type == .FOCUS { TextField("Max minutes of rewards", text: $cap) }
         }
@@ -422,12 +421,9 @@ private struct RulesEditor: View {
                     if alternating { Text(total(weekB)).font(.callout.weight(.semibold)) }
                 }
             }
-            Text("Hours as 6:18 or 6.3. Extra work counts toward later days of the same week.")
-                .font(.caption).foregroundStyle(.secondary)
             TextField("Productive minutes per day", text: $productive)
             Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
             HStack {
-                Text("The work break (focus windows) is always allowed.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Save rules") {
                     if let r = parsed { model.store.save(rules: r); model.configChanged() }

@@ -79,7 +79,9 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
             Spacer(Modifier.height(24.dp))
             Text(state.title, style = MaterialTheme.typography.headlineMedium, color = colors.onBackground, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
-            Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            if (state.message.isNotBlank()) {
+                Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(32.dp))
             state.buyOptions.forEach { option ->
                 Button(

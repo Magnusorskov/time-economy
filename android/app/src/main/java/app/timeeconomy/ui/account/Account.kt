@@ -102,7 +102,7 @@ class AccountViewModel @Inject constructor(
             AccountEvent.SignOut -> {
                 api.signOut()
                 sync.resetCursors()
-                message.value = "Signed out. Data on this phone is kept."
+                message.value = "Signed out."
             }
             AccountEvent.SyncNow -> viewModelScope.launch { sync.syncNow() }
         }
@@ -116,7 +116,7 @@ class AccountViewModel @Inject constructor(
                 call(form.value)
                 sync.resetCursors()
                 form.update { it.copy(password = "") }
-                message.value = if (sync.syncNow()) "Signed in and synced." else "Signed in. Sync will retry shortly."
+                message.value = if (sync.syncNow()) "Signed in and synced." else "Signed in."
             } catch (e: Exception) {
                 message.value = e.message ?: "Couldn't sign in."
             } finally {
@@ -152,7 +152,7 @@ fun AccountScreenContent(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 IconBadge(Icons.Default.CloudSync, colors.night)
                                 Text(
-                                    "Sign in to keep your balance, rules and sessions in sync with your Mac. Everything works offline without an account.",
+                                    "Sign in to sync with your Mac.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f),
                                 )

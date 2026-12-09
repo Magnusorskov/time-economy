@@ -78,7 +78,7 @@ data class ActivitiesScreenState(
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val rateError: String?
-        get() = form?.let { if (parseRate(it.earn) == null) "Enter points per minute, e.g. 1.5" else null }
+        get() = form?.let { if (parseRate(it.earn) == null) "Enter a number, e.g. 1.5" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && rateError == null
 }
 
@@ -172,7 +172,6 @@ fun ActivitiesScreenContent(
                         }
                     }
                 }
-                item { ListHint("Work activities count toward the daily work target. Anything else that earns points counts as productive time.") }
             }
         }
     }
@@ -198,13 +197,7 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
                 )
                 state.rateError?.let { Text(it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Work")
-                        Text(
-                            if (form.work) "Counts toward the daily work target" else "Counts as productive time if it earns points",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                    Text("Work", Modifier.weight(1f))
                     Switch(checked = form.work, onCheckedChange = { change(form.copy(work = it)) })
                 }
                 if (form.id != null) {

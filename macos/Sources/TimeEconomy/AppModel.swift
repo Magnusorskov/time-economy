@@ -49,7 +49,7 @@ final class AppModel: ObservableObject {
 
     func startReward(_ id: String) {
         if store.start(.REWARD, id) == nil {
-            message = "No time available for this reward right now."
+            message = "No time left"
         }
         afterChange()
     }
@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
     /// Buys minutes of a reward with points (prepaid, rule 15).
     func buy(_ rewardId: String, minutes: Int) {
         if !store.buy(rewardId, minutes: minutes) {
-            message = "Can't buy time for this reward right now."
+            message = "Can't buy now"
         }
         afterChange()
     }
@@ -232,17 +232,17 @@ final class AppModel: ObservableObject {
         }
         if let warnAt = active.warnAt, now >= warnAt, warnedSessionId != active.session.id {
             warnedSessionId = active.session.id
-            let why = active.mustStopReason == .BLACKOUT ? "Bedtime starts" : "Time runs out"
-            notify("5 minutes left on \(name)", "\(why) in 5 minutes.")
+            let why = active.mustStopReason == .BLACKOUT ? "Bedtime soon" : ""
+            notify("5 min left on \(name)", why)
         }
     }
 
     private func stopMessage(_ reason: StopReason?) -> String {
         switch reason {
-        case .BLACKOUT: return "Bedtime has started. Rewards are locked until the blackout ends."
-        case .FOCUS_CAP_REACHED: return "You've used this focus window's reward cap."
-        case .LOCKED: return "The work break is over. Rewards unlock once today's work and productive time are done."
-        default: return "Your bought time is used up. Buy more from the menu bar."
+        case .BLACKOUT: return "Bedtime"
+        case .FOCUS_CAP_REACHED: return "Break used up"
+        case .LOCKED: return "Break over"
+        default: return "Time's up"
         }
     }
 
@@ -298,9 +298,9 @@ func formatRate(_ r: PointRate) -> String {
 func unlockText(_ u: UnlockStatus) -> String? {
     if u.unlocked { return nil }
     var parts: [String] = []
-    if !u.workMet { parts.append("\(formatMinutes(u.workLeftMillis)) more work") }
-    if !u.productiveMet { parts.append("\(formatMinutes(u.productiveLeftMillis)) more productive time") }
-    return "Rewards unlock after " + parts.joined(separator: " and ")
+    if !u.workMet { parts.append("\(formatMinutes(u.workLeftMillis)) work") }
+    if !u.productiveMet { parts.append("\(formatMinutes(u.productiveLeftMillis)) productive") }
+    return parts.joined(separator: " · ") + " left"
 }
 
 func formatTime(_ millis: Millis) -> String {

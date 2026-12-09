@@ -157,7 +157,7 @@ class BlockerService : AccessibilityService() {
             ?.let { config.activity(it.session.targetId) }?.takeIf { !it.archived }
             ?: config.activities.firstOrNull { !it.archived }
         earnActivityId = earn?.id
-        val earnLabel = earn?.let { "Start a ${it.name} session to earn time" }
+        val earnLabel = earn?.let { "Start ${it.name}" }
 
         val state = when (block) {
             Block.Tamper -> {
@@ -165,7 +165,7 @@ class BlockerService : AccessibilityService() {
                 LockOverlayState(
                     LockOverlayState.Kind.TAMPER,
                     "Protected",
-                    "Strict mode keeps the blocker switched on. If you really need to change it, use the emergency unlock in Time Economy.",
+                    "Strict mode is on.",
                 )
             }
             is Block.LockedReward -> {
@@ -174,37 +174,35 @@ class BlockerService : AccessibilityService() {
                 val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
-                        LockOverlayState.Kind.BEDTIME, "Bedtime", "$name is locked until ${time(gate.endsAt, live)}. Sleep well.",
+                        LockOverlayState.Kind.BEDTIME, "Bedtime", "Until ${time(gate.endsAt, live)}",
                     )
                     is Gate.FocusCapReached -> LockOverlayState(
-                        LockOverlayState.Kind.FOCUS_CAP, "Focus time",
-                        "You've used this focus window's reward time. $name unlocks again at ${time(gate.windowEndsAt, live)}.",
+                        LockOverlayState.Kind.FOCUS_CAP, "Break used up",
+                        "Until ${time(gate.windowEndsAt, live)}",
                         earnLabel = earnLabel,
                     )
                     is Gate.Locked -> LockOverlayState(
                         LockOverlayState.Kind.LOCKED, "Not yet",
-                        "$name unlocks after " + buildList {
-                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} more work")
-                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} more productive time")
-                        }.joinToString(" and ") + " today.",
+                        buildList {
+                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} work")
+                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} productive")
+                        }.joinToString(" · ") + " left",
                         earnLabel = earnLabel,
                     )
                     Gate.ZeroBalance -> LockOverlayState(
                         LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
-                        "You don't have enough points for $name. Earn some to unlock it.",
+                        "",
                         earnLabel = earnLabel,
                     )
                     is Gate.NeedsPurchase -> LockOverlayState(
                         LockOverlayState.Kind.BUY, "$name is locked",
-                        (if (block.reward.id == BROWSING_REWARD_ID) "Buy Browsing time to unlock all blocked websites." else "Buy time to use $name.") +
-                            " It only counts down while it's open.",
+                        "",
                         earnLabel = earnLabel,
                         buyOptions = buyOptions(gate.buyableMillis, block.reward.cost.milliPerMinute),
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
-                        (if (block.reward.id == BROWSING_REWARD_ID) "Start Browsing to unlock all blocked websites." else "Start a session to use $name.") +
-                            " You have ${formatMinutes(gate.spendableMillis)} available.",
+                        "${formatMinutes(gate.spendableMillis)} available",
                         earnLabel = earnLabel,
                         spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
                     )

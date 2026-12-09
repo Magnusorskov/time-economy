@@ -101,7 +101,7 @@ data class SchedulesScreenState(
     val capError: String?
         get() = form?.takeIf { it.type == WindowType.FOCUS }?.let {
             val c = it.capMinutes.toIntOrNull()
-            if (c == null || c < 0) "Enter the cap in minutes (0 blocks rewards entirely)" else null
+            if (c == null || c < 0) "Enter minutes" else null
         }
     val isFormValid: Boolean get() = form != null && timeError == null && daysError == null && capError == null
 }
@@ -218,7 +218,6 @@ fun SchedulesScreenContent(
                         CardRow("Add blackout", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
-                item { ListHint("No rewards at all during a blackout. Earning still works.") }
                 item { SectionTitle("Focus windows") }
                 item {
                     AppCard(ScreenPadding) {
@@ -236,7 +235,6 @@ fun SchedulesScreenContent(
                         CardRow("Add focus window", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
                     }
                 }
-                item { ListHint("Caps the total reward time inside the window, from grants and points together. This is the work break: it skips the unlock rules.") }
             }
         }
     }
@@ -260,16 +258,15 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                     OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text("End") }, singleLine = true)
                 }
                 state.timeError?.let { Text(it) }
-                Text("An end before the start runs past midnight. Days are the days it starts.")
                 DayPicker(form.days) { d -> change(form.copy(days = if (d in form.days) form.days - d else form.days + d)) }
                 state.daysError?.let { Text(it) }
                 if (form.type == WindowType.FOCUS) {
                     OutlinedTextField(
                         form.capMinutes, { change(form.copy(capMinutes = it)) },
-                        label = { Text("Max reward minutes in this window") }, singleLine = true,
+                        label = { Text("Reward cap (min)") }, singleLine = true,
                         isError = state.capError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { Text(state.capError ?: "Counts daily grants and earned time together") },
+                        supportingText = state.capError?.let { e -> { Text(e) } },
                     )
                 }
             }

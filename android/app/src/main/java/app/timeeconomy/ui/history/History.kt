@@ -141,7 +141,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                 if (data.days.isEmpty()) {
                     item {
                         AppCard(ScreenPadding) {
-                            CardRow("Nothing yet", "Finished sessions show up here", Icons.Default.History, colors.onSurfaceVariant)
+                            CardRow("No sessions yet", null, Icons.Default.History, colors.onSurfaceVariant)
                         }
                     }
                 }

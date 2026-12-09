@@ -219,7 +219,7 @@ class DashboardViewModel @Inject constructor(
         when (event) {
             is DashboardEvent.StartActivity -> viewModelScope.launch { controller.startActivity(event.id) }
             is DashboardEvent.StartReward -> viewModelScope.launch {
-                if (!controller.startReward(event.id)) message.value = "This reward can't start right now."
+                if (!controller.startReward(event.id)) message.value = "Can't start now"
             }
             DashboardEvent.Stop -> viewModelScope.launch { controller.stop() }
             DashboardEvent.DismissMessage -> message.value = null
@@ -227,7 +227,7 @@ class DashboardViewModel @Inject constructor(
             DashboardEvent.DismissBuy -> buying.value = null
             is DashboardEvent.Buy -> viewModelScope.launch {
                 buying.value = null
-                if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy that time right now."
+                if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy"
             }
         }
     }
@@ -279,12 +279,12 @@ fun DashboardScreenContent(
             }
             item { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
-                item { Notice(Icons.Default.Bedtime, "Bedtime: rewards are locked until ${end.format(TIME)}", colors.night, ScreenPadding) }
+                item { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
             items(data.focus) { f ->
                 Notice(
                     Icons.Default.WorkOutline,
-                    "Work break until ${f.endsAt.format(TIME)}: ${formatMinutes(f.remainingMillis)} of rewards left",
+                    "Break until ${f.endsAt.format(TIME)} · ${formatMinutes(f.remainingMillis)} left",
                     colors.night,
                     ScreenPadding,
                 )
@@ -294,7 +294,7 @@ fun DashboardScreenContent(
             if (data.activities.isEmpty()) {
                 item {
                     AppCard(ScreenPadding) {
-                        CardRow("No activities yet", "Add one to start earning", Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
+                        CardRow("Add an activity", null, Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
                     }
                 }
             }
@@ -513,14 +513,6 @@ private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
                 )
             }
         }
-        if (inFocus && !u.unlocked) {
-            Text(
-                "The work break is open now.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            )
-        }
     }
 }
 
@@ -563,20 +555,15 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     buildList {
-                        if (r.creditMillis > 0) add("${formatMinutes(r.creditMillis)} bought and not used yet.")
-                        if (r.grantMillis > 0) add("${formatMinutes(r.grantMillis)} free today, used first.")
-                        add(
-                            if (r.reward.id == BROWSING_REWARD_ID) "It only counts down while a blocked website is open."
-                            else "It only counts down while ${r.reward.name} is open.",
-                        )
-                        add("You have ${formatPoints(points)}.")
-                    }.joinToString(" "),
+                        if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
+                        add(formatPoints(points))
+                    }.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
                 if (options.isEmpty()) {
                     Text(
-                        if (r.buyableMillis <= 0) "Nothing can be bought right now." else "",
+                        if (r.buyableMillis <= 0) "Can't buy now" else "",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

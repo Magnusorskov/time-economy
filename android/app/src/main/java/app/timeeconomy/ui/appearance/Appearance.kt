@@ -119,7 +119,6 @@ fun AppearanceScreenContent(
                         PaletteRow(p, dark, selected = p == data.appearance.palette) { onEvent(AppearanceEvent.SelectPalette(p)) }
                     }
                 }
-                ListHint("Each theme has three colours: earning, spending, and locks and bedtime.")
             }
         }
     }

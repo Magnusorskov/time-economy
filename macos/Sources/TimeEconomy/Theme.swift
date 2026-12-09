@@ -171,7 +171,6 @@ struct AppearanceView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("Light and dark follow your Mac's appearance setting.").font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }

@@ -89,7 +89,7 @@ data class RewardsScreenState(
     val domainError: String?
         get() = form?.domains?.toEntries()?.firstOrNull { RewardMatcher.hostOf(it) != it.removePrefix("www.") }
             ?.let { "\"$it\" isn't a plain domain like youtube.com" }
-    val costError: String? get() = form?.let { if (parseRate(it.cost) == null) "Enter points per minute, e.g. 3" else null }
+    val costError: String? get() = form?.let { if (parseRate(it.cost) == null) "Enter a number, e.g. 3" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && domainError == null && costError == null
 }
 
@@ -185,7 +185,6 @@ fun RewardsScreenContent(
                         }
                     }
                 }
-                item { ListHint("Websites are blocked one by one, but a Browsing session unlocks all of them. Daily free grant minutes are used before points.") }
             }
         }
     }
@@ -208,20 +207,20 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     value = form.cost, onValueChange = { change(form.copy(cost = it)) },
                     label = { Text("Costs points per minute") }, isError = state.costError != null, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    supportingText = { Text(state.costError ?: "Daily grant minutes are used first, for free") },
+                    supportingText = state.costError?.let { e -> { Text(e) } },
                 )
                 OutlinedTextField(
                     value = form.packages, onValueChange = { change(form.copy(packages = it)) },
-                    label = { Text("Android apps (package names)") }, minLines = 2,
-                    supportingText = { Text("e.g. com.google.android.youtube") },
+                    label = { Text("Apps") }, minLines = 2,
+                    placeholder = { Text("com.google.android.youtube") },
                 )
                 OutlinedTextField(
                     value = form.domains, onValueChange = { change(form.copy(domains = it)) },
                     label = { Text("Websites") }, minLines = 2, isError = state.domainError != null,
-                    supportingText = { Text(state.domainError ?: "e.g. youtube.com (subdomains are included)") },
+                    placeholder = { Text("youtube.com") }, supportingText = state.domainError?.let { e -> { Text(e) } },
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Block when out of time or at bedtime", Modifier.weight(1f))
+                    Text("Hard block", Modifier.weight(1f))
                     Switch(checked = form.hardBlock, onCheckedChange = { change(form.copy(hardBlock = it)) })
                 }
                 if (form.id != null) {

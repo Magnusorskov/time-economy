@@ -85,16 +85,16 @@ class SessionService : LifecycleService() {
         val warnAt = active.warnAt
         if (warnAt != null && !snap.now.isBefore(warnAt) && warnedSessionId != session.id) {
             warnedSessionId = session.id
-            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime starts" else "Time runs out"
-            Notifications.alert(this, "5 minutes left on $name", "$why in 5 minutes.")
+            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime soon" else ""
+            Notifications.alert(this, "5 min left on $name", why)
         }
     }
 
     private fun stopMessage(reason: StopReason?) = when (reason) {
-        StopReason.BLACKOUT -> "Bedtime has started. Rewards are locked until the blackout ends."
-        StopReason.FOCUS_CAP_REACHED -> "You've used this focus window's reward cap."
-        StopReason.LOCKED -> "The work break is over. Rewards unlock once today's work and productive time are done."
-        else -> "You're out of points. Start an activity to earn more."
+        StopReason.BLACKOUT -> "Bedtime"
+        StopReason.FOCUS_CAP_REACHED -> "Break used up"
+        StopReason.LOCKED -> "Break over"
+        else -> "Time's up"
     }
 
     /** Only touch the notification when its text changes, to stay under Android's update rate limit. */

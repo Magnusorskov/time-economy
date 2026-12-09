@@ -147,12 +147,7 @@ fun SuggestionsScreenContent(
                     AppCard(ScreenPadding) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBadge(Icons.Default.Insights, colors.night)
-                            Text("See which apps take most of your time, and turn them into rewards.", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "This needs Usage access: find Time Economy in the list and switch it on. Nothing leaves your phone.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant,
-                            )
+                            Text("Needs Usage access", style = MaterialTheme.typography.titleMedium)
                             Button(onClick = { onNavigate(SuggestionsNavIntent.OpenUsageAccess) }) { Text("Open Usage access") }
                         }
                     }
@@ -165,11 +160,10 @@ fun SuggestionsScreenContent(
                 contentPadding = PaddingValues(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item { ListHint("Your most-used apps in the last 7 days that aren't rewards yet.") }
                 if (data.suggestions.isEmpty()) {
                     item {
                         AppCard(ScreenPadding) {
-                            CardRow("Nothing to suggest", "Every app you use a lot is already a reward", Icons.Default.Insights, colors.night)
+                            CardRow("Nothing to suggest", null, Icons.Default.Insights, colors.night)
                         }
                     }
                 }
