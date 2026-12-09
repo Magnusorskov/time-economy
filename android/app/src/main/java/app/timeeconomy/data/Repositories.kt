@@ -1,0 +1,151 @@
+package app.timeeconomy.data
+
+import app.timeeconomy.core.Activity
+import app.timeeconomy.core.BlackoutWindow
+import app.timeeconomy.core.Config
+import app.timeeconomy.core.DailyGrant
+import app.timeeconomy.core.Economy
+import app.timeeconomy.core.FocusWindow
+import app.timeeconomy.core.Rate
+import app.timeeconomy.core.Reward
+import app.timeeconomy.core.Session
+import app.timeeconomy.core.SessionKind
+import app.timeeconomy.core.Snapshot
+import app.timeeconomy.core.TimeWindow
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+interface Clock {
+    fun now(): Instant
+    fun zone(): ZoneId
+}
+
+class SystemClock @Inject constructor() : Clock {
+    override fun now(): Instant = Instant.now()
+    override fun zone(): ZoneId = ZoneId.systemDefault()
+}
+
+// ---- mapping ------------------------------------------------------------------------------
+
+fun ActivityEntity.toDomain() = Activity(id, name, Rate(activityMinutes, rewardMinutes), archived)
+fun Activity.toEntity() = ActivityEntity(id, name, rate.activityMinutes, rate.rewardMinutes, archived)
+
+fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived)
+fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived)
+
+fun GrantEntity.toDomain() = DailyGrant(id, name, minutesPerDay, rewardIds)
+fun DailyGrant.toEntity() = GrantEntity(id, name, minutesPerDay, rewardIds)
+
+fun WindowEntity.toTimeWindow() = TimeWindow(
+    LocalTime.ofSecondOfDay(startMinute * 60L),
+    LocalTime.ofSecondOfDay(endMinute * 60L),
+    days.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet(),
+)
+
+fun SessionEntity.toDomain() = Session(
+    id, SessionKind.valueOf(kind), targetId,
+    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli),
+)
+
+private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli())
+
+// ---- repositories -------------------------------------------------------------------------
+
+@Singleton
+class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
+
+    val windows: Flow<List<WindowEntity>> = dao.windows()
+
+    val config: Flow<Config> = combine(dao.activities(), dao.rewards(), dao.grants(), dao.windows()) { a, r, g, w ->
+        Config(
+            activities = a.map { it.toDomain() },
+            rewards = r.map { it.toDomain() },
+            grants = g.map { it.toDomain() },
+            blackouts = w.filter { it.type == WindowType.BLACKOUT }.map { BlackoutWindow(it.id, it.toTimeWindow()) },
+            focusWindows = w.filter { it.type == WindowType.FOCUS }
+                .map { FocusWindow(it.id, it.toTimeWindow(), it.capMinutes) },
+        )
+    }
+
+    suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
+    suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
+    suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
+    suspend fun save(window: WindowEntity) = dao.upsert(window)
+    suspend fun deleteGrant(id: String) = dao.deleteGrant(id)
+    suspend fun deleteWindow(id: String) = dao.deleteWindow(id)
+
+    /** First-run examples so the dashboard isn't empty. */
+    suspend fun seedIfEmpty() {
+        if (dao.activityCount() > 0) return
+        save(Activity(newId(), "Coding", Rate(3, 1)))
+        save(Activity(newId(), "Studying", Rate(2, 1)))
+        val yt = Reward(newId(), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"))
+        val reddit = Reward(newId(), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"))
+        val reading = Reward(newId(), "Reading", hardBlock = false)
+        listOf(yt, reddit, reading).forEach { save(it) }
+        save(DailyGrant(newId(), "Reading time", 30, setOf(reading.id)))
+    }
+}
+
+@Singleton
+class SessionRepository @Inject constructor(
+    private val dao: SessionDao,
+    private val clock: Clock,
+) {
+    val sessions: Flow<List<Session>> = dao.all().map { list -> list.map { it.toDomain() } }
+
+    /** Starts a session; any running session (activity or reward) is stopped first. */
+    suspend fun start(kind: SessionKind, targetId: String): Session {
+        val session = Session(newId(), kind, targetId, clock.now())
+        dao.startExclusive(session.toEntity())
+        return session
+    }
+
+    suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())
+
+    suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
+
+    suspend fun hasRunning(): Boolean = dao.running() != null
+}
+
+/**
+ * Live economy state: replays config + sessions through the core rules once a second.
+ * App-wide singleton so the UI, the timer service and (M2) the blocker all see the same numbers.
+ */
+@Singleton
+class EconomyRepository @Inject constructor(
+    configRepository: ConfigRepository,
+    sessionRepository: SessionRepository,
+    private val clock: Clock,
+    appScope: CoroutineScope,
+) {
+    private val ticker: Flow<Instant> = flow {
+        while (true) {
+            emit(clock.now())
+            delay(1_000)
+        }
+    }
+
+    data class Live(val economy: Economy, val snapshot: Snapshot)
+
+    val live: StateFlow<Live?> = combine(configRepository.config, sessionRepository.sessions, ticker) { c, s, now ->
+        val economy = Economy(c, clock.zone())
+        Live(economy, economy.snapshot(s, now))
+    }.stateIn(appScope, SharingStarted.Eagerly, null)
+}
+
+fun newId(): String = UUID.randomUUID().toString()

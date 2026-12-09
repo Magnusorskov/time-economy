@@ -1,0 +1,126 @@
+package app.timeeconomy
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import app.timeeconomy.ui.common.TimeEconomyTheme
+import app.timeeconomy.ui.dashboard.DashboardNavIntent
+import app.timeeconomy.ui.dashboard.DashboardScreen
+import app.timeeconomy.ui.history.HistoryScreen
+import app.timeeconomy.ui.manage.ActivitiesScreen
+import app.timeeconomy.ui.manage.GrantsScreen
+import app.timeeconomy.ui.manage.ManageNavIntent
+import app.timeeconomy.ui.manage.ManageScreen
+import app.timeeconomy.ui.manage.RewardsScreen
+import app.timeeconomy.ui.schedules.SchedulesScreen
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        setContent { TimeEconomyTheme { AppNavigation() } }
+    }
+}
+
+private object Routes {
+    const val DASHBOARD = "dashboard"
+    const val HISTORY = "history"
+    const val MANAGE = "manage"
+    const val ACTIVITIES = "manage/activities"
+    const val REWARDS = "manage/rewards"
+    const val GRANTS = "manage/grants"
+    const val SCHEDULES = "manage/schedules"
+}
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Routes.DASHBOARD, "Today", Icons.Default.Home),
+    Tab(Routes.HISTORY, "History", Icons.Default.History),
+    Tab(Routes.MANAGE, "Manage", Icons.Default.Tune),
+)
+
+@Composable
+private fun AppNavigation() {
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val current = backStack?.destination?.route
+
+    fun selectTab(route: String) = nav.navigate(route) {
+        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = current == tab.route || (tab.route == Routes.MANAGE && current?.startsWith("manage/") == true),
+                        onClick = { selectTab(tab.route) },
+                        icon = { Icon(tab.icon, contentDescription = null) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier.padding(padding)) {
+            composable(Routes.DASHBOARD) {
+                DashboardScreen(onNavigate = { intent ->
+                    when (intent) {
+                        DashboardNavIntent.OpenManage -> selectTab(Routes.MANAGE)
+                    }
+                })
+            }
+            composable(Routes.HISTORY) { HistoryScreen() }
+            composable(Routes.MANAGE) {
+                ManageScreen(onNavigate = { intent ->
+                    nav.navigate(
+                        when (intent) {
+                            ManageNavIntent.Activities -> Routes.ACTIVITIES
+                            ManageNavIntent.Rewards -> Routes.REWARDS
+                            ManageNavIntent.Grants -> Routes.GRANTS
+                            ManageNavIntent.Schedules -> Routes.SCHEDULES
+                        },
+                    )
+                })
+            }
+            composable(Routes.ACTIVITIES) { ActivitiesScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.REWARDS) { RewardsScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.GRANTS) { GrantsScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
+        }
+    }
+}
