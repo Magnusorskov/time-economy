@@ -17,7 +17,7 @@ module PhoneLink {
 
     function onMessage(msg as Communications.PhoneAppMessage) as Void {
         var data = msg.data;
-        if (data instanceof Dictionary && "snap".equals((data as Dictionary)["t"])) {
+        if (data instanceof Dictionary && "snap".equals((data as Dictionary)["t"] as Object?)) {
             Snapshot.save(data as Dictionary);
             WatchUi.requestUpdate();
         }
@@ -41,7 +41,7 @@ module PhoneLink {
         while (queue.size() > 50) {
             queue = queue.slice(1, null);
         }
-        Application.Storage.setValue("outbox", queue);
+        Application.Storage.setValue("outbox", queue as Array<Application.Storage.ValueType>);
         flush();
     }
 
@@ -59,14 +59,14 @@ module PhoneLink {
             return;
         }
         sending = true;
-        Communications.transmit(queue[0], null, new SendListener());
+        Communications.transmit(queue[0] as Communications.TransmitType, null, new SendListener());
     }
 
     function onSent() as Void {
         sending = false;
         var queue = outbox();
         if (queue.size() > 0) {
-            Application.Storage.setValue("outbox", queue.slice(1, null));
+            Application.Storage.setValue("outbox", queue.slice(1, null) as Array<Application.Storage.ValueType>);
         }
         flush();
     }
