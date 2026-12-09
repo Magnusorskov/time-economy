@@ -1,5 +1,6 @@
 package app.timeeconomy.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -12,7 +13,12 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+
+// Config rows carry `dirty` (changed locally, not yet pushed) and `updatedAt` (local edit time,
+// used to only clear `dirty` if the row wasn't edited again during a push).
 
 @Entity(tableName = "activities")
 data class ActivityEntity(
@@ -21,6 +27,8 @@ data class ActivityEntity(
     val activityMinutes: Int,
     val rewardMinutes: Int,
     val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "rewards")
@@ -31,6 +39,8 @@ data class RewardEntity(
     val domains: Set<String>,
     val hardBlock: Boolean,
     val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "grants")
@@ -39,6 +49,9 @@ data class GrantEntity(
     val name: String,
     val minutesPerDay: Int,
     val rewardIds: Set<String>,
+    @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
 
 enum class WindowType { BLACKOUT, FOCUS }
@@ -54,6 +67,9 @@ data class WindowEntity(
     val days: Set<String>,
     /** Focus windows only. */
     val capMinutes: Int = 0,
+    @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "sessions")
@@ -63,7 +79,7 @@ data class SessionEntity(
     val targetId: String,
     val startMillis: Long,
     val endMillis: Long?,
-    /** Set when the server has acknowledged this version of the row (used by sync, M3). */
+    /** Set when the server has this version of the row; null means it still needs pushing. */
     val syncedAt: Long? = null,
 )
 
@@ -83,10 +99,10 @@ interface ConfigDao {
     @Query("SELECT * FROM rewards ORDER BY name")
     fun rewards(): Flow<List<RewardEntity>>
 
-    @Query("SELECT * FROM grants ORDER BY name")
+    @Query("SELECT * FROM grants WHERE deleted = 0 ORDER BY name")
     fun grants(): Flow<List<GrantEntity>>
 
-    @Query("SELECT * FROM windows ORDER BY type, startMinute")
+    @Query("SELECT * FROM windows WHERE deleted = 0 ORDER BY type, startMinute")
     fun windows(): Flow<List<WindowEntity>>
 
     @Upsert suspend fun upsert(activity: ActivityEntity)
@@ -94,14 +110,51 @@ interface ConfigDao {
     @Upsert suspend fun upsert(grant: GrantEntity)
     @Upsert suspend fun upsert(window: WindowEntity)
 
-    @Query("DELETE FROM grants WHERE id = :id")
-    suspend fun deleteGrant(id: String)
+    @Query("UPDATE grants SET deleted = 1, dirty = 1, updatedAt = :now WHERE id = :id")
+    suspend fun deleteGrant(id: String, now: Long)
 
-    @Query("DELETE FROM windows WHERE id = :id")
-    suspend fun deleteWindow(id: String)
+    @Query("UPDATE windows SET deleted = 1, dirty = 1, updatedAt = :now WHERE id = :id")
+    suspend fun deleteWindow(id: String, now: Long)
 
     @Query("SELECT COUNT(*) FROM activities")
     suspend fun activityCount(): Int
+
+    // ---- sync ----
+
+    @Query("SELECT * FROM activities WHERE dirty = 1") suspend fun dirtyActivities(): List<ActivityEntity>
+    @Query("SELECT * FROM rewards WHERE dirty = 1") suspend fun dirtyRewards(): List<RewardEntity>
+    @Query("SELECT * FROM grants WHERE dirty = 1") suspend fun dirtyGrants(): List<GrantEntity>
+    @Query("SELECT * FROM windows WHERE dirty = 1") suspend fun dirtyWindows(): List<WindowEntity>
+
+    @Query("UPDATE activities SET dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markActivityClean(id: String, updatedAt: Long)
+
+    @Query("UPDATE rewards SET dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markRewardClean(id: String, updatedAt: Long)
+
+    @Query("UPDATE grants SET dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markGrantClean(id: String, updatedAt: Long)
+
+    @Query("UPDATE windows SET dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markWindowClean(id: String, updatedAt: Long)
+
+    @Query("SELECT dirty FROM activities WHERE id = :id") suspend fun activityDirty(id: String): Boolean?
+    @Query("SELECT dirty FROM rewards WHERE id = :id") suspend fun rewardDirty(id: String): Boolean?
+    @Query("SELECT dirty FROM grants WHERE id = :id") suspend fun grantDirty(id: String): Boolean?
+    @Query("SELECT dirty FROM windows WHERE id = :id") suspend fun windowDirty(id: String): Boolean?
+
+    /** Apply a row from the server unless there is an unpushed local edit (which wins on next push). */
+    @Transaction
+    suspend fun applyRemote(activity: ActivityEntity) { if (activityDirty(activity.id) != true) upsert(activity) }
+
+    @Transaction
+    suspend fun applyRemote(reward: RewardEntity) { if (rewardDirty(reward.id) != true) upsert(reward) }
+
+    @Transaction
+    suspend fun applyRemote(grant: GrantEntity) { if (grantDirty(grant.id) != true) upsert(grant) }
+
+    @Transaction
+    suspend fun applyRemote(window: WindowEntity) { if (windowDirty(window.id) != true) upsert(window) }
 }
 
 @Dao
@@ -127,15 +180,66 @@ interface SessionDao {
         stopRunning(session.startMillis)
         insert(session)
     }
+
+    // ---- sync ----
+
+    @Query("SELECT * FROM sessions WHERE syncedAt IS NULL")
+    suspend fun unsynced(): List<SessionEntity>
+
+    @Query("UPDATE sessions SET syncedAt = :now WHERE id = :id AND endMillis IS :endMillis")
+    suspend fun markSynced(id: String, endMillis: Long?, now: Long)
+
+    @Query("SELECT * FROM sessions WHERE id = :id")
+    suspend fun byId(id: String): SessionEntity?
+
+    /**
+     * Merge a session from the server: the earliest stop wins and a running copy never
+     * reopens a stopped one (same rule as the server and Economy.normalize).
+     */
+    @Transaction
+    suspend fun applyRemote(remote: SessionEntity, now: Long) {
+        val local = byId(remote.id)
+        if (local == null) {
+            insert(remote.copy(syncedAt = now))
+            return
+        }
+        val end = listOfNotNull(local.endMillis, remote.endMillis).minOrNull()
+        // If the local copy has a stop the server doesn't know yet, keep it marked for pushing.
+        val needsPush = local.endMillis != null && (remote.endMillis == null || local.endMillis < remote.endMillis)
+        insert(local.copy(endMillis = end, syncedAt = if (needsPush) null else now))
+    }
+
+    /** Local changes waiting to be pushed, across all tables. */
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM activities WHERE dirty = 1) + (SELECT COUNT(*) FROM rewards WHERE dirty = 1) + " +
+            "(SELECT COUNT(*) FROM grants WHERE dirty = 1) + (SELECT COUNT(*) FROM windows WHERE dirty = 1) + " +
+            "(SELECT COUNT(*) FROM sessions WHERE syncedAt IS NULL)",
+    )
+    fun pendingCount(): Flow<Int>
 }
 
 @Database(
     entities = [ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class, SessionEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun configDao(): ConfigDao
     abstract fun sessionDao(): SessionDao
+
+    companion object {
+        /** v2: sync bookkeeping (dirty/updatedAt) and soft deletes for grants and windows. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (table in listOf("activities", "rewards", "grants", "windows")) {
+                    db.execSQL("ALTER TABLE $table ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("ALTER TABLE $table ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                }
+                db.execSQL("ALTER TABLE grants ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE windows ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE sessions SET syncedAt = NULL")
+            }
+        }
+    }
 }

@@ -3,6 +3,7 @@ package app.timeeconomy
 import android.app.Application
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.SessionRepository
+import app.timeeconomy.data.sync.SyncManager
 import app.timeeconomy.service.Notifications
 import app.timeeconomy.service.SessionService
 import dagger.hilt.android.HiltAndroidApp
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 class TimeEconomyApp : Application() {
     @Inject lateinit var configRepository: ConfigRepository
     @Inject lateinit var sessionRepository: SessionRepository
+    @Inject lateinit var syncManager: SyncManager
     @Inject lateinit var appScope: CoroutineScope
 
     override fun onCreate() {
@@ -24,5 +26,6 @@ class TimeEconomyApp : Application() {
             // If a session was running when the process died, bring the timer back.
             if (sessionRepository.hasRunning()) SessionService.startIfNeeded(this@TimeEconomyApp)
         }
+        syncManager.start()
     }
 }
