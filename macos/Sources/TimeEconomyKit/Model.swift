@@ -33,16 +33,22 @@ public struct Activity: Codable, Hashable, Identifiable, Sendable {
     public var earn: PointRate
     /// Work counts toward the work target instead of productive time.
     public var work: Bool
+    /// Deleted in the apps: hidden, but past sessions still count.
     public var archived: Bool
+    /// Whether time on it counts toward the daily productive minutes (work never does).
+    public var countsProductive: Bool = true
+    public var style = Style()
 
-    public init(id: String, name: String, earn: PointRate, work: Bool = false, archived: Bool = false) {
+    public init(id: String, name: String, earn: PointRate, work: Bool = false, archived: Bool = false,
+                countsProductive: Bool = true, style: Style = Style()) {
         self.id = id; self.name = name; self.earn = earn; self.work = work; self.archived = archived
+        self.countsProductive = countsProductive; self.style = style
     }
 
-    /// Anything that earns points and isn't work.
-    public var productive: Bool { !work && earn.milliPerMinute > 0 }
+    /// Earns points, isn't work, and is marked as productive.
+    public var productive: Bool { !work && countsProductive && earn.milliPerMinute > 0 }
 
-    private enum CodingKeys: String, CodingKey { case id, name, earn, work, archived }
+    private enum CodingKeys: String, CodingKey { case id, name, earn, work, archived, countsProductive, style }
 
     // Tolerates data saved before points existed (it is replaced on the next sync).
     public init(from decoder: Decoder) throws {
@@ -52,7 +58,17 @@ public struct Activity: Codable, Hashable, Identifiable, Sendable {
         earn = try c.decodeIfPresent(PointRate.self, forKey: .earn) ?? .one
         work = try c.decodeIfPresent(Bool.self, forKey: .work) ?? false
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        countsProductive = try c.decodeIfPresent(Bool.self, forKey: .countsProductive) ?? true
+        style = try c.decodeIfPresent(Style.self, forKey: .style) ?? Style()
     }
+}
+
+/// How an activity or reward looks in the apps: list order, icon key and colour (ARGB).
+public struct Style: Codable, Hashable, Sendable {
+    public var position: Int = 0
+    public var icon: String?
+    public var color: Int64?
+    public init(position: Int = 0, icon: String? = nil, color: Int64? = nil) { self.position = position; self.icon = icon; self.color = color }
 }
 
 public struct Reward: Codable, Hashable, Identifiable, Sendable {
@@ -66,14 +82,19 @@ public struct Reward: Codable, Hashable, Identifiable, Sendable {
     public var archived: Bool
     /// Points per minute while a session runs (after any grant minutes).
     public var cost: PointRate
+    public var style = Style()
 
     public init(id: String, name: String, packages: Set<String> = [], domains: Set<String> = [],
-                hardBlock: Bool = true, archived: Bool = false, cost: PointRate = .one) {
+                hardBlock: Bool = true, archived: Bool = false, cost: PointRate = .one, style: Style = Style()) {
         self.id = id; self.name = name; self.packages = packages; self.domains = domains
-        self.hardBlock = hardBlock; self.archived = archived; self.cost = cost
+        self.hardBlock = hardBlock; self.archived = archived; self.cost = cost; self.style = style
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, packages, domains, hardBlock, archived, cost }
+    /// No app or website to watch (e.g. Reading): its sessions are started and stopped by hand
+    /// and keep running whatever is in front.
+    public var isManual: Bool { packages.isEmpty && domains.isEmpty && id != browsingRewardId }
+
+    private enum CodingKeys: String, CodingKey { case id, name, packages, domains, hardBlock, archived, cost, style }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +105,7 @@ public struct Reward: Codable, Hashable, Identifiable, Sendable {
         hardBlock = try c.decodeIfPresent(Bool.self, forKey: .hardBlock) ?? true
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         cost = try c.decodeIfPresent(PointRate.self, forKey: .cost) ?? .one
+        style = try c.decodeIfPresent(Style.self, forKey: .style) ?? Style()
     }
 }
 
@@ -217,6 +239,20 @@ public struct Config: Codable, Hashable, Sendable {
     public func reward(_ id: String) -> Reward? { rewards.first { $0.id == id } }
 }
 
+extension Config {
+    /// Websites belong only to Browsing: one blocked-sites list. The rewards to save so that sites
+    /// on other rewards (older setups) move to Browsing, or none when already so. Sites of archived
+    /// or not-blocked rewards weren't blocked, so they're dropped rather than moved.
+    public func sitesMovedToBrowsing() -> [Reward] {
+        guard let browsing = reward(browsingRewardId) else { return [] }
+        let others = rewards.filter { $0.id != browsingRewardId && !$0.domains.isEmpty }
+        var updated = browsing
+        for r in others where r.hardBlock && !r.archived { updated.domains.formUnion(r.domains) }
+        if !updated.domains.isEmpty { updated.hardBlock = true }
+        return (updated != browsing ? [updated] : []) + others.map { var r = $0; r.domains = []; return r }
+    }
+}
+
 public enum SessionKind: String, Codable, Sendable {
     case ACTIVITY, REWARD
     /// Buying `minutes` of a reward with points. Instant: end equals start.
@@ -231,12 +267,15 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
     public var end: Millis?
     /// Minutes bought, for purchases.
     public var minutes: Int = 0
+    /// Deleted by the user: ignored everywhere (rule 18).
+    public var deleted: Bool = false
 
-    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil, minutes: Int = 0) {
+    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil, minutes: Int = 0, deleted: Bool = false) {
         self.id = id; self.kind = kind; self.targetId = targetId; self.start = start; self.end = end; self.minutes = minutes
+        self.deleted = deleted
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, targetId, start, end, minutes }
+    private enum CodingKeys: String, CodingKey { case id, kind, targetId, start, end, minutes, deleted }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -246,6 +285,7 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
         start = try c.decode(Millis.self, forKey: .start)
         end = try c.decodeIfPresent(Millis.self, forKey: .end)
         minutes = try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
     }
 }
 

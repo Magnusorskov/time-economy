@@ -1,5 +1,8 @@
 package app.timeeconomy.ui.appearance
 
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import app.timeeconomy.ui.common.LightBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +64,7 @@ data class AppearanceScreenState(val data: Resource<Data> = Resource.loading()) 
 sealed class AppearanceEvent {
     data class SelectPalette(val palette: Palette) : AppearanceEvent()
     data class SelectMode(val mode: DarkMode) : AppearanceEvent()
+    data class SelectBackground(val background: LightBackground) : AppearanceEvent()
 }
 
 sealed class AppearanceNavIntent {
@@ -77,6 +81,7 @@ class AppearanceViewModel @Inject constructor(private val repository: Appearance
         when (event) {
             is AppearanceEvent.SelectPalette -> repository.setPalette(event.palette)
             is AppearanceEvent.SelectMode -> repository.setMode(event.mode)
+            is AppearanceEvent.SelectBackground -> repository.setBackground(event.background)
         }
     }
 }
@@ -112,6 +117,13 @@ fun AppearanceScreenContent(
                         ) { Text(mode.label) }
                     }
                 }
+                SectionTitle("Light background")
+                AppCard(ScreenPadding) {
+                    LightBackground.entries.forEachIndexed { i, b ->
+                        if (i > 0) RowDivider(inset = 16.dp)
+                        BackgroundRow(b, selected = b == data.appearance.background) { onEvent(AppearanceEvent.SelectBackground(b)) }
+                    }
+                }
                 SectionTitle("Colour theme")
                 AppCard(ScreenPadding) {
                     Palette.entries.forEachIndexed { i, p ->
@@ -119,7 +131,6 @@ fun AppearanceScreenContent(
                         PaletteRow(p, dark, selected = p == data.appearance.palette) { onEvent(AppearanceEvent.SelectPalette(p)) }
                     }
                 }
-                ListHint("Each theme has three colours: earning, spending, and locks and bedtime.")
             }
         }
     }
@@ -147,5 +158,26 @@ private fun PaletteRow(palette: Palette, dark: Boolean, selected: Boolean, onCli
         }
         Text(palette.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         if (selected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = swatches[0])
+    }
+}
+
+@Composable
+private fun BackgroundRow(background: LightBackground, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // The ground with a card on it, as on the Today screen.
+        Box(
+            Modifier.size(width = 44.dp, height = 32.dp).clip(RoundedCornerShape(8.dp)).background(background.ground)
+                .border(1.dp, background.line, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(width = 26.dp, height = 14.dp).clip(RoundedCornerShape(4.dp)).background(background.card)) }
+        Text(background.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        RadioButton(selected = selected, onClick = null)
     }
 }

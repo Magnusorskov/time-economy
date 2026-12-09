@@ -75,7 +75,7 @@ class MainView extends WatchUi.View {
             }
         }
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 0.84, Graphics.FONT_XTINY, PhoneLink.outbox().size() > 0 ? "Waiting for phone…" : "Tap for actions", center);
+        dc.drawText(w / 2, h * 0.84, Graphics.FONT_XTINY, PhoneLink.outbox().size() > 0 ? "Syncing…" : "", center);
     }
 }
 
@@ -102,8 +102,8 @@ module Menus {
         if (Snapshot.active() != null) {
             menu.addItem(new WatchUi.MenuItem("Stop", Snapshot.activeLine(), :stop, {}));
         }
-        menu.addItem(new WatchUi.MenuItem("Earn", "Start an activity", :earn, {}));
-        menu.addItem(new WatchUi.MenuItem("Spend", "Buy reward time", :spend, {}));
+        menu.addItem(new WatchUi.MenuItem("Earn", null, :earn, {}));
+        menu.addItem(new WatchUi.MenuItem("Spend", null, :spend, {}));
         WatchUi.pushView(menu, new ActionsDelegate(), WatchUi.SLIDE_UP);
     }
 
@@ -113,7 +113,7 @@ module Menus {
         var items = snap == null ? null : snap[reward ? "rews" : "acts"] as Array?;
         var menu = new WatchUi.Menu2({:title => reward ? "Spend" : "Earn"});
         if (items == null || items.size() == 0) {
-            menu.addItem(new WatchUi.MenuItem("Open the phone app", "to sync", :none, {}));
+            menu.addItem(new WatchUi.MenuItem("Open phone app", null, :none, {}));
         } else {
             for (var i = 0; i < items.size(); i++) {
                 var row = items[i] as Array;

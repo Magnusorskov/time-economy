@@ -1,5 +1,9 @@
 package app.timeeconomy.ui.common
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +99,7 @@ fun IconBadge(icon: ImageVector, tint: Color, size: Dp = 40.dp) {
 }
 
 /** One row inside an [AppCard]: badge, title, subtitle and an optional trailing element. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun CardRow(
     title: String,
@@ -103,18 +108,26 @@ fun CardRow(
     tint: Color = MaterialTheme.colorScheme.primary,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    /** Show this installed app's own icon instead of [icon]. */
+    appPackage: String? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
+    val appIcon = rememberAppIcon(appPackage)
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(enabled = enabled, onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                } else Modifier,
+            )
             .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (icon != null) IconBadge(icon, tint)
+        if (appIcon != null) AppIcon(appIcon) else if (icon != null) IconBadge(icon, tint)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
@@ -174,13 +187,26 @@ fun Notice(icon: ImageVector, text: String, color: Color, modifier: Modifier = M
 
 @Composable
 fun DayPicker(selected: Set<DayOfWeek>, onToggle: (DayOfWeek) -> Unit) {
+    // Seven equal round buttons, so the week always fits the width.
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DayOfWeek.entries.forEach { day ->
-            FilterChip(
-                selected = day in selected,
-                onClick = { onToggle(day) },
-                label = { Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault())) },
-            )
+            val on = day in selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(if (on) colors.primary else colors.surfaceVariant)
+                    .selectable(selected = on, role = Role.Checkbox, onClick = { onToggle(day) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    day.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).take(2),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (on) colors.onPrimary else colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }

@@ -105,16 +105,28 @@ public enum Gate: Hashable, Sendable {
     case needsPurchase(buyableMillis: Millis)
 }
 
+/// The settings as they were from `since` until the next version (rule 16).
+public struct ConfigVersion: Codable, Hashable, Sendable {
+    public var since: Millis
+    public var config: Config
+    public init(since: Millis, config: Config) { self.since = since; self.config = config }
+}
+
 public struct Economy: Sendable {
     public let config: Config
     public let timeZone: TimeZone
+    /// Earlier settings, oldest first. Finished sessions and purchases are settled with the
+    /// settings in force when they started, so a later edit never rewrites the past (rule 16).
+    /// Empty = `config` has always applied.
+    public let history: [ConfigVersion]
     private let calendar: Calendar
 
     public static let horizon: Millis = 48 * 60 * minuteMillis
 
-    public init(config: Config, timeZone: TimeZone = .current) {
+    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = []) {
         self.config = config
         self.timeZone = timeZone
+        self.history = history
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         self.calendar = cal
@@ -196,7 +208,8 @@ public struct Economy: Sendable {
 
     /// One entry per id (a stopped copy wins, earliest stop wins), sorted, single-active applied.
     public func normalize(_ sessions: [Session]) -> [Session] {
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.map { copies in
+        // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted } }.map { copies in
             copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
@@ -216,17 +229,35 @@ public struct Economy: Sendable {
     // ---- snapshot ----------------------------------------------------------------------------
 
     public func snapshot(_ sessions: [Session], now: Millis) -> Snapshot {
-        // The running session (if any) is settled last, so time bought while it runs counts for it.
+        // A running reward is settled last, so time bought while it runs counts for it. A running
+        // activity is settled before purchases made while it runs, so its points can pay for them.
         let all = normalize(sessions).filter { $0.start <= now }
-        let normalized = all.filter { $0.end != nil } + all.filter { $0.end == nil }
+        let normalized: [Session]
+        if let running = all.first(where: { $0.end == nil }), running.kind == .ACTIVITY {
+            normalized = all.filter { $0.end != nil && $0.start < running.start } + [running]
+                + all.filter { $0.end != nil && $0.start >= running.start }
+        } else {
+            normalized = all.filter { $0.end != nil } + all.filter { $0.end == nil }
+        }
         var state = LedgerState()
         var settlements: [Settlement] = []
         var active: ActiveStatus?
+        var past: [Config: Economy] = [:]
+        /// The economy with the settings in force at `t`.
+        func economyAt(_ t: Millis) -> Economy {
+            guard let version = history.last(where: { $0.since <= t }), version.config != config else { return self }
+            if let e = past[version.config] { return e }
+            let e = Economy(config: version.config, timeZone: timeZone)
+            past[version.config] = e
+            return e
+        }
 
         for s in normalized {
-            state = rollWeek(state, dayOf(s.start))
+            // Finished sessions use the settings of their time; the running one uses today's.
+            let e = s.end == nil ? self : economyAt(s.start)
+            state = e.rollWeek(state, dayOf(s.start))
             if let end = s.end {
-                let (settlement, after) = settle(s, requestedEnd: end, state: state)
+                let (settlement, after) = e.settle(s, requestedEnd: end, state: state)
                 settlements.append(settlement)
                 state = after
             } else {
@@ -271,7 +302,8 @@ public struct Economy: Sendable {
     public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { maxPurchase(rewardId, snap.now, snap.state) }
 
     private func maxPurchase(_ rewardId: String, _ t: Millis, _ state: LedgerState) -> Millis {
-        guard config.rules.prepaid, let reward = config.reward(rewardId), blackoutAt(t) == nil else { return 0 }
+        // Bought time always costs points (a free reward needs no buying).
+        guard config.rules.prepaid, let reward = config.reward(rewardId), reward.cost.milliPerMinute > 0, blackoutAt(t) == nil else { return 0 }
         let day = dayOf(t)
         let inFocus: [(ScheduleWindow, Interval)] = config.focusWindows.compactMap { f in containing(f.window, t).map { (f, $0) } }
         if inFocus.isEmpty && !unlockStatus(day, state).unlocked { return 0 }
@@ -359,7 +391,8 @@ public struct Economy: Sendable {
         case .ACTIVITY:
             let activity = config.activity(session.targetId)
             let duration = end - session.start
-            let earned = activity?.earn.points(for: duration) ?? 0
+            // Points come in whole numbers, per full minute (rule 17).
+            let earned = (activity?.earn.points(for: duration / minuteMillis * minuteMillis) ?? 0) / 1000 * 1000
             var next = state
             next.points += earned
             if activity?.work == true {

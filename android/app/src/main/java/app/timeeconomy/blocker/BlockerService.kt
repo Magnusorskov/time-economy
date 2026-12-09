@@ -2,19 +2,25 @@ package app.timeeconomy.blocker
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
+import app.timeeconomy.MainActivity
 import app.timeeconomy.R
 import app.timeeconomy.core.Block
 import app.timeeconomy.core.Enforcer
 import app.timeeconomy.core.Foreground
 import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.Gate
+import app.timeeconomy.core.Meter
+import app.timeeconomy.core.MeterAction
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.EventLog
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatPoints
 import app.timeeconomy.formatRate
 import app.timeeconomy.core.RewardMatcher
 import android.content.BroadcastReceiver
@@ -28,6 +34,7 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -53,6 +60,9 @@ class BlockerService : AccessibilityService() {
      * redraws) is recorded once a minute at most.
      */
     private var loggedBlock: Pair<String, Long>? = null
+
+    /** The reward metering last started, and when (see [meter]). */
+    private var pendingStart: Pair<String, Long>? = null
 
     /** Records the time the previous app (or site) was in front, then starts timing [fg]. */
     private fun trackUsage(fg: Foreground?) {
@@ -102,21 +112,60 @@ class BlockerService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (pkg in ignored) return
+        // Events from this app are its lock overlay, except when one of its own screens opens.
+        if (pkg in ignored && pkg != packageName) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                windowClass = event.className?.toString()
-                foreground = read(pkg)
+                // The event's package isn't always the app in front: some screens (Settings' App info)
+                // send no event of their own, and the closing launcher's comes last. Use the app window.
+                val app = appInFront()
+                // This app counts when one of its own screens opens, not for its lock overlay.
+                if (pkg == packageName && app != packageName && event.className != MainActivity::class.java.name) return
+                val front = if (pkg == packageName) pkg else app ?: pkg
+                if (front in ignored && front != packageName) return
+                windowClass = if (front == pkg) event.className?.toString() else null
+                setForeground(front)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // Only browsers (the URL changes) and guarded screens need a closer look.
-                if (pkg != foreground?.packageName || (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES)) return
-                foreground = read(pkg)
+                if (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES) return
+                if (pkg != foreground?.packageName) {
+                    // A screen that came to the front without a window event of its own (from recents).
+                    if (appInFront() != pkg) return
+                    windowClass = null
+                    setForeground(pkg)
+                } else {
+                    foreground = read(pkg)
+                }
             }
             else -> return
         }
         trackUsage(foreground)
         evaluate()
+    }
+
+    /** The app on top, ignoring overlays (the lock screen), the keyboard and system bars. */
+    private fun appInFront(): String? = runCatching {
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        (apps.firstOrNull { it.isActive } ?: apps.firstOrNull())?.root?.packageName?.toString()
+    }.getOrNull()
+
+    private fun setForeground(pkg: String) {
+        if (pkg !in GUARDED_PACKAGES) UsageAccessPass.revoke()
+        // This app in front is a plain app (nothing to cover), so metering stops a running reward.
+        foreground = if (pkg == packageName) Foreground(pkg) else read(pkg)
+        // Settings screens (App info, the accessibility list) often fill in after the window
+        // appears: look again shortly.
+        if (pkg in GUARDED_PACKAGES) {
+            scope.launch {
+                for (wait in listOf(300L, 1_000L)) {
+                    delay(wait)
+                    if (foreground?.packageName != pkg) return@launch
+                    foreground = read(pkg)
+                    evaluate()
+                }
+            }
+        }
     }
 
     override fun onInterrupt() = Unit
@@ -134,10 +183,31 @@ class BlockerService : AccessibilityService() {
             ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString() }
         }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
-        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true
+        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
+        val name = getString(R.string.app_name)
+        // The active window can still be the previous one during a transition, so check every
+        // window that belongs to the guarded app.
+        val roots = listOfNotNull(root) + runCatching { windows.mapNotNull { it.root }.filter { it.packageName == pkg } }.getOrDefault(emptyList())
         val tamper = pkg in GUARDED_PACKAGES && !usageAccessScreen &&
-            root?.findAccessibilityNodeInfosByText(getString(R.string.app_name))?.isNotEmpty() == true
+            roots.any { mentions(it, name) }
         return Foreground(pkg, url, tamper)
+    }
+
+    /**
+     * True when a node under [root] shows [text]. Walks the tree itself: Compose screens (like
+     * Settings' App info) don't answer findAccessibilityNodeInfosByText.
+     */
+    private fun mentions(root: AccessibilityNodeInfo, text: String): Boolean {
+        if (root.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true) return true
+        val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 2_000) {
+            val node = queue.removeFirst()
+            seen++
+            if (node.text?.contains(text) == true || node.contentDescription?.contains(text) == true) return true
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return false
     }
 
     private fun evaluate() {
@@ -157,7 +227,9 @@ class BlockerService : AccessibilityService() {
             ?.let { config.activity(it.session.targetId) }?.takeIf { !it.archived }
             ?: config.activities.firstOrNull { !it.archived }
         earnActivityId = earn?.id
-        val earnLabel = earn?.let { "Start a ${it.name} session to earn time" }
+        // Nothing to suggest while an activity is already running: it's earning.
+        val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
+        val earnLabel = if (running != null) null else earn?.let { "Start ${it.name}" }
 
         val state = when (block) {
             Block.Tamper -> {
@@ -165,7 +237,7 @@ class BlockerService : AccessibilityService() {
                 LockOverlayState(
                     LockOverlayState.Kind.TAMPER,
                     "Protected",
-                    "Strict mode keeps the blocker switched on. If you really need to change it, use the emergency unlock in Time Economy.",
+                    "Strict mode is on.",
                 )
             }
             is Block.LockedReward -> {
@@ -174,37 +246,35 @@ class BlockerService : AccessibilityService() {
                 val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
-                        LockOverlayState.Kind.BEDTIME, "Bedtime", "$name is locked until ${time(gate.endsAt, live)}. Sleep well.",
+                        LockOverlayState.Kind.BEDTIME, "Bedtime", "Until ${time(gate.endsAt, live)}",
                     )
                     is Gate.FocusCapReached -> LockOverlayState(
-                        LockOverlayState.Kind.FOCUS_CAP, "Focus time",
-                        "You've used this focus window's reward time. $name unlocks again at ${time(gate.windowEndsAt, live)}.",
+                        LockOverlayState.Kind.FOCUS_CAP, "Break used up",
+                        "Until ${time(gate.windowEndsAt, live)}",
                         earnLabel = earnLabel,
                     )
                     is Gate.Locked -> LockOverlayState(
                         LockOverlayState.Kind.LOCKED, "Not yet",
-                        "$name unlocks after " + buildList {
-                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} more work")
-                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} more productive time")
-                        }.joinToString(" and ") + " today.",
+                        buildList {
+                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} work")
+                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} productive")
+                        }.joinToString(" · ") + " left",
                         earnLabel = earnLabel,
                     )
                     Gate.ZeroBalance -> LockOverlayState(
                         LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
-                        "You don't have enough points for $name. Earn some to unlock it.",
+                        running?.let { "${it.name} is running" } ?: "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
                     )
                     is Gate.NeedsPurchase -> LockOverlayState(
                         LockOverlayState.Kind.BUY, "$name is locked",
-                        (if (block.reward.id == BROWSING_REWARD_ID) "Buy Browsing time to unlock all blocked websites." else "Buy time to use $name.") +
-                            " It only counts down while it's open.",
+                        "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
                         buyOptions = buyOptions(gate.buyableMillis, block.reward.cost.milliPerMinute),
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
-                        (if (block.reward.id == BROWSING_REWARD_ID) "Start Browsing to unlock all blocked websites." else "Start a session to use $name.") +
-                            " You have ${formatMinutes(gate.spendableMillis)} available.",
+                        "${formatMinutes(gate.spendableMillis)} available",
                         earnLabel = earnLabel,
                         spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
                     )
@@ -269,17 +339,26 @@ class BlockerService : AccessibilityService() {
         val snap = live.snapshot
         if (!economy.config.rules.prepaid || protectionRepository.protection.value.emergencyUnlocked) return false
         val target = fg?.let { rewardInFront(economy.config, it) }
-        val active = snap.active?.takeIf { it.session.kind == SessionKind.REWARD && !it.expired(snap.now) }
         // In a browser whose address bar can't be read right now, keep things as they are.
         val unknown = fg != null && fg.packageName in BROWSER_URL_IDS && fg.url == null
-        if (active != null && !unknown && active.session.targetId != target) {
-            scope.launch { sessionController.stopReward(active.session.targetId) }
+        return when (val action = Meter.decide(economy, snap, target, unknown, sessionController.localRewardSessionId)) {
+            MeterAction.None -> false
+            is MeterAction.Stop -> {
+                scope.launch { sessionController.stopReward(snap.active?.session?.targetId ?: return@launch) }
+                false
+            }
+            is MeterAction.Start -> {
+                if (overlay.isShowing) overlay.hide()
+                // Screen events come in bursts; start once and wait for the live state to catch up.
+                val now = System.currentTimeMillis()
+                val last = pendingStart
+                if (last == null || last.first != action.rewardId || now - last.second > 5_000) {
+                    pendingStart = action.rewardId to now
+                    scope.launch { sessionController.startReward(action.rewardId) }
+                }
+                true
+            }
         }
-        if (target == null || active?.session?.targetId == target) return false
-        if (economy.spendable(target, snap) <= 0) return false
-        if (overlay.isShowing) overlay.hide()
-        scope.launch { sessionController.startReward(target) }
-        return true
     }
 
     /** The reward whose time is used by what's in front: an app's reward, or Browsing for a blocked site. */

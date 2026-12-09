@@ -25,6 +25,9 @@ class SessionController @Inject constructor(
     suspend fun startReward(rewardId: String): Boolean {
         val live = economy.live.value ?: return false
         if (!live.economy.canStartReward(rewardId, live.snapshot)) return false
+        // Already running (e.g. a burst of screen events before the live state caught up).
+        val running = sessions.running()
+        if (running != null && running.kind == SessionKind.REWARD && running.targetId == rewardId) return true
         val session = sessions.start(SessionKind.REWARD, rewardId)
         prefs.edit().putString(KEY_LOCAL_REWARD, session.id).apply()
         SessionService.startIfNeeded(context)
@@ -37,6 +40,9 @@ class SessionController @Inject constructor(
      */
     private val prefs by lazy { context.getSharedPreferences("metering", Context.MODE_PRIVATE) }
     private fun startedHere(id: String) = prefs.getString(KEY_LOCAL_REWARD, null) == id
+
+    /** Id of the last reward session started on this phone (see [stopReward]). */
+    val localRewardSessionId: String? get() = prefs.getString(KEY_LOCAL_REWARD, null)
 
     suspend fun stop() = sessions.stopRunning()
 

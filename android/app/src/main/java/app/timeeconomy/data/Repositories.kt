@@ -2,6 +2,8 @@ package app.timeeconomy.data
 
 import app.timeeconomy.core.Activity
 import app.timeeconomy.core.BROWSING_REWARD_ID
+import app.timeeconomy.core.Style
+import app.timeeconomy.core.sitesMovedToBrowsing
 import app.timeeconomy.core.BlackoutWindow
 import app.timeeconomy.core.Config
 import app.timeeconomy.core.DailyGrant
@@ -29,7 +31,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 
 interface Clock {
@@ -44,11 +49,15 @@ class SystemClock @Inject constructor() : Clock {
 
 // ---- mapping ------------------------------------------------------------------------------
 
-fun ActivityEntity.toDomain() = Activity(id, name, PointRate(earnMilli), work, archived)
-fun Activity.toEntity() = ActivityEntity(id, name, earn.milliPerMinute, work, archived)
+fun ActivityEntity.toDomain() = Activity(id, name, PointRate(earnMilli), work, archived, countsProductive, Style(position, icon, color))
+fun Activity.toEntity() = ActivityEntity(
+    id, name, earn.milliPerMinute, work, archived, countsProductive, style.position, style.icon, style.color,
+)
 
-fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli))
-fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived, cost.milliPerMinute)
+fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli), Style(position, icon, color))
+fun Reward.toEntity() = RewardEntity(
+    id, name, packages, domains, hardBlock, archived, cost.milliPerMinute, style.position, style.icon, style.color,
+)
 
 /** "m,m,m,m,m,m,m" (Mon..Sun) -> minutes per weekday; null when blank or malformed. */
 fun parseWeek(text: String): Map<DayOfWeek, Int>? {
@@ -90,10 +99,11 @@ fun WindowEntity.toTimeWindow() = TimeWindow(
 
 fun SessionEntity.toDomain() = Session(
     id, SessionKind.valueOf(kind), targetId,
-    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes,
+    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes, deleted,
 )
 
-private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes)
+private fun Session.toEntity() =
+    SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes, deleted = deleted)
 
 // ---- repositories -------------------------------------------------------------------------
 
@@ -118,6 +128,16 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
 
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
+
+    /** Saves [activities] in this order (long-press move up/down). */
+    suspend fun reorderActivities(activities: List<Activity>) =
+        activities.forEachIndexed { i, a -> if (a.style.position != i) save(a.copy(style = a.style.copy(position = i))) }
+
+    suspend fun reorderRewards(rewards: List<Reward>) =
+        rewards.forEachIndexed { i, r -> if (r.style.position != i) save(r.copy(style = r.style.copy(position = i))) }
+
+    /** Websites belong only to Browsing; moves any left on other rewards (older setups or synced in). */
+    suspend fun moveSitesToBrowsing() = config.first().sitesMovedToBrowsing().forEach { save(it) }
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
     suspend fun save(rules: Rules) {
         dao.upsert(rules.toEntity())
@@ -143,11 +163,8 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
         // Fixed ids, so the examples created on each device merge into one set when synced.
         save(Activity(seedId("coding"), "Coding", PointRate(1000)))
         save(Activity(seedId("studying"), "Studying", PointRate(1500)))
-        val yt = Reward(
-            seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"),
-            cost = PointRate(3000),
-        )
-        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"), cost = PointRate(3000))
+        val yt = Reward(seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), cost = PointRate(3000))
+        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), cost = PointRate(3000))
         val reading = Reward(seedId("reading"), "Reading", hardBlock = false, cost = PointRate(1000))
         listOf(yt, reddit, reading).forEach { save(it) }
         save(DailyGrant(seedId("reading-grant"), "Reading time", 30, setOf(reading.id)))
@@ -160,7 +177,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
     private suspend fun seedRulesIfMissing() {
         // Browsing: one session unlocks every blocked website, on the phone and the Mac.
         if (dao.rewardDirty(BROWSING_REWARD_ID) == null) {
-            save(Reward(BROWSING_REWARD_ID, "Browsing", hardBlock = false, cost = PointRate(3000)))
+            save(Reward(BROWSING_REWARD_ID, "Browsing", domains = setOf("youtube.com", "youtu.be", "reddit.com"), cost = PointRate(3000)))
         }
         if (dao.rulesNow() != null) return
         save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true))
@@ -179,6 +196,7 @@ class SessionRepository @Inject constructor(
     suspend fun start(kind: SessionKind, targetId: String): Session {
         val session = Session(newId(), kind, targetId, clock.now())
         dao.startExclusive(session.toEntity())
+        dao.dropShortActivities()
         return session
     }
 
@@ -193,6 +211,7 @@ class SessionRepository @Inject constructor(
         val runningStart = dao.running()?.startMillis?.let(Instant::ofEpochMilli)
         val start = listOfNotNull(minOf(at, now), runningStart).max()
         dao.startExclusive(Session(id, kind, targetId, start).toEntity())
+        dao.dropShortActivities()
         return true
     }
 
@@ -201,9 +220,16 @@ class SessionRepository @Inject constructor(
         val running = dao.running() ?: return
         val end = maxOf(minOf(at, clock.now()), Instant.ofEpochMilli(running.startMillis))
         dao.stopRunning(end.toEpochMilli())
+        dao.dropShortActivities()
     }
 
-    suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())
+    suspend fun stopRunning(at: Instant = clock.now()) {
+        dao.stopRunning(at.toEpochMilli())
+        dao.dropShortActivities()
+    }
+
+    /** Deletes a session (rule 18). It syncs, so other devices drop it too. */
+    suspend fun delete(id: String) = dao.delete(id)
 
     /** Records buying [minutes] of a reward. Doesn't touch the running session. */
     suspend fun buy(rewardId: String, minutes: Int, id: String = newId(), at: Instant = clock.now()): Boolean {
@@ -213,7 +239,12 @@ class SessionRepository @Inject constructor(
         return true
     }
 
-    suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
+    suspend fun stop(id: String, at: Instant) {
+        dao.stop(id, at.toEpochMilli())
+        dao.dropShortActivities()
+    }
+
+    suspend fun running(): Session? = dao.running()?.toDomain()
 
     suspend fun hasRunning(): Boolean = dao.running() != null
 }
@@ -228,6 +259,7 @@ class EconomyRepository @Inject constructor(
     sessionRepository: SessionRepository,
     private val clock: Clock,
     appScope: CoroutineScope,
+    configHistory: ConfigHistory,
 ) {
     private val ticker: Flow<Instant> = flow {
         while (true) {
@@ -238,8 +270,11 @@ class EconomyRepository @Inject constructor(
 
     data class Live(val economy: Economy, val snapshot: Snapshot)
 
-    val live: StateFlow<Live?> = combine(configRepository.config, sessionRepository.sessions, ticker) { c, s, now ->
-        val economy = Economy(c, clock.zone())
+    /** The settings, recorded in [ConfigHistory] whenever they change. */
+    private val config = configRepository.config.distinctUntilChanged().onEach { configHistory.record(it) }
+
+    val live: StateFlow<Live?> = combine(config, configHistory.versions, sessionRepository.sessions, ticker) { c, history, s, now ->
+        val economy = Economy(c, clock.zone(), history)
         Live(economy, economy.snapshot(s, now))
     }.stateIn(appScope, SharingStarted.Eagerly, null)
 }

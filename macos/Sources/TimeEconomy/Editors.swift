@@ -4,11 +4,10 @@ import TimeEconomyKit
 // Editing activities, rewards, grants, schedules and unlock rules on the Mac.
 // Every change is saved locally and pushed by the next sync; the newest edit wins on both devices.
 
-/// "1.5" / "1,5" -> 1500 milli-points per minute.
-private func parseRate(_ text: String) -> PointRate? {
-    guard let v = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
-          v >= 0, v <= 100 else { return nil }
-    return PointRate(Int((v * 1000).rounded()))
+/// Whole points per minute, 1...100 -> milli-points (rule 17: no fractions, nothing free to buy).
+private func parseWholeRate(_ text: String) -> PointRate? {
+    guard let v = Int(text.trimmingCharacters(in: .whitespaces)), (1...100).contains(v) else { return nil }
+    return PointRate(v * 1000)
 }
 
 private func hm(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
@@ -58,23 +57,25 @@ struct SettingsView: View {
         let c = model.config
         List {
             Section {
-                ForEach(c.activities) { a in
-                    row(a.name + (a.archived ? " (archived)" : ""), a.work ? "Work" : "Productive",
+                ForEach(c.activities.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { a in
+                    row(a.name, a.work ? "Work" : a.productive ? "Productive" : "Not productive",
                         symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
                 }
                 Button("Add activity") { editing = .activity(nil) }
-            } header: { Text("Activities: what earns points") }
+            } header: { Text("Activities") }
 
             Section {
-                ForEach(c.rewards) { r in
-                    let sites = r.domains.isEmpty ? (r.id == browsingRewardId ? "Unlocks all blocked sites" : "Apps only") : r.domains.sorted().joined(separator: ", ")
-                    row(r.name + (r.archived ? " (archived)" : ""), sites,
+                ForEach(c.rewards.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { r in
+                    let sites = r.id == browsingRewardId
+                        ? (r.domains.isEmpty ? "No sites blocked yet" : r.domains.sorted().joined(separator: ", "))
+                        : (r.packages.isEmpty ? "No apps" : r.packages.count == 1 ? "1 phone app" : "\(r.packages.count) phone apps")
+                    row(r.name, sites,
                         symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
                 Button("Add reward") { editing = .reward(nil) }
-            } header: { Text("Rewards: what costs points") }
+            } header: { Text("Rewards") }
 
             Section {
                 ForEach(c.grants) { g in
@@ -87,7 +88,7 @@ struct SettingsView: View {
             Section {
                 ForEach(c.windows) { w in
                     let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Focus window",
+                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Work break",
                         w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
                         symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
@@ -96,7 +97,7 @@ struct SettingsView: View {
 
             Section { RulesEditor(saved: c.rules) } header: { Text("Unlock rules") }
 
-            Section { ChromeSuggestions() } header: { Text("Block suggestions from Chrome") }
+            Section { ChromeSuggestions() } header: { Text("Block suggestions") }
         }
         .sheet(item: $editing) { e in
             switch e {
@@ -130,15 +131,14 @@ private struct ChromeSuggestions: View {
 
     var body: some View {
         let c = model.config
-        let blocked = c.rewards.flatMap(\.domains)
+        let blocked = c.reward(browsingRewardId)?.domains ?? []
         let open = (sites ?? []).filter { s in !blocked.contains { DomainMatcher.matches(host: s.domain, domain: $0) } }
             .filter { $0.millis >= 5 * minuteMillis || $0.visits >= 20 }
             .prefix(12)
         if sites == nil {
-            Button("Scan the last 7 days of Chrome history") { scan() }
-            Text("Read on this Mac only. Nothing is uploaded.").font(.caption).foregroundStyle(.secondary)
+            Button("Scan Chrome history") { scan() }
         } else if open.isEmpty {
-            Text(ChromeHistory.historyFiles().isEmpty ? "Chrome history wasn't found on this Mac." : "Nothing to suggest right now.")
+            Text(ChromeHistory.historyFiles().isEmpty ? "Chrome history not found" : "Nothing to suggest")
                 .foregroundStyle(.secondary)
             Button("Scan again") { scan() }
         } else {
@@ -149,13 +149,7 @@ private struct ChromeSuggestions: View {
                         Text("\(formatMinutes(s.millis)) in 7 days · \(s.visits) visits").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Menu("Block") {
-                        Button("As its own reward") { add(s.domain, to: nil) }
-                        ForEach(c.rewards.filter { !$0.archived && !$0.domains.isEmpty }) { r in
-                            Button("Add to \(r.name)") { add(s.domain, to: r) }
-                        }
-                    }
-                    .fixedSize()
+                    Button("Block") { block(s.domain) }
                 }
             }
             Button("Scan again") { scan() }
@@ -169,13 +163,12 @@ private struct ChromeSuggestions: View {
         }
     }
 
-    private func add(_ domain: String, to reward: Reward?) {
-        if var r = reward {
-            r.domains.insert(domain)
-            model.store.save(reward: r)
-        } else {
-            model.store.save(reward: Reward(id: UUID().uuidString.lowercased(), name: domain, domains: [domain], cost: PointRate(3000)))
-        }
+    /// Adds the site to Browsing's blocked list.
+    private func block(_ domain: String) {
+        guard var r = model.config.reward(browsingRewardId) else { return }
+        r.domains.insert(domain)
+        r.hardBlock = true
+        model.store.save(reward: r)
         model.configChanged()
     }
 }
@@ -211,27 +204,38 @@ private struct ActivityEditor: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
     @State private var rate = "1"
-    @State private var work = false
-    @State private var archived = false
+    @State private var productive = true
+
+    private var isWork: Bool { original?.work == true }
 
     var body: some View {
         EditorFrame(title: original == nil ? "New activity" : "Edit activity",
-                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(rate) != nil, onSave: save) {
+                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(rate) != nil, onSave: save,
+                    onDelete: original == nil || isWork ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Points per minute", text: $rate)
-            Toggle("Work (counts toward the work target, not productive time)", isOn: $work)
-            if original != nil { Toggle("Archived", isOn: $archived) }
+            TextField("Points per minute (whole number)", text: $rate)
+            if !isWork { Toggle("Productive", isOn: $productive) }
         }
         .onAppear {
             guard let a = original else { return }
-            name = a.name; rate = formatRate(a.earn); work = a.work; archived = a.archived
+            name = a.name; rate = String(max(1, a.earn.milliPerMinute / 1000)); productive = a.countsProductive
         }
     }
 
     private func save() {
-        guard let earn = parseRate(rate) else { return }
-        model.store.save(activity: Activity(id: original?.id ?? UUID().uuidString.lowercased(),
-                                            name: name.trimmingCharacters(in: .whitespaces), earn: earn, work: work, archived: archived))
+        guard let earn = parseWholeRate(rate) else { return }
+        var a = original ?? Activity(id: UUID().uuidString.lowercased(), name: "", earn: earn,
+                                     style: Style(position: model.config.activities.count))
+        a.name = name.trimmingCharacters(in: .whitespaces); a.earn = earn; a.countsProductive = productive
+        model.store.save(activity: a)
+        model.configChanged()
+    }
+
+    /// Hidden everywhere; past sessions still count.
+    private func delete() {
+        guard var a = original else { return }
+        a.archived = true
+        model.store.save(activity: a)
         model.configChanged()
     }
 }
@@ -243,7 +247,8 @@ private struct RewardEditor: View {
     @State private var cost = "1"
     @State private var domains = ""
     @State private var hardBlock = true
-    @State private var archived = false
+
+    private var isBrowsing: Bool { original?.id == browsingRewardId }
 
     private var domainSet: Set<String> {
         Set(domains.split(whereSeparator: { ",\n ".contains($0) }).compactMap { DomainMatcher.host(of: String($0)) })
@@ -251,12 +256,16 @@ private struct RewardEditor: View {
 
     var body: some View {
         EditorFrame(title: original == nil ? "New reward" : "Edit reward",
-                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(cost) != nil, onSave: save) {
+                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(cost) != nil, onSave: save,
+                    onDelete: original == nil || isBrowsing ? nil : { delete() }) {
             TextField("Name", text: $name)
-            TextField("Costs points per minute", text: $cost)
-            TextField("Websites (comma separated, e.g. youtube.com)", text: $domains, axis: .vertical)
-            Toggle("Block when out of points or at bedtime", isOn: $hardBlock)
-            if original != nil { Toggle("Archived", isOn: $archived) }
+            TextField("Costs points per minute (whole number)", text: $cost)
+            if isBrowsing {
+                TextField("Blocked websites (comma separated)", text: $domains, axis: .vertical)
+                Text("Browsing time unlocks all of them").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Toggle("Hard block", isOn: $hardBlock)
+            }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
                     .font(.caption).foregroundStyle(.secondary)
@@ -264,16 +273,27 @@ private struct RewardEditor: View {
         }
         .onAppear {
             guard let r = original else { return }
-            name = r.name; cost = formatRate(r.cost); domains = r.domains.sorted().joined(separator: ", ")
-            hardBlock = r.hardBlock; archived = r.archived
+            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); domains = r.domains.sorted().joined(separator: ", ")
+            hardBlock = r.hardBlock
         }
     }
 
     private func save() {
-        guard let price = parseRate(cost) else { return }
-        model.store.save(reward: Reward(id: original?.id ?? UUID().uuidString.lowercased(),
-                                        name: name.trimmingCharacters(in: .whitespaces), packages: original?.packages ?? [],
-                                        domains: domainSet, hardBlock: hardBlock, archived: archived, cost: price))
+        guard let price = parseWholeRate(cost) else { return }
+        var r = original ?? Reward(id: UUID().uuidString.lowercased(), name: "", cost: price,
+                                   style: Style(position: model.config.rewards.count))
+        r.name = name.trimmingCharacters(in: .whitespaces); r.cost = price
+        r.domains = isBrowsing ? domainSet : []
+        r.hardBlock = hardBlock || isBrowsing
+        model.store.save(reward: r)
+        model.configChanged()
+    }
+
+    /// Hidden everywhere; past sessions still count.
+    private func delete() {
+        guard var r = original, !isBrowsing else { return }
+        r.archived = true
+        model.store.save(reward: r)
         model.configChanged()
     }
 }
@@ -331,10 +351,10 @@ private struct WindowEditor: View {
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
             Picker("Type", selection: $type) {
                 Text("Sleep blackout").tag(WindowType.BLACKOUT)
-                Text("Focus window (work break cap)").tag(WindowType.FOCUS)
+                Text("Work break").tag(WindowType.FOCUS)
             }
             TextField("Starts (HH:MM)", text: $start)
-            TextField("Ends (HH:MM, can be after midnight)", text: $end)
+            TextField("Ends (HH:MM)", text: $end)
             LabeledContent("Starts on") { DayPicker(days: $days) }
             if type == .FOCUS { TextField("Max minutes of rewards", text: $cap) }
         }
@@ -412,8 +432,8 @@ private struct RulesEditor: View {
                 ForEach(0..<7, id: \.self) { i in
                     GridRow {
                         Text(weekdayNames[i])
-                        TextField("0", text: $weekA[i]).frame(width: 70)
-                        if alternating { TextField("0", text: $weekB[i]).frame(width: 70) }
+                        TextField("0:00", text: $weekA[i]).frame(width: 70)
+                        if alternating { TextField("0:00", text: $weekB[i]).frame(width: 70) }
                     }
                 }
                 GridRow {
@@ -422,12 +442,9 @@ private struct RulesEditor: View {
                     if alternating { Text(total(weekB)).font(.callout.weight(.semibold)) }
                 }
             }
-            Text("Hours as 6:18 or 6.3. Extra work counts toward later days of the same week.")
-                .font(.caption).foregroundStyle(.secondary)
             TextField("Productive minutes per day", text: $productive)
             Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
             HStack {
-                Text("The work break (focus windows) is always allowed.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Save rules") {
                     if let r = parsed { model.store.save(rules: r); model.configChanged() }
@@ -450,17 +467,6 @@ private struct RulesEditor: View {
 
 private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-/// "6:18" or "6.3" (hours) -> minutes; empty = 0.
-func parseHours(_ text: String) -> Int? {
-    let t = text.trimmingCharacters(in: .whitespaces)
-    if t.isEmpty { return 0 }
-    let parts = t.split(separator: ":", omittingEmptySubsequences: false)
-    if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), h >= 0, (0..<60).contains(m), h <= 24 { return h * 60 + m }
-    guard parts.count == 1, let h = Double(t.replacingOccurrences(of: ",", with: ".")), h >= 0, h <= 24 else { return nil }
-    return Int((h * 60).rounded())
-}
+func parseHours(_ text: String) -> Int? { Hours.parse(text) }
 
-/// 378 -> "6:18"; 0 -> "".
-func formatHours(_ minutes: Int) -> String {
-    minutes <= 0 ? "" : String(format: "%d:%02d", minutes / 60, minutes % 60)
-}
+func formatHours(_ minutes: Int) -> String { Hours.format(minutes) }

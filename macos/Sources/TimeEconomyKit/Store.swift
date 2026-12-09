@@ -19,6 +19,8 @@ public struct StoredData: Codable, Sendable {
     public var rulesDirty: Bool?
     /// Events for stats, kept until pushed (optional so older data files still load).
     public var pendingEvents: [AppEvent]?
+    /// Each version of the settings, kept on this device only (rule 16: edits never rewrite the past).
+    public var configHistory: [ConfigVersion]?
 
     public init() {}
 }
@@ -72,7 +74,12 @@ public final class Store: ObservableObject {
     public var economy: Economy {
         var config = data.config
         config.rules.prepaid = true
-        return Economy(config: config)
+        let history = (data.configHistory ?? []).map { v -> ConfigVersion in
+            var v = v
+            v.config.rules.prepaid = true
+            return v
+        }
+        return Economy(config: config, history: history)
     }
 
     public func snapshot(now: Millis = .now()) -> Snapshot { economy.snapshot(data.sessions, now: now) }
@@ -86,6 +93,7 @@ public final class Store: ObservableObject {
     }
 
     private func save() {
+        recordConfigVersion()
         do {
             let raw = try JSONEncoder().encode(data)
             try raw.write(to: url, options: .atomic)
@@ -94,9 +102,17 @@ public final class Store: ObservableObject {
         }
     }
 
+    /// Keeps a copy of the settings each time they change. The first copy covers all of the past.
+    private func recordConfigVersion() {
+        var history = data.configHistory ?? []
+        guard history.last?.config != data.config else { return }
+        history.append(ConfigVersion(since: history.isEmpty ? 0 : .now(), config: data.config))
+        data.configHistory = history
+    }
+
     // ---- sessions --------------------------------------------------------------------------
 
-    public var running: Session? { data.sessions.last { $0.end == nil } }
+    public var running: Session? { data.sessions.last { $0.end == nil && !$0.deleted } }
 
     /// Starts a session, stopping whatever is running (single active session).
     @discardableResult
@@ -133,6 +149,26 @@ public final class Store: ObservableObject {
             guard let i = d.sessions.firstIndex(where: { $0.id == id && $0.end == nil }) else { return }
             d.sessions[i].end = max(time, d.sessions[i].start)
             d.unsyncedSessionIds.insert(id)
+            Self.dropShortActivities(&d)
+        }
+    }
+
+    /// Deletes a session (rule 18). It syncs, so other devices drop it too.
+    public func delete(_ id: String) {
+        update { d in
+            guard let i = d.sessions.firstIndex(where: { $0.id == id }) else { return }
+            d.sessions[i].deleted = true
+            d.unsyncedSessionIds.insert(id)
+        }
+    }
+
+    /// Activity sessions under a minute aren't kept (they'd earn nothing).
+    private static func dropShortActivities(_ d: inout StoredData) {
+        for i in d.sessions.indices where d.sessions[i].kind == .ACTIVITY && !d.sessions[i].deleted {
+            if let end = d.sessions[i].end, end - d.sessions[i].start < 60_000 {
+                d.sessions[i].deleted = true
+                d.unsyncedSessionIds.insert(d.sessions[i].id)
+            }
         }
     }
 
@@ -141,6 +177,7 @@ public final class Store: ObservableObject {
             d.sessions[i].end = max(time, d.sessions[i].start)
             d.unsyncedSessionIds.insert(d.sessions[i].id)
         }
+        dropShortActivities(&d)
     }
 
     // ---- editing (pushed by the next sync) ------------------------------------------------------
@@ -151,6 +188,11 @@ public final class Store: ObservableObject {
 
     public func save(reward: Reward) {
         update { Self.upsert(&$0.config.rewards, reward); $0.dirtyConfigIds.insert(reward.id) }
+    }
+
+    /// Websites belong only to Browsing; moves any left on other rewards (older setups or synced in).
+    public func moveSitesToBrowsing() {
+        for r in data.config.sitesMovedToBrowsing() { save(reward: r) }
     }
 
     public func save(grant: DailyGrant) {
@@ -208,7 +250,8 @@ public final class Store: ObservableObject {
             let local = data.sessions[i]
             let ends = [local.end, remote.end].compactMap { $0 }
             data.sessions[i].end = ends.min()
-            let localNewer = local.end != nil && (remote.end == nil || local.end! < remote.end!)
+            data.sessions[i].deleted = local.deleted || remote.deleted
+            let localNewer = (local.end != nil && (remote.end == nil || local.end! < remote.end!)) || (local.deleted && !remote.deleted)
             if !localNewer { data.unsyncedSessionIds.remove(remote.id) }
         } else {
             data.sessions.append(remote)

@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.schedules
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,7 +102,7 @@ data class SchedulesScreenState(
     val capError: String?
         get() = form?.takeIf { it.type == WindowType.FOCUS }?.let {
             val c = it.capMinutes.toIntOrNull()
-            if (c == null || c < 0) "Enter the cap in minutes (0 blocks rewards entirely)" else null
+            if (c == null || c < 0) "Enter minutes" else null
         }
     val isFormValid: Boolean get() = form != null && timeError == null && daysError == null && capError == null
 }
@@ -201,42 +202,45 @@ fun SchedulesScreenContent(
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
-                item { SectionTitle("Bedtime blackouts") }
-                item {
-                    AppCard(ScreenPadding) {
-                        data.blackouts.forEachIndexed { i, w ->
-                            if (i > 0) RowDivider()
-                            CardRow(
-                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
-                                subtitle = "Starts ${describeDays(w.days)}",
-                                icon = Icons.Default.Bedtime,
-                                tint = colors.night,
-                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
-                            )
+                if (data.blackouts.isNotEmpty()) {
+                    item { SectionTitle("Bedtime blackouts") }
+                    item {
+                        AppCard(ScreenPadding) {
+                            data.blackouts.forEachIndexed { i, w ->
+                                if (i > 0) RowDivider()
+                                CardRow(
+                                    title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                    subtitle = "Starts ${describeDays(w.days)}",
+                                    icon = Icons.Default.Bedtime,
+                                    tint = colors.night,
+                                    onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                                )
+                            }
                         }
-                        if (data.blackouts.isNotEmpty()) RowDivider()
-                        CardRow("Add blackout", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
-                item { ListHint("No rewards at all during a blackout. Earning still works.") }
-                item { SectionTitle("Focus windows") }
-                item {
-                    AppCard(ScreenPadding) {
-                        data.focus.forEachIndexed { i, w ->
-                            if (i > 0) RowDivider()
-                            CardRow(
-                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
-                                subtitle = describeDays(w.days).replaceFirstChar { it.uppercase() },
-                                icon = Icons.Default.WorkOutline,
-                                tint = colors.night,
-                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
-                            ) { Pill("max ${w.capMinutes} min", colors.night) }
+                if (data.focus.isNotEmpty()) {
+                    item { SectionTitle("Work breaks") }
+                    item {
+                        AppCard(ScreenPadding) {
+                            data.focus.forEachIndexed { i, w ->
+                                if (i > 0) RowDivider()
+                                CardRow(
+                                    title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                    subtitle = describeDays(w.days).replaceFirstChar { it.uppercase() },
+                                    icon = Icons.Default.WorkOutline,
+                                    tint = colors.night,
+                                    onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                                ) { Pill("max ${w.capMinutes} min", colors.night) }
+                            }
                         }
-                        if (data.focus.isNotEmpty()) RowDivider()
-                        CardRow("Add focus window", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
                     }
                 }
-                item { ListHint("Caps the total reward time inside the window, from grants and points together. This is the work break: it skips the unlock rules.") }
+                item {
+                    AppCard(ScreenPadding.padding(top = 12.dp)) {
+                        CardRow("Add schedule", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
+                    }
+                }
             }
         }
     }
@@ -248,28 +252,32 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
     val change = { f: SchedulesForm -> onEvent(SchedulesEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(SchedulesEvent.Dismiss) },
-        title = { Text(if (form.type == WindowType.BLACKOUT) "Sleep blackout" else "Focus window") },
+        title = { Text(if (form.id == null) "New schedule" else if (form.type == WindowType.BLACKOUT) "Bedtime" else "Work break") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Blackout") })
-                    FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Focus cap") })
+                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Bedtime") })
+                    FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(form.start, { change(form.copy(start = it)) }, Modifier.weight(1f), label = { Text("Start") }, singleLine = true)
                     OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text("End") }, singleLine = true)
                 }
                 state.timeError?.let { Text(it) }
-                Text("An end before the start runs past midnight. Days are the days it starts.")
+                val s = parseMinute(form.start)
+                val e = parseMinute(form.end)
+                if (s != null && e != null && e < s) {
+                    Text("Ends next day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 DayPicker(form.days) { d -> change(form.copy(days = if (d in form.days) form.days - d else form.days + d)) }
                 state.daysError?.let { Text(it) }
                 if (form.type == WindowType.FOCUS) {
                     OutlinedTextField(
-                        form.capMinutes, { change(form.copy(capMinutes = it)) },
-                        label = { Text("Max reward minutes in this window") }, singleLine = true,
+                        form.capMinutes, { change(form.copy(capMinutes = it)) }, Modifier.fillMaxWidth(),
+                        label = { Text("Reward minutes allowed") }, singleLine = true,
                         isError = state.capError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { Text(state.capError ?: "Counts daily grants and earned time together") },
+                        supportingText = { Text(state.capError ?: "Total reward time you can use during the break") },
                     )
                 }
             }

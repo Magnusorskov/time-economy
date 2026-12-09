@@ -164,7 +164,6 @@ fun GrantsScreenContent(
                         }
                     }
                 }
-                item { ListHint("Free minutes for chosen rewards, every day. They never turn into points and expire at midnight.") }
             }
             state.form?.let { GrantDialog(state, it, data.rewards, onEvent) }
         }
@@ -180,10 +179,12 @@ private fun GrantDialog(state: GrantsScreenState, form: GrantsForm, rewards: Lis
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
                     label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
                 )
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.minutes, onValueChange = { change(form.copy(minutes = it)) },
                     label = { Text("Minutes per day") }, isError = state.minutesError != null, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

@@ -9,8 +9,9 @@ fun formatClock(millis: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** 5_400_000 ms -> "1h 30m", 300_000 -> "5m", 20_000 -> "0m". */
+/** 5_400_000 ms -> "1h 30m", 300_000 -> "5m", 20_000 -> "<1m", 0 -> "0m". */
 fun formatMinutes(millis: Long): String {
+    if (millis in 1 until 60_000) return "<1m"
     val minutes = millis.coerceAtLeast(0) / 60_000
     val h = minutes / 60
     val m = minutes % 60
@@ -34,6 +35,9 @@ fun formatRate(milliPerMinute: Int): String =
     java.math.BigDecimal(milliPerMinute).movePointLeft(3).stripTrailingZeros().toPlainString()
 
 /** "1.5" or "1,5" -> 1500. Null when it isn't a number from 0 to 100 with at most 3 decimals. */
+/** "3" -> 3000. Whole points per minute from 1 to 100 (rule 17), or null. */
+fun parseWholeRate(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..100 }?.let { it * 1000 }
+
 fun parseRate(text: String): Int? {
     val value = text.trim().replace(',', '.').toBigDecimalOrNull() ?: return null
     if (value.signum() < 0 || value > java.math.BigDecimal(100) || value.stripTrailingZeros().scale() > 3) return null

@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
         self.snapshot = store.snapshot()
         requestNotificationPermission()
         seedBrowsing()
+        store.moveSitesToBrowsing()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -36,7 +37,7 @@ final class AppModel: ObservableObject {
     /// Make sure the Browsing reward exists (the phone creates the same one, with the same id).
     private func seedBrowsing() {
         guard store.data.lastSyncedAt != nil, store.data.config.reward(browsingRewardId) == nil else { return }
-        store.save(reward: Reward(id: browsingRewardId, name: "Browsing", hardBlock: false, cost: PointRate(3000)))
+        store.save(reward: Reward(id: browsingRewardId, name: "Browsing", cost: PointRate(3000)))
     }
     var config: Config { store.data.config }
 
@@ -49,7 +50,7 @@ final class AppModel: ObservableObject {
 
     func startReward(_ id: String) {
         if store.start(.REWARD, id) == nil {
-            message = "No time available for this reward right now."
+            message = "No time left"
         }
         afterChange()
     }
@@ -62,7 +63,7 @@ final class AppModel: ObservableObject {
     /// Buys minutes of a reward with points (prepaid, rule 15).
     func buy(_ rewardId: String, minutes: Int) {
         if !store.buy(rewardId, minutes: minutes) {
-            message = "Can't buy time for this reward right now."
+            message = "Can't buy now"
         }
         afterChange()
     }
@@ -174,17 +175,17 @@ final class AppModel: ObservableObject {
         case .browser(_, nil): siteInFront = nil // can't tell: keep things as they are
         case .browser(_, let url?): siteInFront = SiteMeter.isBlocked(url, WebBlocker.allDomains(economy))
         }
-        let active = snapshot.active.flatMap { $0.session.kind == .REWARD && !$0.expired(now) ? $0 : nil }
-        if let a = active, a.session.targetId == browsingRewardId, a.session.id == meteredSessionId, siteInFront == false {
-            store.stop(a.session.id, at: now)
+        switch Meter.decide(economy, snapshot, inFront: siteInFront == true ? browsingRewardId : nil,
+                            unknown: siteInFront == nil, startedHere: meteredSessionId) {
+        case .none: return
+        case .stop(let id):
+            store.stop(id, at: now)
             afterChange()
-            return
-        }
-        guard siteInFront == true, active?.session.targetId != browsingRewardId,
-              economy.spendable(browsingRewardId, snapshot) > 0 else { return }
-        if let started = store.start(.REWARD, browsingRewardId, now: now) {
-            meteredSessionId = started.id
-            afterChange()
+        case .start(let rewardId):
+            if let started = store.start(.REWARD, rewardId, now: now) {
+                meteredSessionId = started.id
+                afterChange()
+            }
         }
     }
 
@@ -232,17 +233,17 @@ final class AppModel: ObservableObject {
         }
         if let warnAt = active.warnAt, now >= warnAt, warnedSessionId != active.session.id {
             warnedSessionId = active.session.id
-            let why = active.mustStopReason == .BLACKOUT ? "Bedtime starts" : "Time runs out"
-            notify("5 minutes left on \(name)", "\(why) in 5 minutes.")
+            let why = active.mustStopReason == .BLACKOUT ? "Bedtime soon" : ""
+            notify("5 min left on \(name)", why)
         }
     }
 
     private func stopMessage(_ reason: StopReason?) -> String {
         switch reason {
-        case .BLACKOUT: return "Bedtime has started. Rewards are locked until the blackout ends."
-        case .FOCUS_CAP_REACHED: return "You've used this focus window's reward cap."
-        case .LOCKED: return "The work break is over. Rewards unlock once today's work and productive time are done."
-        default: return "Your bought time is used up. Buy more from the menu bar."
+        case .BLACKOUT: return "Bedtime"
+        case .FOCUS_CAP_REACHED: return "Break used up"
+        case .LOCKED: return "Break over"
+        default: return "Time's up"
         }
     }
 
@@ -275,6 +276,7 @@ func formatClock(_ millis: Millis) -> String {
 }
 
 func formatMinutes(_ millis: Millis) -> String {
+    if millis > 0 && millis < 60_000 { return "<1m" }
     let minutes = max(0, millis) / 60_000
     let h = minutes / 60, m = minutes % 60
     if h > 0 && m > 0 { return "\(h)h \(m)m" }
@@ -298,9 +300,9 @@ func formatRate(_ r: PointRate) -> String {
 func unlockText(_ u: UnlockStatus) -> String? {
     if u.unlocked { return nil }
     var parts: [String] = []
-    if !u.workMet { parts.append("\(formatMinutes(u.workLeftMillis)) more work") }
-    if !u.productiveMet { parts.append("\(formatMinutes(u.productiveLeftMillis)) more productive time") }
-    return "Rewards unlock after " + parts.joined(separator: " and ")
+    if !u.workMet { parts.append("\(formatMinutes(u.workLeftMillis)) work") }
+    if !u.productiveMet { parts.append("\(formatMinutes(u.productiveLeftMillis)) productive") }
+    return parts.joined(separator: " · ") + " left"
 }
 
 func formatTime(_ millis: Millis) -> String {

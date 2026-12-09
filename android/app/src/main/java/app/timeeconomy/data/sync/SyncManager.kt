@@ -1,5 +1,6 @@
 package app.timeeconomy.data.sync
 
+import app.timeeconomy.data.ConfigRepository
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
@@ -55,6 +56,7 @@ class SyncManager @Inject constructor(
     private val configDao: ConfigDao,
     private val sessionDao: SessionDao,
     private val eventDao: EventDao,
+    private val configRepository: ConfigRepository,
     private val appScope: CoroutineScope,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -96,6 +98,7 @@ class SyncManager @Inject constructor(
         return try {
             push()
             pull()
+            configRepository.moveSitesToBrowsing()
             val now = Instant.now()
             prefs.edit { putLong("last", now.toEpochMilli()) }
             _status.value = SyncStatus(lastSyncedAt = now)
@@ -193,12 +196,14 @@ private fun JSONArray.strings(): Set<String> = (0 until length()).map { get(it).
 private fun ActivityEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
     .put("earn_milli", earnMilli).put("work", work)
-    .put("archived", archived)
+    .put("archived", archived).put("counts_productive", countsProductive)
+    .put("position", position).put("icon", icon ?: JSONObject.NULL).put("color", color ?: JSONObject.NULL)
 
 private fun RewardEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
     .put("packages", JSONArray(packages.toList())).put("domains", JSONArray(domains.toList()))
     .put("hard_block", hardBlock).put("archived", archived).put("cost_milli", costMilli)
+    .put("position", position).put("icon", icon ?: JSONObject.NULL).put("color", color ?: JSONObject.NULL)
 
 private fun GrantEntity.toJson() = JSONObject()
     .put("id", id).put("name", name).put("minutes_per_day", minutesPerDay)
@@ -234,20 +239,27 @@ private fun rulesFrom(o: JSONObject) = RulesEntity(
 private fun SessionEntity.toJson() = JSONObject()
     .put("id", id).put("kind", kind).put("target_id", targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
-    .put("minutes", minutes)
+    .put("minutes", minutes).put("deleted", deleted)
     .put("device", android.os.Build.MODEL)
 
 private fun activityFrom(o: JSONObject) = ActivityEntity(
     id = o.getString("id"), name = o.getString("name"),
     earnMilli = o.optInt("earn_milli", 1000), work = o.optBoolean("work"),
-    archived = o.optBoolean("archived"), dirty = false, updatedAt = 0,
+    archived = o.optBoolean("archived"), countsProductive = o.optBoolean("counts_productive", true),
+    position = o.optInt("position"), icon = o.optStringOrNull("icon"), color = o.optLongOrNull("color"),
+    dirty = false, updatedAt = 0,
 )
+
+private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).ifBlank { null }
+private fun JSONObject.optLongOrNull(key: String): Long? = if (isNull(key)) null else optLong(key)
 
 private fun rewardFrom(o: JSONObject) = RewardEntity(
     id = o.getString("id"), name = o.getString("name"),
     packages = o.getJSONArray("packages").strings(), domains = o.getJSONArray("domains").strings(),
     hardBlock = o.optBoolean("hard_block", true), archived = o.optBoolean("archived"),
-    costMilli = o.optInt("cost_milli", 1000), dirty = false, updatedAt = 0,
+    costMilli = o.optInt("cost_milli", 1000),
+    position = o.optInt("position"), icon = o.optStringOrNull("icon"), color = o.optLongOrNull("color"),
+    dirty = false, updatedAt = 0,
 )
 
 private fun grantFrom(o: JSONObject) = GrantEntity(
@@ -266,7 +278,7 @@ private fun sessionFrom(o: JSONObject) = SessionEntity(
     id = o.getString("id"), kind = o.getString("kind"), targetId = o.getString("target_id"),
     startMillis = parseMillis(o.getString("start_at")),
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
-    minutes = o.optInt("minutes"),
+    minutes = o.optInt("minutes"), deleted = o.optBoolean("deleted"),
 )
 
 private fun EventEntity.toJson() = JSONObject()

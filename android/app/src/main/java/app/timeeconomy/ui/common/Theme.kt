@@ -37,11 +37,27 @@ enum class Palette(
 
 enum class DarkMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
-data class Appearance(val palette: Palette = Palette.MINT, val mode: DarkMode = DarkMode.SYSTEM)
+/** Light-mode ground: the page, the cards on it, lines and text. Dark mode is unaffected. */
+enum class LightBackground(
+    val label: String,
+    val ground: Color, val card: Color, val raised: Color, val line: Color, val text: Color, val muted: Color,
+) {
+    COOL("Cool grey", Color(0xFFF4F6F8), Color.White, Color(0xFFEEF1F4), Color(0xFFE3E7EB), Color(0xFF15191E), Color(0xFF5D6670)),
+    PAPER("Warm paper", Color(0xFFF3EFE8), Color(0xFFFCFAF6), Color(0xFFEFEAE1), Color(0xFFE6DFD3), Color(0xFF221E19), Color(0xFF6A6257)),
+    STONE("Stone", Color(0xFFEEEEEC), Color(0xFFF8F8F6), Color(0xFFE9E9E6), Color(0xFFE0E0DC), Color(0xFF1C1C1A), Color(0xFF62625D)),
+    SAGE("Sage", Color(0xFFECF1EC), Color(0xFFF7FAF6), Color(0xFFE6ECE5), Color(0xFFDCE4DA), Color(0xFF18201A), Color(0xFF59645A)),
+    DIMMED("Dimmed", Color(0xFFE6EAEE), Color(0xFFF2F4F6), Color(0xFFE1E6EA), Color(0xFFD6DCE2), Color(0xFF161A1E), Color(0xFF58616A)),
+}
+
+data class Appearance(
+    val palette: Palette = Palette.MINT,
+    val mode: DarkMode = DarkMode.SYSTEM,
+    val background: LightBackground = LightBackground.COOL,
+)
 
 private fun blend(base: Color, accent: Color, amount: Float) = lerp(base, accent, amount)
 
-private fun lightScheme(p: Palette) = lightColorScheme(
+private fun lightScheme(p: Palette, b: LightBackground) = lightColorScheme(
     primary = p.earnLight,
     onPrimary = Color.White,
     primaryContainer = blend(Color.White, p.earnLight, 0.16f),
@@ -54,19 +70,19 @@ private fun lightScheme(p: Palette) = lightColorScheme(
     onTertiary = Color.White,
     tertiaryContainer = blend(Color.White, p.nightLight, 0.14f),
     onTertiaryContainer = blend(Color.Black, p.nightLight, 0.45f),
-    background = Color(0xFFF4F6F8),
-    onBackground = Color(0xFF15191E),
-    surface = Color(0xFFF4F6F8),
-    onSurface = Color(0xFF15191E),
-    surfaceVariant = Color(0xFFE6EAEE),
-    onSurfaceVariant = Color(0xFF5D6670),
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color.White,
-    surfaceContainer = Color.White,
-    surfaceContainerHigh = Color(0xFFEEF1F4),
-    surfaceContainerHighest = Color(0xFFE6EAEE),
-    outline = Color(0xFFBFC6CD),
-    outlineVariant = Color(0xFFE3E7EB),
+    background = b.ground,
+    onBackground = b.text,
+    surface = b.ground,
+    onSurface = b.text,
+    surfaceVariant = lerp(b.ground, b.line, 0.6f),
+    onSurfaceVariant = b.muted,
+    surfaceContainerLowest = b.card,
+    surfaceContainerLow = b.card,
+    surfaceContainer = b.card,
+    surfaceContainerHigh = b.raised,
+    surfaceContainerHighest = lerp(b.ground, b.line, 0.6f),
+    outline = lerp(b.line, b.muted, 0.35f),
+    outlineVariant = b.line,
     error = Color(0xFFC62E2E),
 )
 
@@ -134,14 +150,17 @@ private val AppShapes = Shapes(
 )
 
 @Composable
+fun isDark(appearance: Appearance): Boolean = when (appearance.mode) {
+    DarkMode.SYSTEM -> isSystemInDarkTheme()
+    DarkMode.LIGHT -> false
+    DarkMode.DARK -> true
+}
+
+@Composable
 fun TimeEconomyTheme(appearance: Appearance = Appearance(), content: @Composable () -> Unit) {
-    val dark = when (appearance.mode) {
-        DarkMode.SYSTEM -> isSystemInDarkTheme()
-        DarkMode.LIGHT -> false
-        DarkMode.DARK -> true
-    }
+    val dark = isDark(appearance)
     MaterialTheme(
-        colorScheme = if (dark) darkScheme(appearance.palette) else lightScheme(appearance.palette),
+        colorScheme = if (dark) darkScheme(appearance.palette) else lightScheme(appearance.palette, appearance.background),
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

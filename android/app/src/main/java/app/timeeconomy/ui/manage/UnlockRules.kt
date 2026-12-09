@@ -15,6 +15,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +32,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.timeeconomy.core.Hours
 import app.timeeconomy.core.Rules
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.ui.common.BackTopBar
@@ -77,21 +83,9 @@ data class UnlockRulesForm(
     }
 }
 
-/** 378 -> "6:18"; 0 -> "". */
-fun formatHours(minutes: Int): String = if (minutes <= 0) "" else "%d:%02d".format(minutes / 60, minutes % 60)
+fun formatHours(minutes: Int): String = Hours.format(minutes)
 
-/** "6:18" or "6.3" (hours) -> minutes; blank = 0; null when it can't be read. */
-fun parseHours(text: String): Int? {
-    val t = text.trim()
-    if (t.isEmpty()) return 0
-    val parts = t.split(":")
-    if (parts.size == 2) {
-        val h = parts[0].toIntOrNull() ?: return null
-        val m = parts[1].toIntOrNull() ?: return null
-        return if (h in 0..24 && m in 0..59) h * 60 + m else null
-    }
-    return t.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..24.0 }?.let { Math.round(it * 60).toInt() }
-}
+fun parseHours(text: String): Int? = Hours.parse(text)
 
 private fun List<String>.toWeek(): Map<DayOfWeek, Int>? {
     val minutes = map { parseHours(it) ?: return null }
@@ -102,6 +96,8 @@ data class UnlockRulesScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Null until the user edits something; then it holds the edited values. */
     val form: UnlockRulesForm? = null,
+    /** Shown once as a snackbar, e.g. after saving. */
+    val message: String? = null,
 ) {
     data class Data(val saved: Rules, val today: LocalDate)
 
@@ -137,6 +133,7 @@ data class UnlockRulesScreenState(
 sealed class UnlockRulesEvent {
     data class FormChanged(val form: UnlockRulesForm) : UnlockRulesEvent()
     data object Save : UnlockRulesEvent()
+    data object DismissMessage : UnlockRulesEvent()
 }
 
 sealed class UnlockRulesNavIntent {
@@ -146,9 +143,10 @@ sealed class UnlockRulesNavIntent {
 @HiltViewModel
 class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepository) : ViewModel() {
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
+    private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form) { rules, f ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f)
+    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form, message) { rules, f, msg ->
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f, msg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
@@ -159,8 +157,10 @@ class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepositor
                 viewModelScope.launch {
                     repo.save(rules)
                     form.value = null
+                    message.value = "Saved"
                 }
             }
+            UnlockRulesEvent.DismissMessage -> message.value = null
         }
     }
 }
@@ -177,7 +177,18 @@ fun UnlockRulesScreenContent(
     onEvent: (UnlockRulesEvent) -> Unit,
     onNavigate: (UnlockRulesNavIntent) -> Unit,
 ) {
-    Scaffold(topBar = { BackTopBar("Unlock rules") { onNavigate(UnlockRulesNavIntent.GoBack) } }) { padding ->
+    val snackbar = remember { SnackbarHostState() }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(state.message) {
+        val msg = state.message ?: return@LaunchedEffect
+        focus.clearFocus()
+        snackbar.showSnackbar(msg)
+        onEvent(UnlockRulesEvent.DismissMessage)
+    }
+    Scaffold(
+        topBar = { BackTopBar("Unlock rules") { onNavigate(UnlockRulesNavIntent.GoBack) } },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { _ ->
             val form = state.shown ?: return@ScreenResourceNotNull
             val change = { f: UnlockRulesForm -> onEvent(UnlockRulesEvent.FormChanged(f)) }
@@ -186,21 +197,12 @@ fun UnlockRulesScreenContent(
                 Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ListHint(
-                    "Rewards stay locked each day until the work and productive time below are logged. " +
-                        "The work break (focus windows) is always allowed.",
-                )
                 AppCard(ScreenPadding) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBadge(Icons.Default.Work, colors.earn)
                             Text("Work", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(
-                            "Hours per day, logged with activities marked as work. Type 6:18 or 6.3. " +
-                                "Extra work counts toward later days of the same week.",
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Alternating weeks (A/B)", Modifier.weight(1f))
                             Switch(checked = form.alternating, onCheckedChange = { change(form.copy(alternating = it)) })
@@ -245,12 +247,11 @@ fun UnlockRulesScreenContent(
                             value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
                             label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            supportingText = { Text("Any activity that earns points and isn't work") },
                         )
                     }
                 }
                 AppCard(ScreenPadding) {
-                    CardRow("Points expire every Monday", "Save up during the week, spend on the weekend", Icons.Default.EventRepeat, colors.night) {
+                    CardRow("Reset points on Mondays", null, Icons.Default.EventRepeat, colors.night) {
                         Switch(checked = form.weeklyReset, onCheckedChange = { change(form.copy(weeklyReset = it)) })
                     }
                 }

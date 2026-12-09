@@ -36,7 +36,7 @@ struct MenuContent: View {
             VStack(alignment: .leading, spacing: 10) {
                 UnlockRings(unlock: snap.unlock)
                 ForEach(snap.focus, id: \.focus.id) { f in
-                    Label("Work break until \(formatTime(f.occurrence.end)): \(formatMinutes(f.remainingMillis)) left",
+                    Label("Break until \(formatTime(f.occurrence.end)) · \(formatMinutes(f.remainingMillis)) left",
                           systemImage: "briefcase").font(.caption).foregroundStyle(theme.night)
                 }
                 if let msg = model.message {
@@ -54,7 +54,7 @@ struct MenuContent: View {
                         enabled: true) { model.startActivity(a.id) }
                 }
                 if model.config.activities.isEmpty {
-                    Text("Sign in to sync your activities and rewards from your phone.").font(.callout).foregroundStyle(.secondary)
+                    Text("Sign in to sync with your phone.").font(.callout).foregroundStyle(.secondary)
                 }
 
                 SectionLabel("Spend")
@@ -65,8 +65,8 @@ struct MenuContent: View {
                     let left = model.timeLeft(r.id)
                     let options = model.buyOptions(r.id)
                     let isBrowsing = r.id == browsingRewardId
-                    let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? ", used on blocked sites" : "")
-                        : options.isEmpty ? "Locked" : "Buy time to unlock"
+                    let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
+                        : options.isEmpty ? "Locked" : "Buy time"
                     Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
                         showPlay: !isBrowsing, buyOptions: options, cost: r.cost,
@@ -236,7 +236,7 @@ struct HistoryView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let days = Dictionary(grouping: model.snapshot.settlements, by: \.day).sorted { $0.key > $1.key }
+        let days = Dictionary(grouping: model.snapshot.settlements.filter { !($0.session.kind == .PURCHASE && $0.purchasedMillis == 0) }, by: \.day).sorted { $0.key > $1.key }
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
@@ -286,7 +286,7 @@ struct AccountView: View {
                     Button("Sign out") { Task { await sync.signOut() } }
                 }
             } else {
-                Text("Sign in with the same account as on your phone.")
+                Text("Use the same account as on your phone.")
                 TextField("Email", text: $email)
                 SecureField("Password", text: $password)
                 if let error { Text(error).foregroundStyle(.red) }
@@ -321,9 +321,7 @@ struct BlockingView: View {
     var body: some View {
         Form {
             if model.helperInstalled {
-                Label("Website blocker is installed", systemImage: "checkmark.shield")
-                Text("Reward websites are blocked system-wide whenever no session for them is running, you're out of time, or it's bedtime.")
-                    .foregroundStyle(.secondary)
+                Label("Website blocker on", systemImage: "checkmark.shield")
                 Section("Blocked right now") {
                     if model.blockedDomains.isEmpty {
                         Text("Nothing").foregroundStyle(.secondary)
@@ -331,12 +329,8 @@ struct BlockingView: View {
                         ForEach(model.blockedDomains.sorted(), id: \.self) { Text($0) }
                     }
                 }
-                Text("Open tabs may need a reload before a block or unblock takes effect.")
-                    .font(.caption).foregroundStyle(.secondary)
             } else {
-                Label("Website blocker isn't installed", systemImage: "exclamationmark.shield")
-                Text("It installs a small helper that edits /etc/hosts. macOS will ask for your administrator password once.")
-                    .foregroundStyle(.secondary)
+                Label("Website blocker off", systemImage: "exclamationmark.shield")
                 Button("Install website blocker") { model.installHelper() }
             }
             if let msg = model.message { Text(msg).foregroundStyle(.red) }

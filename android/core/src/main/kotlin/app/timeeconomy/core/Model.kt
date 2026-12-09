@@ -35,11 +35,19 @@ data class Activity(
     val earn: PointRate,
     /** Work counts toward the daily/weekly work requirement instead of the productive one. */
     val work: Boolean = false,
+    /** Deleted in the apps: hidden, but past sessions still count. */
     val archived: Boolean = false,
+    /** Whether time on it counts toward the daily productive minutes (work never does). */
+    val countsProductive: Boolean = true,
+    /** Look: order in lists, icon name and colour (ARGB, null = theme colour). */
+    val style: Style = Style(),
 ) {
-    /** Productive time is anything that earns points and isn't work. */
-    val productive: Boolean get() = !work && earn.milliPerMinute > 0
+    /** Productive time: earns points, isn't work, and is marked as productive. */
+    val productive: Boolean get() = !work && countsProductive && earn.milliPerMinute > 0
 }
+
+/** How an activity or reward looks in the apps. */
+data class Style(val position: Int = 0, val icon: String? = null, val color: Long? = null)
 
 data class Reward(
     val id: String,
@@ -53,7 +61,14 @@ data class Reward(
     val archived: Boolean = false,
     /** Points per minute while a session for this reward runs (after any daily grant is used up). */
     val cost: PointRate = PointRate.ONE,
-)
+    val style: Style = Style(),
+) {
+    /**
+     * No app or website to watch (e.g. Reading): its time can't be metered, so its sessions are
+     * started and stopped by hand and keep running whatever is in front.
+     */
+    val isManual: Boolean get() = packages.isEmpty() && domains.isEmpty() && id != BROWSING_REWARD_ID
+}
 
 /**
  * Free minutes that unlock [rewardIds] directly each day, without costing points.
@@ -156,6 +171,20 @@ data class Config(
  */
 const val BROWSING_REWARD_ID = "24fa40fe-8ce0-3257-834d-f2fdd82de21c"
 
+/**
+ * Websites belong only to Browsing: one blocked-sites list. Returns the rewards to save so that
+ * sites listed on other rewards (older setups) move to Browsing, or nothing when already so.
+ * Sites of archived or not-blocked rewards weren't blocked, so they are dropped, not moved.
+ */
+fun Config.sitesMovedToBrowsing(): List<Reward> {
+    val browsing = reward(BROWSING_REWARD_ID) ?: return emptyList()
+    val others = rewards.filter { it.id != BROWSING_REWARD_ID && it.domains.isNotEmpty() }
+    val moved = others.filter { it.hardBlock && !it.archived }.flatMap { it.domains }
+    val domains = browsing.domains + moved
+    val updated = browsing.copy(domains = domains, hardBlock = browsing.hardBlock || domains.isNotEmpty())
+    return listOfNotNull(updated.takeIf { it != browsing }) + others.map { it.copy(domains = emptySet()) }
+}
+
 enum class SessionKind {
     ACTIVITY,
     REWARD,
@@ -175,6 +204,8 @@ data class Session(
     val end: Instant? = null,
     /** Minutes bought, for [SessionKind.PURCHASE]; 0 otherwise. */
     val minutes: Int = 0,
+    /** Deleted by the user: ignored everywhere (rule 18). */
+    val deleted: Boolean = false,
 )
 
 /** A concrete occurrence of a [TimeWindow]: [start, end). */

@@ -1,5 +1,11 @@
 package app.timeeconomy.ui.history
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
+import app.timeeconomy.data.SessionRepository
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,7 +57,11 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
-data class HistoryScreenState(val data: Resource<Data> = Resource.loading()) {
+data class HistoryScreenState(
+    val data: Resource<Data> = Resource.loading(),
+    /** Session whose "delete?" popup is open. */
+    val confirmDelete: Entry? = null,
+) {
     data class Data(val days: List<Day>)
 
     data class Day(val date: LocalDate, val earnedPoints: Long, val spentPoints: Long, val entries: List<Entry>)
@@ -73,16 +83,41 @@ data class HistoryScreenState(val data: Resource<Data> = Resource.loading()) {
 
 sealed class HistoryNavIntent
 
-@HiltViewModel
-class HistoryViewModel @Inject constructor(economyRepository: EconomyRepository) : ViewModel() {
+sealed class HistoryEvent {
+    data class AskDelete(val entry: HistoryScreenState.Entry) : HistoryEvent()
+    data object ConfirmDelete : HistoryEvent()
+    data object Dismiss : HistoryEvent()
+}
 
-    val state: StateFlow<HistoryScreenState> = economyRepository.live.filterNotNull()
+@HiltViewModel
+class HistoryViewModel @Inject constructor(
+    economyRepository: EconomyRepository,
+    private val sessions: SessionRepository,
+) : ViewModel() {
+    private val confirmDelete = MutableStateFlow<HistoryScreenState.Entry?>(null)
+
+    fun onEvent(event: HistoryEvent) {
+        when (event) {
+            is HistoryEvent.AskDelete -> confirmDelete.value = event.entry
+            HistoryEvent.Dismiss -> confirmDelete.value = null
+            HistoryEvent.ConfirmDelete -> {
+                val entry = confirmDelete.value ?: return
+                confirmDelete.value = null
+                viewModelScope.launch { sessions.delete(entry.id) }
+            }
+        }
+    }
+
+    private val days = economyRepository.live.filterNotNull()
         // Recompute only when a session finishes, not on every tick.
         .distinctUntilChanged { a, b -> a.snapshot.settlements == b.snapshot.settlements && a.economy.config == b.economy.config }
         .map { live ->
             val e = live.economy
             val zone = e.zone
             val days = live.snapshot.settlements
+                // A purchase that got 0 minutes (its points were taken away, e.g. by deleting the
+                // session that earned them) never happened as far as the user is concerned.
+                .filterNot { it.session.kind == SessionKind.PURCHASE && it.purchasedMillis == 0L }
                 .groupBy { it.day }
                 .toSortedMap(reverseOrder())
                 .map { (day, list) ->
@@ -113,22 +148,25 @@ class HistoryViewModel @Inject constructor(economyRepository: EconomyRepository)
                         },
                     )
                 }
-            HistoryScreenState(Resource.success(HistoryScreenState.Data(days)))
+            HistoryScreenState.Data(days)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryScreenState())
+
+    val state: StateFlow<HistoryScreenState> = combine(days, confirmDelete) { d, c ->
+        HistoryScreenState(Resource.success(d), c)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryScreenState())
 }
 
 @Composable
 fun HistoryScreen(viewModel: HistoryViewModel = hiltViewModel(), onNavigate: (HistoryNavIntent) -> Unit = {}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    HistoryScreenContent(state, onNavigate)
+    HistoryScreenContent(state, viewModel::onEvent, onNavigate)
 }
 
-private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM")
+private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.ENGLISH)
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
-fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavIntent) -> Unit) {
+fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> Unit, onNavigate: (HistoryNavIntent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column {
         ScreenResourceNotNull(state.data) { data ->
@@ -137,11 +175,11 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item { PageHeader("History", overline = "Finished sessions") }
+                item { PageHeader("History") }
                 if (data.days.isEmpty()) {
                     item {
                         AppCard(ScreenPadding) {
-                            CardRow("Nothing yet", "Finished sessions show up here", Icons.Default.History, colors.onSurfaceVariant)
+                            CardRow("No sessions yet", null, Icons.Default.History, colors.onSurfaceVariant)
                         }
                     }
                 }
@@ -153,8 +191,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(day.date.format(DAY), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            Pill("+${formatPoints(day.earnedPoints)}", colors.earn)
-                            Pill("-${formatPoints(day.spentPoints)}", colors.spend)
+                            if (day.earnedPoints > 0) Pill("+${formatPoints(day.earnedPoints)}", colors.earn)
+                            if (day.spentPoints > 0) Pill("-${formatPoints(day.spentPoints)}", colors.spend)
                         }
                     }
                     item(key = day.date.toString() + "-list") {
@@ -176,11 +214,13 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                                     },
                                     icon = if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
                                     tint = tint,
+                                    onClick = { onEvent(HistoryEvent.AskDelete(entry)) },
                                 ) {
                                     // Using bought time costs no points, so show the time used instead.
                                     val amount = when {
+                                        entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
+                                        entry.amountPoints == 0L -> "0"
                                         isActivity -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
-                                        entry.amountPoints == 0L && !isPurchase -> formatMinutes(entry.durationMillis)
                                         else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                     }
                                     Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)
@@ -191,5 +231,14 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                 }
             }
         }
+    }
+    state.confirmDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { onEvent(HistoryEvent.Dismiss) },
+            title = { Text("Delete this session?") },
+            text = { Text("${entry.name} · ${entry.start.format(TIME)}") },
+            confirmButton = { TextButton(onClick = { onEvent(HistoryEvent.ConfirmDelete) }) { Text("Delete", color = colors.error) } },
+            dismissButton = { TextButton(onClick = { onEvent(HistoryEvent.Dismiss) }) { Text("Cancel") } },
+        )
     }
 }

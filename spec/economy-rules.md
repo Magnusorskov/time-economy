@@ -39,7 +39,9 @@ session log. The reference implementation is `android/core` and its tests.
     fallback request lifts enforcement for 1 hour after an 8-hour wait.
 14. **Browsing.** Websites are not unlocked per reward. A running session of the Browsing reward
     (fixed id `24fa40fe-8ce0-3257-834d-f2fdd82de21c`) unlocks every blocked website at once, in phone
-    browsers and on the Mac; a session for an app reward doesn't unlock that reward's websites.
+    browsers and on the Mac. Websites are listed only on the Browsing reward (one blocked-sites
+    list); other rewards are apps only. Sites still on other rewards from older setups are moved
+    to Browsing when a device starts or syncs.
 15. **Prepaid rewards** (`Rules.prepaid`, on in the apps). Reward time is bought upfront: a
     `PURCHASE` entry for N minutes of a reward costs N × its price in points at that moment and adds
     N minutes of bought time for that reward. A purchase is capped so it never exceeds the balance,
@@ -50,3 +52,19 @@ session log. The reference implementation is `android/core` and its tests.
     in front and stop it when it leaves, so bought time only ticks while it is really used.
     Bought time expires with the weekly reset. Purchases are instant and don't end the running
     session (rule 8).
+    session (rule 8).
+16. **Edits don't rewrite the past.** Each device keeps a copy of the settings each time they
+    change. Finished sessions and purchases are settled with the settings in force when they
+    started (prices, earn rates, bedtimes, grants, unlock rules); the running session and
+    everything from now on uses the current settings. Without a saved copy (older data), the
+    current settings apply to everything.
+17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 100).
+    Activities earn only for each full minute, so a session earns rate × whole minutes. Activity
+    sessions shorter than 1 minute are not kept. A reward that would cost 0 points can't be bought.
+18. **Deleted sessions.** A session or purchase can be deleted from History. It is kept as a
+    `deleted` copy so the deletion syncs (a deleted copy on any device wins), and it is left out
+    of every balance, unlock and cap from then on. Activities and rewards are deleted by hiding
+    them (`archived`); their past sessions still count. Built-in Work and Browsing can't be deleted.
+19. **Running activity pays first.** When the balance is worked out, points from a running
+    activity are counted before purchases made after it started, so you can buy reward time
+    while earning without stopping first.

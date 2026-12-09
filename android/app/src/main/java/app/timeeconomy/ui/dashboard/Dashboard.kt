@@ -1,5 +1,9 @@
 package app.timeeconomy.ui.dashboard
 
+import app.timeeconomy.ui.common.tintFor
+import app.timeeconomy.ui.common.iconFor
+import app.timeeconomy.ui.common.rememberAppIcon
+import app.timeeconomy.ui.common.AppIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +34,7 @@ import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatClock
 import app.timeeconomy.formatMinutes
 import app.timeeconomy.formatPoints
+import app.timeeconomy.formatRate
 import app.timeeconomy.core.UnlockStatus
 import app.timeeconomy.service.SessionController
 import app.timeeconomy.ui.common.Resource
@@ -45,6 +50,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.layout.PaddingValues
@@ -82,6 +89,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.alpha
@@ -104,6 +112,8 @@ data class DashboardScreenState(
     val message: String? = null,
     /** Reward whose buy dialog is open. */
     val buying: String? = null,
+    /** Activity whose "start the timer?" popup is open. */
+    val confirmStart: String? = null,
 ) {
     data class Data(
         /** Balance in milli-points. */
@@ -144,6 +154,8 @@ data class DashboardScreenState(
 }
 
 sealed class DashboardEvent {
+    data class AskStart(val id: String) : DashboardEvent()
+    data object DismissStart : DashboardEvent()
     data class StartActivity(val id: String) : DashboardEvent()
     data class StartReward(val id: String) : DashboardEvent()
     data object Stop : DashboardEvent()
@@ -167,12 +179,14 @@ class DashboardViewModel @Inject constructor(
 
     private val message = MutableStateFlow<String?>(null)
     private val buying = MutableStateFlow<String?>(null)
+    private val confirmStart = MutableStateFlow<String?>(null)
 
     val state: StateFlow<DashboardScreenState> = combine(
         economyRepository.live.filterNotNull(),
         message,
         buying,
-    ) { live, msg, buyingId ->
+        confirmStart,
+    ) { live, msg, buyingId, startId ->
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
@@ -212,14 +226,23 @@ class DashboardViewModel @Inject constructor(
             ),
             message = msg,
             buying = buyingId,
+            confirmStart = startId,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
+    }
+        // The per-reward maths runs every second; keep it off the main thread.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
 
     fun onEvent(event: DashboardEvent) {
         when (event) {
-            is DashboardEvent.StartActivity -> viewModelScope.launch { controller.startActivity(event.id) }
+            is DashboardEvent.AskStart -> confirmStart.value = event.id
+            DashboardEvent.DismissStart -> confirmStart.value = null
+            is DashboardEvent.StartActivity -> {
+                confirmStart.value = null
+                viewModelScope.launch { controller.startActivity(event.id) }
+            }
             is DashboardEvent.StartReward -> viewModelScope.launch {
-                if (!controller.startReward(event.id)) message.value = "This reward can't start right now."
+                if (!controller.startReward(event.id)) message.value = "Can't start now"
             }
             DashboardEvent.Stop -> viewModelScope.launch { controller.stop() }
             DashboardEvent.DismissMessage -> message.value = null
@@ -227,7 +250,7 @@ class DashboardViewModel @Inject constructor(
             DashboardEvent.DismissBuy -> buying.value = null
             is DashboardEvent.Buy -> viewModelScope.launch {
                 buying.value = null
-                if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy that time right now."
+                if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy"
             }
         }
     }
@@ -245,7 +268,6 @@ fun DashboardScreen(
 }
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
-private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE")
 
 @Composable
 fun DashboardScreenContent(
@@ -279,12 +301,12 @@ fun DashboardScreenContent(
             }
             item { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
-                item { Notice(Icons.Default.Bedtime, "Bedtime: rewards are locked until ${end.format(TIME)}", colors.night, ScreenPadding) }
+                item { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
             items(data.focus) { f ->
                 Notice(
                     Icons.Default.WorkOutline,
-                    "Work break until ${f.endsAt.format(TIME)}: ${formatMinutes(f.remainingMillis)} of rewards left",
+                    "Break until ${f.endsAt.format(TIME)} · ${formatMinutes(f.remainingMillis)} left",
                     colors.night,
                     ScreenPadding,
                 )
@@ -294,7 +316,7 @@ fun DashboardScreenContent(
             if (data.activities.isEmpty()) {
                 item {
                     AppCard(ScreenPadding) {
-                        CardRow("No activities yet", "Add one to start earning", Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
+                        CardRow("Add an activity", null, Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
                     }
                 }
             }
@@ -306,10 +328,10 @@ fun DashboardScreenContent(
                         detail = if (running) "Running" else if (a.work) "Work" else "Productive",
                         rate = a.earn.milliPerMinute,
                         earning = true,
-                        icon = iconForName(a.name, isReward = false, work = a.work),
-                        tint = colors.earn,
+                        icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                        tint = tintFor(a.style, colors.earn),
                         enabled = !running,
-                        onClick = { onEvent(DashboardEvent.StartActivity(a.id)) },
+                        onClick = { onEvent(DashboardEvent.AskStart(a.id)) },
                     )
                 }
             }
@@ -327,11 +349,12 @@ fun DashboardScreenContent(
                 TileRow(pair) { r ->
                     Tile(
                         name = r.reward.name,
-                        detail = rewardDetail(r, data.unlock.unlocked),
+                        detail = rewardDetail(r, data),
                         rate = r.reward.cost.milliPerMinute,
                         earning = false,
-                        icon = iconForName(r.reward.name, isReward = true),
-                        tint = colors.spend,
+                        icon = iconFor(r.reward.style, r.reward.name, isReward = true),
+                        tint = tintFor(r.reward.style, colors.spend),
+                        appPackage = r.reward.packages.sorted().firstOrNull()?.takeIf { r.reward.style.icon == null },
                         enabled = r.canStart || r.canBuy,
                         onClick = { onEvent(DashboardEvent.OpenBuy(r.reward.id)) },
                         badge = (r.creditMillis + r.grantMillis).takeIf { it > 0 }?.let { formatMinutes(it) },
@@ -341,6 +364,16 @@ fun DashboardScreenContent(
         }
         state.buying?.let { id -> data.rewards.firstOrNull { it.reward.id == id } }?.let { r ->
             BuyDialog(r, data.points, onEvent)
+        }
+        state.confirmStart?.let { id -> data.activities.firstOrNull { it.id == id } }?.let { a ->
+            AlertDialog(
+                onDismissRequest = { onEvent(DashboardEvent.DismissStart) },
+                icon = { IconBadge(iconForName(a.name, isReward = false, work = a.work), colors.earn) },
+                title = { Text("Start ${a.name}?") },
+                text = { Text(if (data.active != null) "Stops ${data.active.name}." else "${formatRate(a.earn.milliPerMinute)} pts a minute") },
+                confirmButton = { Button(onClick = { onEvent(DashboardEvent.StartActivity(a.id)) }) { Text("Start") } },
+                dismissButton = { TextButton(onClick = { onEvent(DashboardEvent.DismissStart) }) { Text("Cancel") } },
+            )
         }
         Box(
             Modifier
@@ -352,12 +385,16 @@ fun DashboardScreenContent(
     }
 }
 
-private fun rewardDetail(r: DashboardScreenState.RewardItem, unlocked: Boolean): String = when {
-    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + ${formatMinutes(r.grantMillis)} free"
-    r.creditMillis > 0 -> if (r.reward.id == BROWSING_REWARD_ID) "Bought · all sites" else "Bought · ticks while open"
-    r.grantMillis > 0 -> "${formatMinutes(r.grantMillis)} free today"
+private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data): String = when {
+    // Why time that is there can't be used right now comes first.
+    data.blackoutEndsAt != null -> "Bedtime until ${data.blackoutEndsAt.format(TIME)}"
+    !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
+    !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
+    // The badge shows the minutes; keep this short so it fits the tile.
+    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + free"
+    r.creditMillis > 0 -> "Bought"
+    r.grantMillis > 0 -> "Free today"
     r.canBuy -> "Tap to buy"
-    !unlocked && r.reward.hardBlock -> "Locked"
     else -> "Not enough points"
 }
 
@@ -392,7 +429,10 @@ private fun Tile(
     onClick: () -> Unit,
     /** Big time-left label, e.g. "25m", shown in place of the rate. */
     badge: String? = null,
+    /** Show this installed app's own icon instead of [icon]. */
+    appPackage: String? = null,
 ) {
+    val appIcon = rememberAppIcon(appPackage)
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -402,7 +442,7 @@ private fun Tile(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                IconBadge(icon, tint)
+                if (appIcon != null) AppIcon(appIcon) else IconBadge(icon, tint)
                 Spacer(Modifier.weight(1f))
                 RateChip(rate, earning)
             }
@@ -429,7 +469,7 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
     ) {
         Text(
-            "${LocalDate.now().format(WEEKDAY)} · Today".uppercase(),
+            "Today".uppercase(),
             style = MaterialTheme.typography.overline,
             color = colors.earn,
         )
@@ -513,14 +553,6 @@ private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
                 )
             }
         }
-        if (inFocus && !u.unlocked) {
-            Text(
-                "The work break is open now.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            )
-        }
     }
 }
 
@@ -563,22 +595,25 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     buildList {
-                        if (r.creditMillis > 0) add("${formatMinutes(r.creditMillis)} bought and not used yet.")
-                        if (r.grantMillis > 0) add("${formatMinutes(r.grantMillis)} free today, used first.")
-                        add(
-                            if (r.reward.id == BROWSING_REWARD_ID) "It only counts down while a blocked website is open."
-                            else "It only counts down while ${r.reward.name} is open.",
-                        )
-                        add("You have ${formatPoints(points)}.")
-                    }.joinToString(" "),
+                        if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
+                        add(formatPoints(points))
+                        if (!r.reward.isManual) add("only counts while open")
+                    }.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
                 if (options.isEmpty()) {
                     Text(
-                        if (r.buyableMillis <= 0) "Nothing can be bought right now." else "",
+                        if (r.buyableMillis <= 0) "Can't buy now" else "",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+                // Nothing to watch for these (e.g. Reading), so they're started by hand.
+                if (r.reward.isManual && r.canStart) {
+                    OutlinedButton(
+                        onClick = { onEvent(DashboardEvent.StartReward(r.reward.id)); onEvent(DashboardEvent.DismissBuy) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) { Text("Start now · ${formatMinutes(r.spendableMillis)}") }
                 }
                 options.forEach { m ->
                     Button(

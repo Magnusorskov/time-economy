@@ -28,7 +28,12 @@ data class ActivityEntity(
     /** Points per minute, in thousandths (1500 = 1.5 pt/min). */
     val earnMilli: Int,
     val work: Boolean = false,
+    /** Deleted in the app (kept so past sessions still count). */
     val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val countsProductive: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val position: Int = 0,
+    val icon: String? = null,
+    val color: Long? = null,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
@@ -43,6 +48,9 @@ data class RewardEntity(
     val archived: Boolean = false,
     /** Points per minute while running, in thousandths. */
     @ColumnInfo(defaultValue = "1000") val costMilli: Int = 1000,
+    @ColumnInfo(defaultValue = "0") val position: Int = 0,
+    val icon: String? = null,
+    val color: Long? = null,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
@@ -113,6 +121,8 @@ data class SessionEntity(
     val syncedAt: Long? = null,
     /** Minutes bought, for PURCHASE rows. */
     @ColumnInfo(defaultValue = "0") val minutes: Int = 0,
+    /** Deleted by the user (rule 18); kept so the deletion syncs. */
+    @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
 )
 
 class Converters {
@@ -125,10 +135,10 @@ class Converters {
 
 @Dao
 interface ConfigDao {
-    @Query("SELECT * FROM activities ORDER BY name")
+    @Query("SELECT * FROM activities ORDER BY position, name")
     fun activities(): Flow<List<ActivityEntity>>
 
-    @Query("SELECT * FROM rewards ORDER BY name")
+    @Query("SELECT * FROM rewards ORDER BY position, name")
     fun rewards(): Flow<List<RewardEntity>>
 
     @Query("SELECT * FROM grants WHERE deleted = 0 ORDER BY name")
@@ -210,7 +220,7 @@ interface SessionDao {
     @Query("SELECT * FROM sessions ORDER BY startMillis")
     fun all(): Flow<List<SessionEntity>>
 
-    @Query("SELECT * FROM sessions WHERE endMillis IS NULL ORDER BY startMillis DESC LIMIT 1")
+    @Query("SELECT * FROM sessions WHERE endMillis IS NULL AND deleted = 0 ORDER BY startMillis DESC LIMIT 1")
     suspend fun running(): SessionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -221,6 +231,14 @@ interface SessionDao {
 
     @Query("UPDATE sessions SET endMillis = :endMillis, syncedAt = NULL WHERE id = :id AND endMillis IS NULL")
     suspend fun stop(id: String, endMillis: Long)
+
+    /** Activity sessions under a minute aren't kept (they'd earn nothing). */
+    @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE kind = 'ACTIVITY' AND deleted = 0 AND endMillis IS NOT NULL AND endMillis - startMillis < 60000")
+    suspend fun dropShortActivities()
+
+    /** Rule 18: deleted sessions are ignored everywhere; the flag syncs to other devices. */
+    @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE id = :id")
+    suspend fun delete(id: String)
 
     /** Single active session: stop whatever runs, then start the new one, atomically. */
     @Transaction
@@ -252,9 +270,10 @@ interface SessionDao {
             return
         }
         val end = listOfNotNull(local.endMillis, remote.endMillis).minOrNull()
-        // If the local copy has a stop the server doesn't know yet, keep it marked for pushing.
-        val needsPush = local.endMillis != null && (remote.endMillis == null || local.endMillis < remote.endMillis)
-        insert(local.copy(endMillis = end, syncedAt = if (needsPush) null else now))
+        // If the local copy has a stop or deletion the server doesn't know yet, keep it marked for pushing.
+        val needsPush = (local.endMillis != null && (remote.endMillis == null || local.endMillis < remote.endMillis)) ||
+            (local.deleted && !remote.deleted)
+        insert(local.copy(endMillis = end, deleted = local.deleted || remote.deleted, syncedAt = if (needsPush) null else now))
     }
 
     /** Local changes waiting to be pushed, across all tables. */
@@ -305,9 +324,9 @@ interface EventDao {
 @Database(
     entities = [
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
-        SessionEntity::class, RulesEntity::class, EventEntity::class,
+        SessionEntity::class, RulesEntity::class, EventEntity::class, ConfigVersionEntity::class,
     ],
-    version = 6,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -315,6 +334,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun configDao(): ConfigDao
     abstract fun sessionDao(): SessionDao
     abstract fun eventDao(): EventDao
+    abstract fun configVersionDao(): ConfigVersionDao
 
     companion object {
         /** v2: sync bookkeeping (dirty/updatedAt) and soft deletes for grants and windows. */
@@ -336,6 +356,25 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE activities ADD COLUMN countsProductive INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE activities ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE activities ADD COLUMN icon TEXT")
+                db.execSQL("ALTER TABLE activities ADD COLUMN color INTEGER")
+                db.execSQL("ALTER TABLE rewards ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rewards ADD COLUMN icon TEXT")
+                db.execSQL("ALTER TABLE rewards ADD COLUMN color INTEGER")
+                db.execSQL("ALTER TABLE sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS config_versions (sinceMillis INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(sinceMillis))")
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

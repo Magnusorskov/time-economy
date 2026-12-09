@@ -1,10 +1,14 @@
 package app.timeeconomy
 
 import android.Manifest
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
@@ -22,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,6 +37,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.timeeconomy.ui.account.AccountScreen
 import app.timeeconomy.ui.common.TimeEconomyTheme
+import app.timeeconomy.ui.common.isDark
 import app.timeeconomy.ui.dashboard.DashboardNavIntent
 import app.timeeconomy.ui.dashboard.DashboardScreen
 import app.timeeconomy.ui.history.HistoryScreen
@@ -69,6 +75,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             val appearance by appearanceRepository.appearance.collectAsStateWithLifecycle()
+            // Status bar icons follow the app's light/dark choice, not the system's.
+            val dark = isDark(appearance)
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             TimeEconomyTheme(appearance) { AppNavigation() }
         }
     }
@@ -94,7 +107,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.DASHBOARD, "Today", Icons.Default.Home),
     Tab(Routes.HISTORY, "History", Icons.Default.History),
-    Tab(Routes.MANAGE, "Manage", Icons.Default.Tune),
+    Tab(Routes.MANAGE, "Settings", Icons.Default.Tune),
 )
 
 @Composable
@@ -131,6 +144,11 @@ private fun AppNavigation() {
         NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier
                 .padding(bottom = padding.calculateBottomPadding())
                 .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
+            // No animations between pages.
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
         ) {
             composable(Routes.DASHBOARD) {
                 DashboardScreen(onNavigate = { intent ->
@@ -167,7 +185,8 @@ private fun AppNavigation() {
                     when (intent) {
                         SuggestionsNavIntent.GoBack -> nav.popBackStack()
                         SuggestionsNavIntent.OpenUsageAccess -> {
-                            // Straight to this app's toggle where supported (its screen is exempt from strict mode).
+                            // Straight to this app's toggle where supported (let through strict mode for this visit).
+                            app.timeeconomy.blocker.UsageAccessPass.grant()
                             val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
                             runCatching { context.startActivity(direct) }
                                 .onFailure { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }

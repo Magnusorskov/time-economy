@@ -3,6 +3,7 @@ package app.timeeconomy.data
 import android.content.Context
 import app.timeeconomy.ui.common.Appearance
 import app.timeeconomy.ui.common.DarkMode
+import app.timeeconomy.ui.common.LightBackground
 import app.timeeconomy.ui.common.Palette
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -20,6 +21,7 @@ class AppearanceRepository @Inject constructor(@ApplicationContext context: Cont
         Appearance(
             palette = Palette.entries.firstOrNull { it.name == prefs.getString("palette", null) } ?: Palette.MINT,
             mode = DarkMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: DarkMode.SYSTEM,
+            background = LightBackground.entries.firstOrNull { it.name == prefs.getString("background", null) } ?: LightBackground.COOL,
         ),
     )
     val appearance: StateFlow<Appearance> = state.asStateFlow()
@@ -28,8 +30,10 @@ class AppearanceRepository @Inject constructor(@ApplicationContext context: Cont
 
     fun setMode(mode: DarkMode) = save(state.value.copy(mode = mode))
 
+    fun setBackground(background: LightBackground) = save(state.value.copy(background = background))
+
     private fun save(a: Appearance) {
-        prefs.edit().putString("palette", a.palette.name).putString("mode", a.mode.name).apply()
+        prefs.edit().putString("palette", a.palette.name).putString("mode", a.mode.name).putString("background", a.background.name).apply()
         state.value = a
     }
 }

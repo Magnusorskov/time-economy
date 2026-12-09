@@ -72,32 +72,32 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
     val colors = MaterialTheme.colorScheme
     // Content scrolls under nothing: it stops at the status bar.
     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageHeader("Manage", overline = "Settings")
+        PageHeader("Settings")
         ScreenResourceNotNull(state.data) { _ ->
             Column {
                 SectionTitle("Economy")
                 AppCard(ScreenPadding) {
-                    CardRow("Activities", "What earns points, and how many per minute", Icons.Default.Code, colors.earn, onClick = { onNavigate(ManageNavIntent.Activities) }) { Chevron() }
+                    CardRow("Activities", icon = Icons.Default.Code, tint = colors.earn, onClick = { onNavigate(ManageNavIntent.Activities) }) { Chevron() }
                     RowDivider()
-                    CardRow("Rewards", "What costs points, and which apps and sites", Icons.Default.CardGiftcard, colors.spend, onClick = { onNavigate(ManageNavIntent.Rewards) }) { Chevron() }
+                    CardRow("Rewards", icon = Icons.Default.CardGiftcard, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Rewards) }) { Chevron() }
                     RowDivider()
-                    CardRow("Daily free grants", "Free minutes each day for chosen rewards", Icons.Default.Today, colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
+                    CardRow("Daily free grants", icon = Icons.Default.Today, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
                     RowDivider()
-                    CardRow("Unlock rules", "Work and productive time first, weekly reset", Icons.Default.LockClock, colors.night, onClick = { onNavigate(ManageNavIntent.UnlockRules) }) { Chevron() }
+                    CardRow("Unlock rules", icon = Icons.Default.LockClock, tint = colors.night, onClick = { onNavigate(ManageNavIntent.UnlockRules) }) { Chevron() }
                 }
                 SectionTitle("Blocking")
                 AppCard(ScreenPadding) {
-                    CardRow("Schedules", "Bedtime blackouts and focus window caps", Icons.Default.Schedule, colors.night, onClick = { onNavigate(ManageNavIntent.Schedules) }) { Chevron() }
+                    CardRow("Schedules", icon = Icons.Default.Schedule, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Schedules) }) { Chevron() }
                     RowDivider()
-                    CardRow("Block suggestions", "Your most-used apps that aren't rewards yet", Icons.Default.Insights, colors.night, onClick = { onNavigate(ManageNavIntent.Suggestions) }) { Chevron() }
+                    CardRow("Block suggestions", icon = Icons.Default.Insights, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Suggestions) }) { Chevron() }
                     RowDivider()
-                    CardRow("Blocking & protection", "Setup, strict mode and emergency unlock", Icons.Default.Shield, colors.night, onClick = { onNavigate(ManageNavIntent.Protection) }) { Chevron() }
+                    CardRow("Blocking & protection", icon = Icons.Default.Shield, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Protection) }) { Chevron() }
                 }
                 SectionTitle("App")
                 AppCard(ScreenPadding) {
-                    CardRow("Appearance", "Colour theme, light and dark", Icons.Default.Palette, colors.earn, onClick = { onNavigate(ManageNavIntent.Appearance) }) { Chevron() }
+                    CardRow("Appearance", icon = Icons.Default.Palette, tint = colors.earn, onClick = { onNavigate(ManageNavIntent.Appearance) }) { Chevron() }
                     RowDivider()
-                    CardRow("Sync account", "Keep your phone and Mac in step", Icons.Default.CloudSync, colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
+                    CardRow("Sync account", icon = Icons.Default.CloudSync, tint = colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
                 }
             }
         }

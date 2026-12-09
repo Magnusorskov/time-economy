@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.protection
 
+import androidx.compose.material3.AlertDialog
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
@@ -23,6 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +75,8 @@ data class ProtectionForm(
     val newPassword: String = "",
     val confirmPassword: String = "",
     val unlockPassword: String = "",
+    /** The "how to turn on the blocker" steps are open. */
+    val blockerHelp: Boolean = false,
 )
 
 data class ProtectionScreenState(
@@ -217,35 +224,36 @@ fun ProtectionScreenContent(
     onEvent: (ProtectionEvent) -> Unit,
     onNavigate: (ProtectionNavIntent) -> Unit,
 ) {
-    Scaffold(topBar = { BackTopBar("Blocking & protection") { onNavigate(ProtectionNavIntent.GoBack) } }) { padding ->
+    // Messages show as a snackbar at the bottom, where the controls that cause them are.
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        val msg = state.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(msg)
+        onEvent(ProtectionEvent.DismissMessage)
+    }
+    Scaffold(
+        topBar = { BackTopBar("Blocking & protection") { onNavigate(ProtectionNavIntent.GoBack) } },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
             Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-                state.message?.let { msg ->
-                    AppCard(ScreenPadding.padding(top = 8.dp), color = colors.tertiaryContainer) {
-                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg, Modifier.weight(1f), color = colors.onTertiaryContainer)
-                            TextButton(onClick = { onEvent(ProtectionEvent.DismissMessage) }) { Text("OK") }
-                        }
-                    }
-                }
-
                 SectionTitle("Setup")
                 val locked = data.strict && !data.unlocked
                 AppCard(ScreenPadding) {
-                    Step("Blocker", "Accessibility: detects reward apps and websites", data.device.accessibilityOn, enabled = !locked) {
-                        onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
+                    Step("Blocker", "Accessibility", data.device.accessibilityOn, enabled = !locked) {
+                        onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = true)))
                     }
                     RowDivider()
-                    Step("Uninstall protection", "Device admin: can't be removed while active", data.device.adminOn) {
+                    Step("Uninstall protection", "Device admin", data.device.adminOn) {
                         onNavigate(ProtectionNavIntent.EnableDeviceAdmin)
                     }
                     RowDivider()
-                    Step("Notifications", "Timer, 5-minute warnings and stops", data.device.notificationsOn) {
+                    Step("Notifications", null, data.device.notificationsOn) {
                         onNavigate(ProtectionNavIntent.OpenNotificationSettings)
                     }
                     RowDivider()
-                    Step("Run in background", "Keeps the timer alive", data.device.batteryUnrestricted) {
+                    Step("Run in background", null, data.device.batteryUnrestricted) {
                         onNavigate(ProtectionNavIntent.OpenBatterySettings)
                     }
                 }
@@ -254,11 +262,15 @@ fun ProtectionScreenContent(
                 AppCard(ScreenPadding) {
                     CardRow(
                         "Guard the blocker",
-                        "Covers the settings that could switch blocking off. Turning it off needs the emergency unlock.",
+                        if (!data.passwordSet && !data.strict) "Set a password first" else null,
                         Icons.Default.Shield,
                         colors.night,
                     ) {
-                        Switch(checked = data.strict, onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) })
+                        Switch(
+                            checked = data.strict,
+                            enabled = data.strict || data.passwordSet,
+                            onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) },
+                        )
                     }
                 }
 
@@ -268,8 +280,7 @@ fun ProtectionScreenContent(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBadge(Icons.Default.Key, colors.night)
                             Text(
-                                if (data.passwordSet) "A password is set. Only the person who chose it can unlock instantly."
-                                else "Ask someone you trust to type a password here. You'll need to ask them for it to unlock.",
+                                if (data.passwordSet) "Password set" else "Have someone you trust set it",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
@@ -296,7 +307,7 @@ fun ProtectionScreenContent(
                 AppCard(ScreenPadding) {
                     when {
                         data.unlocked -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Unlocked: nothing is blocked for ${formatClock(data.unlockedForMillis ?: 0)}.", style = MaterialTheme.typography.titleMedium)
+                            Text("Unlocked for ${formatClock(data.unlockedForMillis ?: 0)}", style = MaterialTheme.typography.titleMedium)
                             OutlinedButton(onClick = { onEvent(ProtectionEvent.Relock) }) { Text("Lock again now") }
                         }
                         else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,11 +323,10 @@ fun ProtectionScreenContent(
                             }
                             val wait = data.fallbackReadyInMillis
                             if (wait != null) {
-                                Text("Unlock without password in ${formatClock(wait)}.", style = MaterialTheme.typography.bodyMedium)
+                                Text("Unlocks in ${formatClock(wait)}", style = MaterialTheme.typography.bodyMedium)
                                 TextButton(onClick = { onEvent(ProtectionEvent.CancelFallback) }) { Text("Cancel request") }
                             } else {
-                                Text("No password? Request an unlock that starts after an 8-hour wait.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                                OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Start 8-hour wait") }
+                                OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Unlock without password (8 h wait)") }
                             }
                         }
                     }
@@ -324,10 +334,32 @@ fun ProtectionScreenContent(
             }
         }
     }
+    if (state.form.blockerHelp) {
+        AlertDialog(
+            onDismissRequest = { onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false))) },
+            title = { Text("Turn on the blocker") },
+            text = {
+                Text(
+                    "1. On the next screen, tap Installed apps (or Downloaded apps).\n" +
+                        "2. Tap Time Economy and switch it on.\n" +
+                        "3. Tap Allow.\n\n" +
+                        "Switch greyed out? Go to Settings › Apps › Time Economy, tap ⋮ at the top and choose " +
+                        "Allow restricted settings, then try again.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false)))
+                    onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = false))) }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
-private fun Step(title: String, subtitle: String, done: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Step(title: String, subtitle: String?, done: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     CardRow(
         title = title,

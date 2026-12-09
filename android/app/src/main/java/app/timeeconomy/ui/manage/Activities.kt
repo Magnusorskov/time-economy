@@ -1,5 +1,16 @@
 package app.timeeconomy.ui.manage
 
+import app.timeeconomy.ui.common.tintFor
+import app.timeeconomy.ui.common.iconFor
+import app.timeeconomy.ui.common.StylePicker
+import app.timeeconomy.parseWholeRate
+import app.timeeconomy.core.Style
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,22 +74,30 @@ import kotlinx.coroutines.launch
 data class ActivitiesForm(
     val id: String? = null,
     val name: String = "",
-    /** Points per minute, e.g. "1.5". */
+    /** Whole points per minute, e.g. "2". */
     val earn: String = "1",
+    /** The built-in Work activity: always work, never deleted. */
     val work: Boolean = false,
-    val archived: Boolean = false,
+    val productive: Boolean = true,
+    val icon: String? = null,
+    val color: Long? = null,
+    val position: Int = 0,
 )
 
 data class ActivitiesScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Non-null while the edit dialog is open. */
     val form: ActivitiesForm? = null,
+    /** Activity whose long-press menu is open. */
+    val menuFor: String? = null,
+    /** Activity waiting for "delete?" confirmation. */
+    val confirmDelete: Activity? = null,
 ) {
     data class Data(val activities: List<Activity>)
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val rateError: String?
-        get() = form?.let { if (parseRate(it.earn) == null) "Enter points per minute, e.g. 1.5" else null }
+        get() = form?.let { if (parseWholeRate(it.earn) == null) "A whole number from 1 to 100" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && rateError == null
 }
 
@@ -88,6 +107,10 @@ sealed class ActivitiesEvent {
     data class FormChanged(val form: ActivitiesForm) : ActivitiesEvent()
     data object Save : ActivitiesEvent()
     data object Dismiss : ActivitiesEvent()
+    data class OpenMenu(val id: String) : ActivitiesEvent()
+    data class Move(val activity: Activity, val by: Int) : ActivitiesEvent()
+    data class AskDelete(val activity: Activity) : ActivitiesEvent()
+    data object ConfirmDelete : ActivitiesEvent()
 }
 
 sealed class ActivitiesNavIntent {
@@ -97,22 +120,34 @@ sealed class ActivitiesNavIntent {
 @HiltViewModel
 class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository) : ViewModel() {
     private val form = MutableStateFlow<ActivitiesForm?>(null)
+    private val menuFor = MutableStateFlow<String?>(null)
+    private val confirmDelete = MutableStateFlow<Activity?>(null)
 
-    val state: StateFlow<ActivitiesScreenState> = combine(repo.config, form) { config, f ->
+    val state: StateFlow<ActivitiesScreenState> = combine(repo.config, form, menuFor, confirmDelete) { config, f, menu, del ->
         ActivitiesScreenState(
-            data = Resource.success(ActivitiesScreenState.Data(config.activities.sortedBy { it.archived })),
+            // Deleted activities are kept (past sessions still count) but not shown.
+            data = Resource.success(ActivitiesScreenState.Data(config.activities.filter { !it.archived })),
             form = f,
+            menuFor = menu,
+            confirmDelete = del,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivitiesScreenState())
 
     fun onEvent(event: ActivitiesEvent) {
         when (event) {
-            ActivitiesEvent.Add -> form.value = ActivitiesForm()
+            ActivitiesEvent.Add -> form.value = ActivitiesForm(position = state.value.data.data?.activities?.size ?: 0)
             is ActivitiesEvent.Edit -> form.value = event.activity.let {
-                ActivitiesForm(it.id, it.name, formatRate(it.earn.milliPerMinute), it.work, it.archived)
+                ActivitiesForm(
+                    it.id, it.name, (it.earn.milliPerMinute / 1000).coerceAtLeast(1).toString(), it.work, it.countsProductive,
+                    it.style.icon, it.style.color, it.style.position,
+                )
             }
             is ActivitiesEvent.FormChanged -> form.update { event.form }
-            ActivitiesEvent.Dismiss -> form.value = null
+            ActivitiesEvent.Dismiss -> {
+                form.value = null
+                menuFor.value = null
+                confirmDelete.value = null
+            }
             ActivitiesEvent.Save -> {
                 if (!state.value.isFormValid) return
                 val f = form.value ?: return
@@ -121,13 +156,34 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
                         Activity(
                             id = f.id ?: newId(),
                             name = f.name.trim(),
-                            earn = PointRate(parseRate(f.earn)!!),
+                            earn = PointRate(parseWholeRate(f.earn)!!),
                             work = f.work,
-                            archived = f.archived,
+                            countsProductive = f.productive,
+                            style = Style(f.position, f.icon, f.color),
                         ),
                     )
                     form.value = null
                 }
+            }
+            is ActivitiesEvent.OpenMenu -> menuFor.value = event.id
+            is ActivitiesEvent.Move -> {
+                menuFor.value = null
+                val list = state.value.data.data?.activities ?: return
+                val i = list.indexOfFirst { it.id == event.activity.id }
+                val j = i + event.by
+                if (i < 0 || j !in list.indices) return
+                val reordered = list.toMutableList().apply { add(j, removeAt(i)) }
+                viewModelScope.launch { repo.reorderActivities(reordered) }
+            }
+            is ActivitiesEvent.AskDelete -> {
+                menuFor.value = null
+                form.value = null
+                if (!event.activity.work) confirmDelete.value = event.activity
+            }
+            ActivitiesEvent.ConfirmDelete -> {
+                val a = confirmDelete.value ?: return
+                confirmDelete.value = null
+                viewModelScope.launch { repo.save(a.copy(archived = true)) }
             }
         }
     }
@@ -161,22 +217,39 @@ fun ActivitiesScreenContent(
                     AppCard(ScreenPadding) {
                         data.activities.forEachIndexed { i, a ->
                             if (i > 0) RowDivider()
-                            CardRow(
-                                title = if (a.archived) "${a.name} (archived)" else a.name,
-                                subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Earns nothing",
-                                icon = iconForName(a.name, isReward = false, work = a.work),
-                                tint = colors.earn,
-                                enabled = !a.archived,
-                                onClick = { onEvent(ActivitiesEvent.Edit(a)) },
-                            ) { RateChip(a.earn.milliPerMinute, earning = true) }
+                            Box {
+                                CardRow(
+                                    title = a.name,
+                                    subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Not productive",
+                                    icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                                    tint = tintFor(a.style, colors.earn),
+                                    onClick = { onEvent(ActivitiesEvent.Edit(a)) },
+                                    onLongClick = { onEvent(ActivitiesEvent.OpenMenu(a.id)) },
+                                ) { RateChip(a.earn.milliPerMinute, earning = true) }
+                                DropdownMenu(expanded = state.menuFor == a.id, onDismissRequest = { onEvent(ActivitiesEvent.Dismiss) }) {
+                                    if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { onEvent(ActivitiesEvent.Move(a, -1)) })
+                                    if (i < data.activities.lastIndex) {
+                                        DropdownMenuItem(text = { Text("Move down") }, onClick = { onEvent(ActivitiesEvent.Move(a, 1)) })
+                                    }
+                                    if (!a.work) DropdownMenuItem(text = { Text("Delete") }, onClick = { onEvent(ActivitiesEvent.AskDelete(a)) })
+                                }
+                            }
                         }
                     }
                 }
-                item { ListHint("Work activities count toward the daily work target. Anything else that earns points counts as productive time.") }
             }
         }
     }
     state.form?.let { form -> ActivityDialog(state, form, onEvent) }
+    state.confirmDelete?.let { a ->
+        AlertDialog(
+            onDismissRequest = { onEvent(ActivitiesEvent.Dismiss) },
+            title = { Text("Delete ${a.name}?") },
+            text = { Text("Points you already earned with it stay.") },
+            confirmButton = { TextButton(onClick = { onEvent(ActivitiesEvent.ConfirmDelete) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { onEvent(ActivitiesEvent.Dismiss) }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -186,33 +259,31 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
         onDismissRequest = { onEvent(ActivitiesEvent.Dismiss) },
         title = { Text(if (form.id == null) "New activity" else "Edit activity") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
                     label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
                 )
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     value = form.earn, onValueChange = { change(form.copy(earn = it)) },
                     label = { Text("Points per minute") }, isError = state.rateError != null, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { state.rateError?.let { Text(it) } },
                 )
-                state.rateError?.let { Text(it) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Work")
-                        Text(
-                            if (form.work) "Counts toward the daily work target" else "Counts as productive time if it earns points",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Switch(checked = form.work, onCheckedChange = { change(form.copy(work = it)) })
-                }
-                if (form.id != null) {
+                if (!form.work) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Archived", Modifier.weight(1f))
-                        Switch(checked = form.archived, onCheckedChange = { change(form.copy(archived = it)) })
+                        Text("Productive", Modifier.weight(1f))
+                        Switch(checked = form.productive, onCheckedChange = { change(form.copy(productive = it)) })
                     }
                 }
+                StylePicker(
+                    icon = form.icon, color = form.color,
+                    defaultIcon = iconForName(form.name, isReward = false, work = form.work),
+                    defaultTint = MaterialTheme.colorScheme.earn,
+                    onIcon = { change(form.copy(icon = it)) }, onColor = { change(form.copy(color = it)) },
+                )
             }
         },
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(ActivitiesEvent.Save) }) { Text("Save") } },

@@ -134,4 +134,117 @@ class PrepaidTest {
         )
         assertEquals(at("2026-12-07T10:00"), sessions.first { it.id == "a" }.end)
     }
+
+    @Test
+    fun `nothing can be bought while the day is locked, except in the work break up to its cap`() {
+        val gated = config.copy(
+            rules = Rules(prepaid = true, workMinutes = Rules.sameEveryDay(60)),
+            focusWindows = listOf(FocusWindow("break", TimeWindow(LocalTime.of(12, 0), LocalTime.of(13, 0)), capMinutes = 20)),
+        )
+        val e = Economy(gated, ZONE)
+        val sessions = listOf(earn("a", "2026-12-07T08:00", "2026-12-07T10:00"))
+        assertEquals(0, e.buyable(youtube.id, e.snapshot(sessions, at("2026-12-07T11:00"))))
+        assertEquals(20 * MIN, e.buyable(youtube.id, e.snapshot(sessions, at("2026-12-07T12:10"))))
+        val bought = e.snapshot(sessions + buy("b", youtube, "2026-12-07T12:10", 60), at("2026-12-07T12:11"))
+        assertEquals(20 * MIN, bought.credit(youtube.id))
+        assertEquals(0, e.buyable(youtube.id, bought))
+    }
+
+    @Test
+    fun `daily grant minutes are used before bought time`() {
+        val e = Economy(config.copy(grants = listOf(DailyGrant("g", "YT", 5, setOf(youtube.id)))), ZONE)
+        val snap = e.snapshot(
+            listOf(
+                earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+                buy("b", youtube, "2026-12-07T10:00", 10),
+                use("u", youtube, "2026-12-07T10:10", "2026-12-07T10:18"),
+            ),
+            at("2026-12-07T11:00"),
+        )
+        assertEquals(0, e.grantRemaining("g", snap))
+        assertEquals(7 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
+    fun `the warning fires 5 minutes before bought time runs out`() {
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 10), use("u", youtube, "2026-12-07T10:00", null)),
+            at("2026-12-07T10:01"),
+        )
+        assertEquals(at("2026-12-07T10:05"), snap.active!!.warnAt)
+    }
+
+    @Test
+    fun `a clock with sub-millisecond precision doesn't hang the engine`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T12:00"),
+            buy("b", youtube, "2026-12-07T12:00", 30),
+            use("u", youtube, "2026-12-07T12:01", null),
+        )
+        val now = at("2026-12-07T12:05").plusNanos(123_456)
+        val snap = e.snapshot(sessions, now)
+        assertEquals(at("2026-12-07T12:31"), snap.active!!.mustStopAt)
+        val precise = Session("p", SessionKind.REWARD, youtube.id, at("2026-12-07T12:01").plusNanos(777), null)
+        e.settle(precise, now, snap.state)
+    }
+
+    @Test
+    fun `a bedtime added later doesn't undo an earlier purchase`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(18, 0), LocalTime.of(23, 0)))))
+        val e = Economy(withBed, ZONE, listOf(ConfigVersion(Instant.EPOCH, config), ConfigVersion(at("2026-12-07T18:53"), withBed)))
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T12:00"), buy("b", youtube, "2026-12-07T18:48", 15)),
+            at("2026-12-07T18:55"),
+        )
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+        assertEquals((180 - 45) * P, snap.points)
+    }
+
+    @Test
+    fun `a new rate only counts from when it was changed`() {
+        val double = config.copy(activities = listOf(coding.copy(earn = PointRate(2000))))
+        val e = Economy(double, ZONE, listOf(ConfigVersion(Instant.EPOCH, config), ConfigVersion(at("2026-12-07T12:00"), double)))
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), earn("c", "2026-12-07T13:00", "2026-12-07T14:00")),
+            at("2026-12-07T15:00"),
+        )
+        assertEquals((60 + 120) * P, snap.points)
+    }
+
+    @Test
+    fun `points are whole and per full minute`() {
+        val half = config.copy(activities = listOf(coding.copy(earn = PointRate(1500))))
+        val e = Economy(half, ZONE)
+        val snap = e.snapshot(
+            listOf(
+                Session("s1", SessionKind.ACTIVITY, coding.id, at("2026-12-07T09:00"), at("2026-12-07T09:01").plusSeconds(30)),
+                Session("s2", SessionKind.ACTIVITY, coding.id, at("2026-12-07T10:00"), at("2026-12-07T10:10")),
+            ),
+            at("2026-12-07T11:00"),
+        )
+        assertEquals((1 + 15) * P, snap.points)
+    }
+
+    @Test
+    fun `a free reward can't be bought`() {
+        val free = config.copy(rewards = listOf(youtube.copy(cost = PointRate(0))))
+        val e = Economy(free, ZONE)
+        val snap = e.snapshot(listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00")), at("2026-12-07T10:05"))
+        assertEquals(0, e.buyable(youtube.id, snap))
+    }
+
+    @Test
+    fun `points earned in a running activity can buy time right away`() {
+        val snap = e.snapshot(
+            listOf(
+                Session("c", SessionKind.ACTIVITY, coding.id, at("2026-12-07T09:00"), null),
+                buy("b", youtube, "2026-12-07T09:40", 10),
+            ),
+            at("2026-12-07T09:45"),
+        )
+        assertEquals(10 * MIN, snap.credit(youtube.id))
+        assertEquals((45 - 30) * P, snap.points)
+    }
 }

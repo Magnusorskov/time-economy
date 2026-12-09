@@ -3,6 +3,7 @@ package app.timeeconomy.core
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
@@ -124,11 +125,27 @@ sealed interface Gate {
     data class NeedsPurchase(val buyableMillis: Long) : Gate
 }
 
+/** The settings as they were from [since] until the next version (rule 16). */
+data class ConfigVersion(val since: Instant, val config: Config)
+
 /**
  * The economy rules. Pure and deterministic: the same config, sessions and clock always give
  * the same balances, so replaying a synced log on any device produces identical results.
+ *
+ * @param history earlier settings, oldest first. Finished sessions and purchases are settled with
+ *   the settings in force when they started, so a later edit never rewrites the past (rule 16).
+ *   Empty = [config] has always applied.
  */
-class Economy(val config: Config, val zone: ZoneId) {
+class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVersion> = emptyList()) {
+
+    private val past = HashMap<Config, Economy>()
+
+    /** The economy with the settings in force at [t]. */
+    private fun at(t: Instant): Economy {
+        val version = history.lastOrNull { !it.since.isAfter(t) } ?: return this
+        if (version.config == config) return this
+        return past.getOrPut(version.config) { Economy(version.config, zone) }
+    }
 
     fun dayOf(t: Instant): LocalDate = t.atZone(zone).toLocalDate()
 
@@ -138,7 +155,8 @@ class Economy(val config: Config, val zone: ZoneId) {
      * applied so that a session ends no later than the next one starts.
      */
     fun normalize(sessions: Collection<Session>): List<Session> {
-        val unique = sessions.groupBy { it.id }.values.map { copies ->
+        // A deleted copy wins, so a deletion synced from any device removes the session.
+        val unique = sessions.groupBy { it.id }.values.filter { copies -> copies.none { it.deleted } }.map { copies ->
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
@@ -153,15 +171,28 @@ class Economy(val config: Config, val zone: ZoneId) {
     }
 
     /** Replays every session and describes the state at [now]. */
-    fun snapshot(sessions: Collection<Session>, now: Instant): Snapshot {
-        // The running session (if any) is settled last, so time bought while it runs counts for it.
-        val normalized = normalize(sessions).filter { !it.start.isAfter(now) }.sortedBy { if (it.end == null) 1 else 0 }
+    fun snapshot(sessions: Collection<Session>, nowPrecise: Instant): Snapshot {
+        // Everything is counted in whole milliseconds; a clock with finer precision would leave
+        // sub-millisecond gaps that the settlement loop can never step over.
+        val now = nowPrecise.truncatedTo(ChronoUnit.MILLIS)
+        // A running reward is settled last, so time bought while it runs counts for it. A running
+        // activity is settled before purchases made while it runs, so its points can pay for them.
+        val all = normalize(sessions).filter { !it.start.isAfter(now) }
+        val running = all.firstOrNull { it.end == null }
+        val normalized = if (running?.kind == SessionKind.ACTIVITY) {
+            all.filter { it.end != null && it.start.isBefore(running.start) } + running +
+                all.filter { it.end != null && !it.start.isBefore(running.start) }
+        } else {
+            all.sortedBy { if (it.end == null) 1 else 0 }
+        }
         var state = LedgerState()
         val settlements = mutableListOf<Settlement>()
         var active: ActiveStatus? = null
 
         for (s in normalized) {
-            state = rollWeek(state, dayOf(s.start))
+            // Finished sessions use the settings of their time; the running one uses today's.
+            val e = if (s.end == null) this else at(s.start)
+            state = e.rollWeek(state, dayOf(s.start))
             if (s.end == null) {
                 val (projected, _) = settle(s, now.plus(HORIZON), state)
                 val (soFar, after) = settle(s, now, state)
@@ -173,7 +204,7 @@ class Economy(val config: Config, val zone: ZoneId) {
                 )
                 state = after
             } else {
-                val (settlement, after) = settle(s, s.end, state)
+                val (settlement, after) = e.settle(s, s.end, state)
                 settlements += settlement
                 state = after
             }
@@ -264,8 +295,12 @@ class Economy(val config: Config, val zone: ZoneId) {
     // ---- settlement -------------------------------------------------------------------------
 
     /** Applies the rules to [session] from its start to [requestedEnd]. */
-    fun settle(session: Session, requestedEnd: Instant, state: LedgerState): Pair<Settlement, LedgerState> {
-        val end = maxOf(requestedEnd, session.start)
+    fun settle(precise: Session, requestedEnd: Instant, state: LedgerState): Pair<Settlement, LedgerState> {
+        val session = precise.copy(
+            start = precise.start.truncatedTo(ChronoUnit.MILLIS),
+            end = precise.end?.truncatedTo(ChronoUnit.MILLIS),
+        )
+        val end = maxOf(requestedEnd.truncatedTo(ChronoUnit.MILLIS), session.start)
         val day = dayOf(session.start)
         return when (session.kind) {
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
@@ -287,7 +322,8 @@ class Economy(val config: Config, val zone: ZoneId) {
 
     private fun maxPurchase(rewardId: String, t: Instant, state: LedgerState): Long {
         val reward = config.reward(rewardId) ?: return 0
-        if (!config.rules.prepaid || blackoutAt(t) != null) return 0
+        // Bought time always costs points (a free reward needs no buying).
+        if (!config.rules.prepaid || reward.cost.milliPerMinute <= 0 || blackoutAt(t) != null) return 0
         val day = dayOf(t)
         val inFocus = config.focusWindows.mapNotNull { f -> Windows.containing(f.window, t, zone)?.let { f to it } }
         if (inFocus.isEmpty() && !unlockStatus(day, state).unlocked) return 0
@@ -312,7 +348,8 @@ class Economy(val config: Config, val zone: ZoneId) {
     ): Pair<Settlement, LedgerState> {
         val activity = config.activity(session.targetId)
         val duration = Duration.between(session.start, end).toMillis()
-        val earned = activity?.earn?.pointsFor(duration) ?: 0
+        // Points come in whole numbers, per full minute (rule 17).
+        val earned = activity?.earn?.pointsFor(duration / MINUTE * MINUTE)?.let { it / 1000 * 1000 } ?: 0
 
         var next = state.copy(points = state.points + earned)
         if (activity?.work == true) {
@@ -355,6 +392,11 @@ class Economy(val config: Config, val zone: ZoneId) {
 
             val boundary = nextBoundary(t, requestedEnd)
             val segment = Duration.between(t, boundary).toMillis()
+            if (segment <= 0) {
+                // Less than a millisecond to the boundary: jump to it rather than loop forever.
+                t = boundary
+                continue
+            }
             val step = minOf(segment, balance, capLeft)
 
             balance -= step
