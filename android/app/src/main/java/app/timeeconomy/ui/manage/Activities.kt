@@ -137,7 +137,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
             ActivitiesEvent.Add -> form.value = ActivitiesForm(position = state.value.data.data?.activities?.size ?: 0)
             is ActivitiesEvent.Edit -> form.value = event.activity.let {
                 ActivitiesForm(
-                    it.id, it.name, (it.earn.milliPerMinute / 1000).toString(), it.work, it.countsProductive,
+                    it.id, it.name, ((it.earn.milliPerMinute + 500) / 1000).toString(), it.work, it.countsProductive,
                     it.style.icon, it.style.color, it.style.position,
                 )
             }

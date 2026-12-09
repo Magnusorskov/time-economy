@@ -218,7 +218,7 @@ private struct ActivityEditor: View {
         }
         .onAppear {
             guard let a = original else { return }
-            name = a.name; rate = String(a.earn.milliPerMinute / 1000); productive = a.countsProductive
+            name = a.name; rate = String((a.earn.milliPerMinute + 500) / 1000); productive = a.countsProductive
         }
     }
 
@@ -300,7 +300,7 @@ private struct RewardEditor: View {
         }
         .onAppear {
             guard let r = original else { return }
-            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); sites = r.domains.sorted()
+            name = r.name; cost = String(max(1, (r.cost.milliPerMinute + 500) / 1000)); sites = r.domains.sorted()
             hardBlock = r.hardBlock
         }
     }
