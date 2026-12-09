@@ -33,6 +33,25 @@ final class PrepaidTests: XCTestCase {
     let config = Config(rules: Rules(prepaid: true), activities: [coding], rewards: [youtube, reddit])
     var e: Economy { Economy(config: config, timeZone: cph) }
 
+    func testUnusedBoughtTimeRefundedAtSleep() {
+        var c = config
+        c.windows = [ScheduleWindow(id: "sleep", type: .BLACKOUT,
+                                    window: TimeWindow(startMinute: 22 * 60, endMinute: 6 * 60, days: Set(1...7)))]
+        let e = Economy(config: c, timeZone: cph)
+        let sessions = [
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T21:00", 15),
+            use("u", youtube, "2026-12-07T21:10", "2026-12-07T21:15"),
+        ]
+        let before = e.snapshot(sessions, now: at("2026-12-07T21:30"))
+        XCTAssertEqual(before.points, (60 - 45) * P)
+        let after = e.snapshot(sessions, now: at("2026-12-07T22:01"))
+        XCTAssertEqual(after.points, (60 - 45 + 30) * P)
+        XCTAssertEqual(after.credit(youtube.id), 0)
+        XCTAssertEqual(after.settlements.last?.earnedPoints, 30 * P)
+        XCTAssertEqual(after.settlements.last?.purchasedMillis, -10 * MIN)
+    }
+
     func testBuyingCostsPointsUpfront() {
         let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 15)],
                               now: at("2026-12-07T10:05"))
