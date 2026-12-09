@@ -459,13 +459,14 @@ fun DashboardScreenContent(
             BuyDialog(r, data.points, onEvent)
         }
         state.confirmStart?.let { id -> data.activities.firstOrNull { it.id == id } }?.let { a ->
-            AlertDialog(
-                onDismissRequest = { onEvent(DashboardEvent.DismissStart) },
-                icon = { IconBadge(iconForName(a.name, isReward = false, work = a.work), colors.earn) },
-                title = { Text("Start ${a.name}?") },
-                text = { Text(if (data.active != null) "Stops ${data.active.name}." else "${formatRate(a.earn.milliPerMinute)} pts a minute") },
-                confirmButton = { Button(onClick = { onEvent(DashboardEvent.StartActivity(a.id)) }) { Text("Start") } },
-                dismissButton = { TextButton(onClick = { onEvent(DashboardEvent.DismissStart) }) { Text("Cancel") } },
+            StartSheet(
+                name = a.name,
+                icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                tint = tintFor(a.style, colors.earn),
+                rate = a.earn.milliPerMinute,
+                stops = data.active?.name,
+                onStart = { onEvent(DashboardEvent.StartActivity(a.id)) },
+                onDismiss = { onEvent(DashboardEvent.DismissStart) },
             )
         }
         Box(
@@ -489,6 +490,48 @@ private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScre
     r.grantMillis > 0 -> "Daily allowance"
     r.canBuy -> "Tap to buy"
     else -> "Not enough points"
+}
+
+/** The small "start this activity?" card: the activity's own icon and colour, its rate chip. */
+@Composable
+private fun StartSheet(
+    name: String,
+    icon: ImageVector,
+    tint: Color,
+    rate: Int,
+    stops: String?,
+    onStart: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(tint.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(32.dp)) }
+                Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+                if (rate > 0) RateChip(rate, earning = true, modifier = Modifier.padding(top = 8.dp))
+                if (stops != null) {
+                    Text(
+                        "Stops $stops",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(52.dp),
+                ) { Text("Start timer", style = MaterialTheme.typography.titleMedium) }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
+            }
+        }
+    }
 }
 
 private const val ACT = "a:"
