@@ -21,10 +21,24 @@ final class SitesTests: XCTestCase {
         let after = Config(rewards: config.rewards.map { saved[$0.id] ?? $0 })
         XCTAssertTrue(after.sitesMovedToBrowsing().isEmpty)
         XCTAssertEqual(WebBlocker.allDomains(Economy(config: after, timeZone: TimeZone(identifier: "UTC")!)),
-                       ["youtube.com", "youtu.be", "reddit.com"])
+                       withSubdomains(["youtube.com", "youtu.be", "reddit.com"]))
+    }
+
+    func testCommonSubdomainsAreBlockedToo() {
+        let e = Economy(config: Config(rewards: [Reward(id: browsingRewardId, name: "Browsing", domains: ["www.reddit.com"])]),
+                        timeZone: TimeZone(identifier: "UTC")!)
+        let all = WebBlocker.allDomains(e)
+        XCTAssertTrue(all.contains("reddit.com"))
+        XCTAssertTrue(all.contains("old.reddit.com"))
+        XCTAssertFalse(all.contains("www.reddit.com"))
     }
 
     func testNothingMovesWithoutBrowsing() {
         XCTAssertTrue(Config(rewards: [Reward(id: "yt", name: "YouTube", domains: ["youtube.com"])]).sitesMovedToBrowsing().isEmpty)
     }
+}
+
+/// [domains] plus each one's [WebBlocker.commonSubdomains].
+func withSubdomains(_ domains: Set<String>) -> Set<String> {
+    domains.union(domains.flatMap { d in WebBlocker.commonSubdomains.map { "\($0).\(d)" } })
 }
