@@ -203,6 +203,9 @@ public final class SyncEngine: ObservableObject {
         }
         let sessions = d.sessions.filter { d.unsyncedSessionIds.contains($0.id) }
         try await client.upsert("sessions", sessions.map(Self.json))
+        let events = Array((d.pendingEvents ?? []).prefix(1000))
+        try await client.upsert("events", events.map(Self.json))
+        let pushedEvents = Set(events.map(\.id))
 
         let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.end) })
         store.update { s in
@@ -211,6 +214,7 @@ public final class SyncEngine: ObservableObject {
             s.deletedGrants?.removeAll { grantIds.contains($0.id) }
             s.deletedWindows?.removeAll { windowIds.contains($0.id) }
             if rulesDirty && s.config.rules == rules { s.rulesDirty = nil }
+            s.pendingEvents?.removeAll { pushedEvents.contains($0.id) }
             for (id, end) in pushedSessions where s.sessions.first(where: { $0.id == id })?.end == end {
                 s.unsyncedSessionIds.remove(id)
             }
@@ -289,6 +293,11 @@ public final class SyncEngine: ObservableObject {
     static func json(_ s: Session) -> [String: Any] {
         ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
          "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "device": Host.current().localizedName ?? "Mac"]
+    }
+
+    static func json(_ e: AppEvent) -> [String: Any] {
+        ["id": e.id, "at": iso(e.at), "type": e.type, "subject": e.subject.map { $0 as Any } ?? NSNull(),
+         "detail": e.detail, "device": Host.current().localizedName ?? "Mac"]
     }
 
     static func activity(_ o: [String: Any]) -> Activity? {

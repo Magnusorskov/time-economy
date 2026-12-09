@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.Index
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -266,18 +267,54 @@ interface SessionDao {
     fun pendingCount(): Flow<Int>
 }
 
+/**
+ * Something that happened, kept for stats (blocks hit, app usage, emergency unlocks, ...).
+ * Append-only; pushed to the server and never pulled back. See [EventLog] for the types.
+ */
+@Entity(tableName = "events", indices = [Index("syncedAt"), Index("atMillis")])
+data class EventEntity(
+    @PrimaryKey val id: String,
+    val atMillis: Long,
+    val type: String,
+    /** What it is about: a reward id, package name, website host, ... */
+    val subject: String?,
+    /** Extra fields as a JSON object. */
+    val detail: String,
+    val syncedAt: Long? = null,
+)
+
+@Dao
+interface EventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(event: EventEntity)
+
+    @Query("SELECT * FROM events WHERE syncedAt IS NULL ORDER BY atMillis LIMIT :limit")
+    suspend fun unsynced(limit: Int): List<EventEntity>
+
+    @Query("UPDATE events SET syncedAt = :now WHERE id IN (:ids)")
+    suspend fun markSynced(ids: List<String>, now: Long)
+
+    @Query("SELECT * FROM events WHERE atMillis >= :fromMillis ORDER BY atMillis")
+    fun since(fromMillis: Long): Flow<List<EventEntity>>
+
+    /** Keeps the phone's copy small; the server keeps everything. */
+    @Query("DELETE FROM events WHERE syncedAt IS NOT NULL AND atMillis < :beforeMillis")
+    suspend fun pruneSynced(beforeMillis: Long)
+}
+
 @Database(
     entities = [
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
-        SessionEntity::class, RulesEntity::class,
+        SessionEntity::class, RulesEntity::class, EventEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun configDao(): ConfigDao
     abstract fun sessionDao(): SessionDao
+    abstract fun eventDao(): EventDao
 
     companion object {
         /** v2: sync bookkeeping (dirty/updatedAt) and soft deletes for grants and windows. */
@@ -299,6 +336,17 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS events (id TEXT NOT NULL, atMillis INTEGER NOT NULL, type TEXT NOT NULL, " +
+                        "subject TEXT, detail TEXT NOT NULL, syncedAt INTEGER, PRIMARY KEY(id))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_events_syncedAt ON events (syncedAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_events_atMillis ON events (atMillis)")
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE rules ADD COLUMN workMinutes TEXT NOT NULL DEFAULT ''")
