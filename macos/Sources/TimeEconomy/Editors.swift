@@ -69,7 +69,9 @@ struct SettingsView: View {
 
             Section {
                 ForEach(c.rewards) { r in
-                    let sites = r.domains.isEmpty ? (r.id == browsingRewardId ? "Unlocks all blocked sites" : "Apps only") : r.domains.sorted().joined(separator: ", ")
+                    let sites = r.id == browsingRewardId
+                        ? (r.domains.isEmpty ? "No sites blocked yet" : r.domains.sorted().joined(separator: ", "))
+                        : (r.packages.isEmpty ? "No apps" : r.packages.count == 1 ? "1 phone app" : "\(r.packages.count) phone apps")
                     row(r.name + (r.archived ? " (archived)" : ""), sites,
                         symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
@@ -130,7 +132,7 @@ private struct ChromeSuggestions: View {
 
     var body: some View {
         let c = model.config
-        let blocked = c.rewards.flatMap(\.domains)
+        let blocked = c.reward(browsingRewardId)?.domains ?? []
         let open = (sites ?? []).filter { s in !blocked.contains { DomainMatcher.matches(host: s.domain, domain: $0) } }
             .filter { $0.millis >= 5 * minuteMillis || $0.visits >= 20 }
             .prefix(12)
@@ -148,13 +150,7 @@ private struct ChromeSuggestions: View {
                         Text("\(formatMinutes(s.millis)) in 7 days · \(s.visits) visits").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Menu("Block") {
-                        Button("As its own reward") { add(s.domain, to: nil) }
-                        ForEach(c.rewards.filter { !$0.archived && !$0.domains.isEmpty }) { r in
-                            Button("Add to \(r.name)") { add(s.domain, to: r) }
-                        }
-                    }
-                    .fixedSize()
+                    Button("Block") { block(s.domain) }
                 }
             }
             Button("Scan again") { scan() }
@@ -168,13 +164,12 @@ private struct ChromeSuggestions: View {
         }
     }
 
-    private func add(_ domain: String, to reward: Reward?) {
-        if var r = reward {
-            r.domains.insert(domain)
-            model.store.save(reward: r)
-        } else {
-            model.store.save(reward: Reward(id: UUID().uuidString.lowercased(), name: domain, domains: [domain], cost: PointRate(3000)))
-        }
+    /// Adds the site to Browsing's blocked list.
+    private func block(_ domain: String) {
+        guard var r = model.config.reward(browsingRewardId) else { return }
+        r.domains.insert(domain)
+        r.hardBlock = true
+        model.store.save(reward: r)
         model.configChanged()
     }
 }
@@ -244,6 +239,8 @@ private struct RewardEditor: View {
     @State private var hardBlock = true
     @State private var archived = false
 
+    private var isBrowsing: Bool { original?.id == browsingRewardId }
+
     private var domainSet: Set<String> {
         Set(domains.split(whereSeparator: { ",\n ".contains($0) }).compactMap { DomainMatcher.host(of: String($0)) })
     }
@@ -253,9 +250,13 @@ private struct RewardEditor: View {
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseRate(cost) != nil, onSave: save) {
             TextField("Name", text: $name)
             TextField("Costs points per minute", text: $cost)
-            TextField("Websites (comma separated)", text: $domains, axis: .vertical)
-            Toggle("Hard block", isOn: $hardBlock)
-            if original != nil { Toggle("Archived", isOn: $archived) }
+            if isBrowsing {
+                TextField("Blocked websites (comma separated)", text: $domains, axis: .vertical)
+                Text("Browsing time unlocks all of them").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Toggle("Hard block", isOn: $hardBlock)
+                if original != nil { Toggle("Archived", isOn: $archived) }
+            }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
                     .font(.caption).foregroundStyle(.secondary)
@@ -272,7 +273,8 @@ private struct RewardEditor: View {
         guard let price = parseRate(cost) else { return }
         model.store.save(reward: Reward(id: original?.id ?? UUID().uuidString.lowercased(),
                                         name: name.trimmingCharacters(in: .whitespaces), packages: original?.packages ?? [],
-                                        domains: domainSet, hardBlock: hardBlock, archived: archived, cost: price))
+                                        domains: isBrowsing ? domainSet : [], hardBlock: hardBlock || isBrowsing,
+                                        archived: isBrowsing ? false : archived, cost: price))
         model.configChanged()
     }
 }

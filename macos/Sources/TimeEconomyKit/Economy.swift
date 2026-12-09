@@ -105,16 +105,28 @@ public enum Gate: Hashable, Sendable {
     case needsPurchase(buyableMillis: Millis)
 }
 
+/// The settings as they were from `since` until the next version (rule 16).
+public struct ConfigVersion: Codable, Hashable, Sendable {
+    public var since: Millis
+    public var config: Config
+    public init(since: Millis, config: Config) { self.since = since; self.config = config }
+}
+
 public struct Economy: Sendable {
     public let config: Config
     public let timeZone: TimeZone
+    /// Earlier settings, oldest first. Finished sessions and purchases are settled with the
+    /// settings in force when they started, so a later edit never rewrites the past (rule 16).
+    /// Empty = `config` has always applied.
+    public let history: [ConfigVersion]
     private let calendar: Calendar
 
     public static let horizon: Millis = 48 * 60 * minuteMillis
 
-    public init(config: Config, timeZone: TimeZone = .current) {
+    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = []) {
         self.config = config
         self.timeZone = timeZone
+        self.history = history
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         self.calendar = cal
@@ -222,11 +234,22 @@ public struct Economy: Sendable {
         var state = LedgerState()
         var settlements: [Settlement] = []
         var active: ActiveStatus?
+        var past: [Config: Economy] = [:]
+        /// The economy with the settings in force at `t`.
+        func economyAt(_ t: Millis) -> Economy {
+            guard let version = history.last(where: { $0.since <= t }), version.config != config else { return self }
+            if let e = past[version.config] { return e }
+            let e = Economy(config: version.config, timeZone: timeZone)
+            past[version.config] = e
+            return e
+        }
 
         for s in normalized {
-            state = rollWeek(state, dayOf(s.start))
+            // Finished sessions use the settings of their time; the running one uses today's.
+            let e = s.end == nil ? self : economyAt(s.start)
+            state = e.rollWeek(state, dayOf(s.start))
             if let end = s.end {
-                let (settlement, after) = settle(s, requestedEnd: end, state: state)
+                let (settlement, after) = e.settle(s, requestedEnd: end, state: state)
                 settlements.append(settlement)
                 state = after
             } else {

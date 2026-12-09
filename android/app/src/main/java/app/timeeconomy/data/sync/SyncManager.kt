@@ -1,5 +1,6 @@
 package app.timeeconomy.data.sync
 
+import app.timeeconomy.data.ConfigRepository
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
@@ -55,6 +56,7 @@ class SyncManager @Inject constructor(
     private val configDao: ConfigDao,
     private val sessionDao: SessionDao,
     private val eventDao: EventDao,
+    private val configRepository: ConfigRepository,
     private val appScope: CoroutineScope,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -96,6 +98,7 @@ class SyncManager @Inject constructor(
         return try {
             push()
             pull()
+            configRepository.moveSitesToBrowsing()
             val now = Instant.now()
             prefs.edit { putLong("last", now.toEpochMilli()) }
             _status.value = SyncStatus(lastSyncedAt = now)

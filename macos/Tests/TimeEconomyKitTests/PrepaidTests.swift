@@ -143,4 +143,25 @@ final class PrepaidTests: XCTestCase {
                                use("u", youtube, "2026-12-07T10:00", nil)], now: at("2026-12-07T10:01"))
         XCTAssertEqual(snap.active?.warnAt, at("2026-12-07T10:05"))
     }
+
+    func testBedtimeAddedLaterDoesNotUndoEarlierPurchase() {
+        var withBed = config
+        withBed.windows = [ScheduleWindow(id: "sleep", type: .BLACKOUT, window: TimeWindow(startMinute: 18 * 60, endMinute: 23 * 60))]
+        let e = Economy(config: withBed, timeZone: cph,
+                        history: [ConfigVersion(since: 0, config: config), ConfigVersion(since: at("2026-12-07T18:53"), config: withBed)])
+        let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T12:00"), buy("b", youtube, "2026-12-07T18:48", 15)],
+                              now: at("2026-12-07T18:55"))
+        XCTAssertEqual(snap.credit(youtube.id), 15 * MIN)
+        XCTAssertEqual(snap.points, (180 - 45) * P)
+    }
+
+    func testNewRateOnlyCountsFromWhenChanged() {
+        var double = config
+        double.activities = [Activity(id: "coding", name: "Coding", earn: PointRate(2000))]
+        let e = Economy(config: double, timeZone: cph,
+                        history: [ConfigVersion(since: 0, config: config), ConfigVersion(since: at("2026-12-07T12:00"), config: double)])
+        let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), earn("c", "2026-12-07T13:00", "2026-12-07T14:00")],
+                              now: at("2026-12-07T15:00"))
+        XCTAssertEqual(snap.points, (60 + 120) * P)
+    }
 }

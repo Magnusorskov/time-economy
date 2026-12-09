@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
         self.snapshot = store.snapshot()
         requestNotificationPermission()
         seedBrowsing()
+        store.moveSitesToBrowsing()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -36,7 +37,7 @@ final class AppModel: ObservableObject {
     /// Make sure the Browsing reward exists (the phone creates the same one, with the same id).
     private func seedBrowsing() {
         guard store.data.lastSyncedAt != nil, store.data.config.reward(browsingRewardId) == nil else { return }
-        store.save(reward: Reward(id: browsingRewardId, name: "Browsing", hardBlock: false, cost: PointRate(3000)))
+        store.save(reward: Reward(id: browsingRewardId, name: "Browsing", cost: PointRate(3000)))
     }
     var config: Config { store.data.config }
 

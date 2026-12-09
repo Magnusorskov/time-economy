@@ -2,6 +2,7 @@ package app.timeeconomy.data
 
 import app.timeeconomy.core.Activity
 import app.timeeconomy.core.BROWSING_REWARD_ID
+import app.timeeconomy.core.sitesMovedToBrowsing
 import app.timeeconomy.core.BlackoutWindow
 import app.timeeconomy.core.Config
 import app.timeeconomy.core.DailyGrant
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -120,6 +122,9 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
 
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
+
+    /** Websites belong only to Browsing; moves any left on other rewards (older setups or synced in). */
+    suspend fun moveSitesToBrowsing() = config.first().sitesMovedToBrowsing().forEach { save(it) }
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
     suspend fun save(rules: Rules) {
         dao.upsert(rules.toEntity())
@@ -145,11 +150,8 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
         // Fixed ids, so the examples created on each device merge into one set when synced.
         save(Activity(seedId("coding"), "Coding", PointRate(1000)))
         save(Activity(seedId("studying"), "Studying", PointRate(1500)))
-        val yt = Reward(
-            seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"),
-            cost = PointRate(3000),
-        )
-        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"), cost = PointRate(3000))
+        val yt = Reward(seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), cost = PointRate(3000))
+        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), cost = PointRate(3000))
         val reading = Reward(seedId("reading"), "Reading", hardBlock = false, cost = PointRate(1000))
         listOf(yt, reddit, reading).forEach { save(it) }
         save(DailyGrant(seedId("reading-grant"), "Reading time", 30, setOf(reading.id)))
@@ -162,7 +164,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
     private suspend fun seedRulesIfMissing() {
         // Browsing: one session unlocks every blocked website, on the phone and the Mac.
         if (dao.rewardDirty(BROWSING_REWARD_ID) == null) {
-            save(Reward(BROWSING_REWARD_ID, "Browsing", hardBlock = false, cost = PointRate(3000)))
+            save(Reward(BROWSING_REWARD_ID, "Browsing", domains = setOf("youtube.com", "youtu.be", "reddit.com"), cost = PointRate(3000)))
         }
         if (dao.rulesNow() != null) return
         save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true))

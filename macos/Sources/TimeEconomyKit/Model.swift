@@ -217,6 +217,20 @@ public struct Config: Codable, Hashable, Sendable {
     public func reward(_ id: String) -> Reward? { rewards.first { $0.id == id } }
 }
 
+extension Config {
+    /// Websites belong only to Browsing: one blocked-sites list. The rewards to save so that sites
+    /// on other rewards (older setups) move to Browsing, or none when already so. Sites of archived
+    /// or not-blocked rewards weren't blocked, so they're dropped rather than moved.
+    public func sitesMovedToBrowsing() -> [Reward] {
+        guard let browsing = reward(browsingRewardId) else { return [] }
+        let others = rewards.filter { $0.id != browsingRewardId && !$0.domains.isEmpty }
+        var updated = browsing
+        for r in others where r.hardBlock && !r.archived { updated.domains.formUnion(r.domains) }
+        if !updated.domains.isEmpty { updated.hardBlock = true }
+        return (updated != browsing ? [updated] : []) + others.map { var r = $0; r.domains = []; return r }
+    }
+}
+
 public enum SessionKind: String, Codable, Sendable {
     case ACTIVITY, REWARD
     /// Buying `minutes` of a reward with points. Instant: end equals start.

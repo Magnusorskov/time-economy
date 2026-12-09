@@ -175,6 +175,7 @@ public final class SyncEngine: ObservableObject {
         do {
             try await push()
             try await pull()
+            store.moveSitesToBrowsing()
             store.update { $0.lastSyncedAt = .now() }
             lastError = nil
         } catch {

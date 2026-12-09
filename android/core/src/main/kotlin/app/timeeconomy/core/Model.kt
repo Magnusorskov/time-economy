@@ -156,6 +156,20 @@ data class Config(
  */
 const val BROWSING_REWARD_ID = "24fa40fe-8ce0-3257-834d-f2fdd82de21c"
 
+/**
+ * Websites belong only to Browsing: one blocked-sites list. Returns the rewards to save so that
+ * sites listed on other rewards (older setups) move to Browsing, or nothing when already so.
+ * Sites of archived or not-blocked rewards weren't blocked, so they are dropped, not moved.
+ */
+fun Config.sitesMovedToBrowsing(): List<Reward> {
+    val browsing = reward(BROWSING_REWARD_ID) ?: return emptyList()
+    val others = rewards.filter { it.id != BROWSING_REWARD_ID && it.domains.isNotEmpty() }
+    val moved = others.filter { it.hardBlock && !it.archived }.flatMap { it.domains }
+    val domains = browsing.domains + moved
+    val updated = browsing.copy(domains = domains, hardBlock = browsing.hardBlock || domains.isNotEmpty())
+    return listOfNotNull(updated.takeIf { it != browsing }) + others.map { it.copy(domains = emptySet()) }
+}
+
 enum class SessionKind {
     ACTIVITY,
     REWARD,

@@ -68,13 +68,15 @@ data class RewardsForm(
     val name: String = "",
     /** One package name per line or comma separated. */
     val packages: String = "",
-    /** One domain per line or comma separated. */
+    /** Browsing only: blocked websites, one per line or comma separated. Pasted links are fine. */
     val domains: String = "",
     val hardBlock: Boolean = true,
     val archived: Boolean = false,
     /** Points per minute, e.g. "3". */
     val cost: String = "1",
-)
+) {
+    val isBrowsing: Boolean get() = id == BROWSING_REWARD_ID
+}
 
 private fun String.toEntries(): Set<String> =
     split(',', '\n', ' ').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
@@ -87,8 +89,8 @@ data class RewardsScreenState(
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val domainError: String?
-        get() = form?.domains?.toEntries()?.firstOrNull { RewardMatcher.hostOf(it) != it.removePrefix("www.") }
-            ?.let { "\"$it\" isn't a plain domain like youtube.com" }
+        get() = form?.domains?.toEntries()?.firstOrNull { RewardMatcher.hostOf(it)?.contains('.') != true }
+            ?.let { "\"$it\" isn't a website like youtube.com" }
     val costError: String? get() = form?.let { if (parseRate(it.cost) == null) "Enter a number, e.g. 3" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && domainError == null && costError == null
 }
@@ -130,8 +132,9 @@ class RewardsViewModel @Inject constructor(private val repo: ConfigRepository) :
                             id = f.id ?: newId(),
                             name = f.name.trim(),
                             packages = f.packages.toEntries(),
-                            domains = f.domains.toEntries().map { it.removePrefix("www.") }.toSet(),
-                            hardBlock = f.hardBlock,
+                            domains = if (f.isBrowsing) f.domains.toEntries().mapNotNull { RewardMatcher.hostOf(it) }.toSet() else emptySet(),
+                            // Browsing has no apps: "hard block" just means its sites are blocked.
+                            hardBlock = f.hardBlock || f.isBrowsing,
                             archived = f.archived,
                             cost = PointRate(parseRate(f.cost)!!),
                         ),
@@ -169,10 +172,12 @@ fun RewardsScreenContent(
                         data.rewards.forEachIndexed { i, r ->
                             if (i > 0) RowDivider()
                             val detail = buildList {
-                                if (r.id == BROWSING_REWARD_ID) add("unlocks all blocked sites")
-                                if (r.packages.isNotEmpty()) add(if (r.packages.size == 1) "1 app" else "${r.packages.size} apps")
-                                if (r.domains.isNotEmpty()) add(r.domains.joinToString())
-                                if (!r.hardBlock) add("not blocked")
+                                if (r.id == BROWSING_REWARD_ID) {
+                                    add(if (r.domains.isEmpty()) "no sites blocked yet" else r.domains.sorted().joinToString())
+                                } else {
+                                    if (r.packages.isNotEmpty()) add(if (r.packages.size == 1) "1 app" else "${r.packages.size} apps")
+                                    if (!r.hardBlock) add("not blocked")
+                                }
                             }.joinToString(" · ").ifEmpty { "Nothing blocked yet" }.replaceFirstChar { it.uppercase() }
                             CardRow(
                                 title = if (r.archived) "${r.name} (archived)" else r.name,
@@ -209,21 +214,25 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     supportingText = { state.costError?.let { Text(it) } },
                 )
-                OutlinedTextField(
-                    value = form.packages, onValueChange = { change(form.copy(packages = it)) },
-                    label = { Text("Apps") }, minLines = 2,
-                    placeholder = { Text("com.google.android.youtube") },
-                )
-                OutlinedTextField(
-                    value = form.domains, onValueChange = { change(form.copy(domains = it)) },
-                    label = { Text("Websites") }, minLines = 2, isError = state.domainError != null,
-                    placeholder = { Text("youtube.com") }, supportingText = { state.domainError?.let { Text(it) } },
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hard block", Modifier.weight(1f))
-                    Switch(checked = form.hardBlock, onCheckedChange = { change(form.copy(hardBlock = it)) })
+                if (form.isBrowsing) {
+                    OutlinedTextField(
+                        value = form.domains, onValueChange = { change(form.copy(domains = it)) },
+                        label = { Text("Blocked websites") }, minLines = 3, isError = state.domainError != null,
+                        placeholder = { Text("youtube.com") },
+                        supportingText = { Text(state.domainError ?: "Browsing time unlocks all of them") },
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = form.packages, onValueChange = { change(form.copy(packages = it)) },
+                        label = { Text("Apps") }, minLines = 2,
+                        placeholder = { Text("com.google.android.youtube") },
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Hard block", Modifier.weight(1f))
+                        Switch(checked = form.hardBlock, onCheckedChange = { change(form.copy(hardBlock = it)) })
+                    }
                 }
-                if (form.id != null) {
+                if (form.id != null && !form.isBrowsing) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Archived", Modifier.weight(1f))
                         Switch(checked = form.archived, onCheckedChange = { change(form.copy(archived = it)) })

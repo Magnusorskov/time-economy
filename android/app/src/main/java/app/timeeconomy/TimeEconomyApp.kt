@@ -25,6 +25,7 @@ class TimeEconomyApp : Application() {
         Notifications.createChannels(this)
         appScope.launch {
             configRepository.seedIfEmpty()
+            configRepository.moveSitesToBrowsing()
             // If a session was running when the process died, bring the timer back.
             if (sessionRepository.hasRunning()) SessionService.startIfNeeded(this@TimeEconomyApp)
         }

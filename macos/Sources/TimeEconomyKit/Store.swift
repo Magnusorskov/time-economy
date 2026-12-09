@@ -19,6 +19,8 @@ public struct StoredData: Codable, Sendable {
     public var rulesDirty: Bool?
     /// Events for stats, kept until pushed (optional so older data files still load).
     public var pendingEvents: [AppEvent]?
+    /// Each version of the settings, kept on this device only (rule 16: edits never rewrite the past).
+    public var configHistory: [ConfigVersion]?
 
     public init() {}
 }
@@ -72,7 +74,12 @@ public final class Store: ObservableObject {
     public var economy: Economy {
         var config = data.config
         config.rules.prepaid = true
-        return Economy(config: config)
+        let history = (data.configHistory ?? []).map { v -> ConfigVersion in
+            var v = v
+            v.config.rules.prepaid = true
+            return v
+        }
+        return Economy(config: config, history: history)
     }
 
     public func snapshot(now: Millis = .now()) -> Snapshot { economy.snapshot(data.sessions, now: now) }
@@ -86,12 +93,21 @@ public final class Store: ObservableObject {
     }
 
     private func save() {
+        recordConfigVersion()
         do {
             let raw = try JSONEncoder().encode(data)
             try raw.write(to: url, options: .atomic)
         } catch {
             NSLog("TimeEconomy: failed to save: \(error)")
         }
+    }
+
+    /// Keeps a copy of the settings each time they change. The first copy covers all of the past.
+    private func recordConfigVersion() {
+        var history = data.configHistory ?? []
+        guard history.last?.config != data.config else { return }
+        history.append(ConfigVersion(since: history.isEmpty ? 0 : .now(), config: data.config))
+        data.configHistory = history
     }
 
     // ---- sessions --------------------------------------------------------------------------
@@ -151,6 +167,11 @@ public final class Store: ObservableObject {
 
     public func save(reward: Reward) {
         update { Self.upsert(&$0.config.rewards, reward); $0.dirtyConfigIds.insert(reward.id) }
+    }
+
+    /// Websites belong only to Browsing; moves any left on other rewards (older setups or synced in).
+    public func moveSitesToBrowsing() {
+        for r in data.config.sitesMovedToBrowsing() { save(reward: r) }
     }
 
     public func save(grant: DailyGrant) {
