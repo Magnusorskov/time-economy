@@ -5,7 +5,7 @@ Rewards are hard-blocked when you're out of time or during sleep hours.
 
 | Folder | What | Status |
 | --- | --- | --- |
-| `android/` | Kotlin + Jetpack Compose app. `core/` holds the pure-Kotlin economy rules | In progress (M1) |
+| `android/` | Kotlin + Jetpack Compose app. `core/` holds the pure-Kotlin economy rules | M1 done, M2 (blocking) in progress |
 | `spec/` | The economy rules in plain words, shared by every client | Done |
 | `supabase/` | Sync backend (Postgres) | M3 |
 | `macos/` | SwiftUI menu bar app + hosts-file helper | M4–M5 |
