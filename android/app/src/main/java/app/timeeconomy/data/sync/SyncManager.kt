@@ -138,15 +138,20 @@ class SyncManager @Inject constructor(
         val now = System.currentTimeMillis()
         sessions.forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
 
-        // Events only go up; ids make a retried batch harmless.
-        while (true) {
-            val events = eventDao.unsynced(500)
-            if (events.isEmpty()) break
-            api.upsert("events", JSONArray(events.map { it.toJson() }))
-            eventDao.markSynced(events.map { it.id }, now)
-            if (events.size < 500) break
+        // Events only go up; ids make a retried batch harmless. A failure here (e.g. the events
+        // table isn't there yet) must not stop the rest of sync, so it's retried next time.
+        try {
+            while (true) {
+                val events = eventDao.unsynced(500)
+                if (events.isEmpty()) break
+                api.upsert("events", JSONArray(events.map { it.toJson() }))
+                eventDao.markSynced(events.map { it.id }, now)
+                if (events.size < 500) break
+            }
+            eventDao.pruneSynced(now - 30L * 24 * 60 * 60 * 1000)
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't push events; will retry", e)
         }
-        eventDao.pruneSynced(now - 30L * 24 * 60 * 60 * 1000)
     }
 
     // ---- pull -------------------------------------------------------------------------------------

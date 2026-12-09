@@ -203,9 +203,15 @@ public final class SyncEngine: ObservableObject {
         }
         let sessions = d.sessions.filter { d.unsyncedSessionIds.contains($0.id) }
         try await client.upsert("sessions", sessions.map(Self.json))
+        // A failed event push (e.g. no events table yet) mustn't stop the rest of sync; retried next time.
         let events = Array((d.pendingEvents ?? []).prefix(1000))
-        try await client.upsert("events", events.map(Self.json))
-        let pushedEvents = Set(events.map(\.id))
+        var pushedEvents = Set<String>()
+        do {
+            try await client.upsert("events", events.map(Self.json))
+            pushedEvents = Set(events.map(\.id))
+        } catch {
+            NSLog("TimeEconomy: couldn't push events: \(error)")
+        }
 
         let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.end) })
         store.update { s in
