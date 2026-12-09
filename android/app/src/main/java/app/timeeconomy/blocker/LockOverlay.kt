@@ -1,0 +1,85 @@
+package app.timeeconomy.blocker
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WorkOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.timeeconomy.ui.common.TimeEconomyTheme
+
+/** Everything the lock screen shows. Built by the blocker from a [app.timeeconomy.core.Block]. */
+data class LockOverlayState(
+    val kind: Kind,
+    val title: String,
+    val message: String,
+    /** e.g. "Start a Coding session to earn time". */
+    val earnLabel: String? = null,
+    /** e.g. "Start YouTube (25m available)". */
+    val spendLabel: String? = null,
+) {
+    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER }
+}
+
+sealed class LockOverlayAction {
+    data object StartEarning : LockOverlayAction()
+    data object StartReward : LockOverlayAction()
+    data object Close : LockOverlayAction()
+}
+
+@Composable
+fun LockOverlay(state: LockOverlayState, onAction: (LockOverlayAction) -> Unit) {
+    TimeEconomyTheme {
+        val bedtime = state.kind == LockOverlayState.Kind.BEDTIME
+        val background = if (bedtime) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surface
+        val content = if (bedtime) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+        Column(
+            Modifier.fillMaxSize().background(background).padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(iconFor(state.kind), contentDescription = null, tint = content, modifier = Modifier.size(64.dp))
+            Spacer(Modifier.height(24.dp))
+            Text(state.title, style = MaterialTheme.typography.headlineMedium, color = content, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text(state.message, style = MaterialTheme.typography.bodyLarge, color = content, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(32.dp))
+            state.spendLabel?.let {
+                Button(onClick = { onAction(LockOverlayAction.StartReward) }, Modifier.fillMaxWidth()) { Text(it) }
+                Spacer(Modifier.height(8.dp))
+            }
+            state.earnLabel?.let {
+                FilledTonalButton(onClick = { onAction(LockOverlayAction.StartEarning) }, Modifier.fillMaxWidth()) { Text(it) }
+                Spacer(Modifier.height(8.dp))
+            }
+            OutlinedButton(onClick = { onAction(LockOverlayAction.Close) }, Modifier.fillMaxWidth()) { Text("Close", color = content) }
+        }
+    }
+}
+
+private fun iconFor(kind: LockOverlayState.Kind): ImageVector = when (kind) {
+    LockOverlayState.Kind.BEDTIME -> Icons.Default.Bedtime
+    LockOverlayState.Kind.FOCUS_CAP -> Icons.Default.WorkOutline
+    LockOverlayState.Kind.TAMPER -> Icons.Default.Shield
+    else -> Icons.Default.Lock
+}
