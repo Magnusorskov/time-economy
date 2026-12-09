@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.ui.Alignment
@@ -128,7 +129,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
     Column {
         ScreenResourceNotNull(state.data) { data ->
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().statusBarsPadding(),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

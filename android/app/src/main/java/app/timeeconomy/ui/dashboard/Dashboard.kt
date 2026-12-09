@@ -72,6 +72,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
@@ -223,8 +229,14 @@ fun DashboardScreenContent(
 ) {
     ScreenResourceNotNull(resource = state.data) { data ->
         val colors = MaterialTheme.colorScheme
+        val listState = rememberLazyListState()
+        // The hero's tint runs behind the status bar; once scrolled, a scrim keeps text from
+        // sliding under the clock.
+        val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
+        Box {
         LazyColumn(
             Modifier.fillMaxWidth(),
+            state = listState,
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -299,6 +311,13 @@ fun DashboardScreenContent(
                     )
                 }
             }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(if (scrolled) colors.background else Color.Transparent),
+        )
         }
     }
 }

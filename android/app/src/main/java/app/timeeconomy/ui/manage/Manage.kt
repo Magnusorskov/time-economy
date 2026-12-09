@@ -2,6 +2,7 @@ package app.timeeconomy.ui.manage
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
@@ -69,7 +70,8 @@ fun ManageScreen(viewModel: ManageViewModel = hiltViewModel(), onNavigate: (Mana
 @Composable
 fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    // Content scrolls under nothing: it stops at the status bar.
+    Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         PageHeader("Manage", overline = "Settings")
         ScreenResourceNotNull(state.data) { _ ->
             Column {
