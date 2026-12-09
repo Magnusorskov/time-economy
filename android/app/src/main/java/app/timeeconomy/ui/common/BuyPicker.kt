@@ -91,6 +91,6 @@ fun BuyPicker(
             onClick = { onBuy(minutes) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-        ) { CoinText("Buy ${formatMinutes(minutes * 60_000L)} · ${formatPoints(minutes.toLong() * milliPerMinute)}") }
+        ) { CoinText("Buy ${formatMinutes(minutes * 60_000L)} · ${formatPoints(minutes.toLong() * milliPerMinute)}", ring = accent) }
     }
 }
