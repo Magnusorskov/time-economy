@@ -42,6 +42,18 @@ class PrepaidTest {
     }
 
     @Test
+    fun `deleting a purchase doesn't refund it, deleting earning does remove the points`() {
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T10:00", 15).copy(deleted = true),
+            earn("c", "2026-12-07T11:00", "2026-12-07T11:10").copy(deleted = true),
+        )
+        val snap = e.snapshot(sessions, at("2026-12-07T12:00"))
+        assertEquals((60 - 45) * P, snap.points)
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
     fun `bought time is only used while a reward session runs, and costs no more points`() {
         val snap = e.snapshot(
             listOf(

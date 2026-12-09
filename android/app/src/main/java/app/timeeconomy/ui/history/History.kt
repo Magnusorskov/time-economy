@@ -214,7 +214,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     },
                                     icon = if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
                                     tint = tint,
-                                    onClick = { onEvent(HistoryEvent.AskDelete(entry)) },
+                                    // Only earning can be deleted: deleting spending would hand the points back.
+                                    onClick = if (isActivity) ({ onEvent(HistoryEvent.AskDelete(entry)) }) else null,
                                 ) {
                                     // Using bought time costs no points, so show the time used instead.
                                     val amount = when {

@@ -155,8 +155,10 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
      * applied so that a session ends no later than the next one starts.
      */
     fun normalize(sessions: Collection<Session>): List<Session> {
-        // A deleted copy wins, so a deletion synced from any device removes the session.
-        val unique = sessions.groupBy { it.id }.values.filter { copies -> copies.none { it.deleted } }.map { copies ->
+        // A deleted copy wins, so a deletion synced from any device removes the session. Only
+        // earning can be deleted (rule 18): spending stays, so a deletion never refunds points.
+        val unique = sessions.groupBy { it.id }.values
+            .filter { copies -> copies.none { it.deleted && it.kind == SessionKind.ACTIVITY } }.map { copies ->
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }

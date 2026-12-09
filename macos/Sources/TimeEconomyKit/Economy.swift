@@ -209,7 +209,8 @@ public struct Economy: Sendable {
     /// One entry per id (a stopped copy wins, earliest stop wins), sorted, single-active applied.
     public func normalize(_ sessions: [Session]) -> [Session] {
         // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted } }.map { copies in
+        // Only earning can be deleted: spending stays, so a deletion never refunds points.
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && $0.kind == .ACTIVITY } }.map { copies in
             copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }

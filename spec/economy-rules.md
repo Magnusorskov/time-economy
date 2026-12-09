@@ -61,7 +61,8 @@ session log. The reference implementation is `android/core` and its tests.
 17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 100).
     Activities earn only for each full minute, so a session earns rate × whole minutes. Activity
     sessions shorter than 1 minute are not kept. A reward that would cost 0 points can't be bought.
-18. **Deleted sessions.** A session or purchase can be deleted from History. It is kept as a
+18. **Deleted sessions.** An earning (activity) session can be deleted from History; spending
+    (reward sessions and purchases) can't, so deleting never hands points back. It is kept as a
     `deleted` copy so the deletion syncs (a deleted copy on any device wins), and it is left out
     of every balance, unlock and cap from then on. Activities and rewards are deleted by hiding
     them (`archived`); their past sessions still count. Built-in Work and Browsing can't be deleted.

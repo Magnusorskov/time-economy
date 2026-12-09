@@ -84,7 +84,8 @@ class BlockerService : AccessibilityService() {
     private var ignored: Set<String> = emptySet()
     private var foreground: Foreground? = null
     private var lockedRewardId: String? = null
-    private var earnActivityId: String? = null
+    /** When Close last sent the user away; the lock stays down meanwhile so Back can land. */
+    private var leavingAt = 0L
     /** Class of the current Settings screen, e.g. "...UsageAccessSettingsActivity". */
     private var windowClass: String? = null
 
@@ -179,8 +180,13 @@ class BlockerService : AccessibilityService() {
 
     private fun read(pkg: String): Foreground {
         val root = rootInActiveWindow
+        // While the address bar is being typed in, its text is a draft, not the page: treat the
+        // page as unknown (keep things as they are) instead of locking on half-typed addresses.
+        val typing = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
         val url = BROWSER_URL_IDS[pkg]?.let { ids ->
-            ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString() }
+            ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() }
+                ?.takeIf { !it.isFocused && !typing }
+                ?.text?.toString()
         }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
         val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
@@ -215,21 +221,20 @@ class BlockerService : AccessibilityService() {
         val live = economyRepository.live.value ?: return
         val fg = foreground
         if (meter(live, fg)) return
+        // A browser page that can't be read right now (address bar being typed in) keeps an
+        // existing lock up rather than dropping it.
+        if (fg != null && fg.packageName in BROWSER_URL_IDS && fg.url == null && overlay.isShowing) return
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
+            ?.takeIf { System.currentTimeMillis() - leavingAt > LEAVE_MILLIS }
         if (block == null) {
             if (overlay.isShowing) overlay.hide()
             return
         }
         val config = live.economy.config
         val snap = live.snapshot
-        // Earn-to-unlock suggests the activity used most recently, or the first one.
-        val earn = snap.settlements.lastOrNull { it.session.kind == SessionKind.ACTIVITY }
-            ?.let { config.activity(it.session.targetId) }?.takeIf { !it.archived }
-            ?: config.activities.firstOrNull { !it.archived }
-        earnActivityId = earn?.id
-        // Nothing to suggest while an activity is already running: it's earning.
+        // "Earn time" opens the app on Today to pick an activity; not while one is running.
         val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
-        val earnLabel = if (running != null) null else earn?.let { "Start ${it.name}" }
+        val earnLabel = if (running != null) null else "Earn time"
 
         val state = when (block) {
             Block.Tamper -> {
@@ -305,9 +310,14 @@ class BlockerService : AccessibilityService() {
         )
         when (action) {
             LockOverlayAction.StartEarning -> {
-                val id = earnActivityId ?: return
-                scope.launch { sessionController.startActivity(id) }
-                leave()
+                foreground = null
+                leavingAt = System.currentTimeMillis()
+                overlay.hide()
+                // A fresh task opens on Today.
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                )
             }
             LockOverlayAction.StartReward -> {
                 val id = lockedRewardId ?: return
@@ -322,11 +332,26 @@ class BlockerService : AccessibilityService() {
         }
     }
 
-    /** Hide the lock and send the user to the home screen, away from the blocked app. */
+    /**
+     * Hide the lock and send the user to the home screen, away from the blocked app. In a browser,
+     * first go Back so the tab leaves the blocked site (or closes, if the site was its first page);
+     * otherwise opening the browser again lands on the same site.
+     */
     private fun leave() {
+        val browser = foreground?.packageName?.takeIf { it in BROWSER_URL_IDS }
         foreground = null
+        leavingAt = System.currentTimeMillis()
         overlay.hide()
-        performGlobalAction(GLOBAL_ACTION_HOME)
+        if (browser == null) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            return
+        }
+        scope.launch {
+            delay(150) // let the lock window go so Back reaches the browser
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(400)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
     }
 
     /**
@@ -381,6 +406,9 @@ class BlockerService : AccessibilityService() {
         instant.atZone(live.economy.zone).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
 
     companion object {
+        /** How long the lock stays down after Close or Earn time, while the user is sent away. */
+        private const val LEAVE_MILLIS = 1_500L
+
         /** Address bar view ids of common browsers. */
         val BROWSER_URL_IDS: Map<String, List<String>> = mapOf(
             "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
