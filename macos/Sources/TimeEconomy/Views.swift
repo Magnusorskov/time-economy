@@ -112,6 +112,7 @@ struct MainWindow: View {
         TabView {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
             RulesView().tabItem { Label("Rules", systemImage: "list.bullet") }
+            BlockingView().tabItem { Label("Website blocking", systemImage: "hand.raised") }
             AccountView().tabItem { Label("Sync account", systemImage: "icloud") }
         }
         .padding()
@@ -224,5 +225,35 @@ struct AccountView: View {
             }
             busy = false
         }
+    }
+}
+
+struct BlockingView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            if model.helperInstalled {
+                Label("Website blocker is installed", systemImage: "checkmark.shield")
+                Text("Reward websites are blocked system-wide whenever no session for them is running, you're out of time, or it's bedtime.")
+                    .foregroundStyle(.secondary)
+                Section("Blocked right now") {
+                    if model.blockedDomains.isEmpty {
+                        Text("Nothing").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(model.blockedDomains.sorted(), id: \.self) { Text($0) }
+                    }
+                }
+                Text("Open tabs may need a reload before a block or unblock takes effect.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Label("Website blocker isn't installed", systemImage: "exclamationmark.shield")
+                Text("It installs a small helper that edits /etc/hosts. macOS will ask for your administrator password once.")
+                    .foregroundStyle(.secondary)
+                Button("Install website blocker") { model.installHelper() }
+            }
+            if let msg = model.message { Text(msg).foregroundStyle(.red) }
+        }
+        .formStyle(.grouped)
     }
 }

@@ -14,6 +14,9 @@ final class AppModel: ObservableObject {
     private var ticker: Timer?
     private var lastSyncAt: Millis = 0
     private var warnedSessionId: String?
+    private var lastBlocklist: Set<String>?
+    @Published private(set) var helperInstalled = WebBlocker.helperInstalled
+    @Published private(set) var blockedDomains: Set<String> = []
 
     init() {
         let store = Store()
@@ -51,7 +54,37 @@ final class AppModel: ObservableObject {
 
     private func afterChange() {
         snapshot = store.snapshot()
+        applyWebBlocking()
         Task { await sync.syncNow() }
+    }
+
+    // ---- website blocking (M5) ---------------------------------------------------------------
+
+    /// Writes the blocklist when it changes; the root helper applies it to /etc/hosts.
+    private func applyWebBlocking() {
+        let domains = WebBlocker.blockedDomains(economy, snapshot)
+        blockedDomains = domains
+        helperInstalled = WebBlocker.helperInstalled
+        guard domains != lastBlocklist else { return }
+        if WebBlocker.write(domains) { lastBlocklist = domains }
+    }
+
+    /// Installs the helper with one administrator prompt.
+    func installHelper() {
+        guard let script = Bundle.main.resourceURL?.appendingPathComponent("helper/install.sh"),
+              FileManager.default.fileExists(atPath: script.path) else {
+            message = "Installer not found. Build the app with scripts/bundle.sh, or run: sudo macos/helper/install.sh"
+            return
+        }
+        let quoted = script.path.replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"/bin/bash \\\"\(quoted)\\\"\" with administrator privileges"
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            message = "Install cancelled or failed: \(error[NSAppleScript.errorMessage] ?? "unknown error")"
+        }
+        lastBlocklist = nil
+        applyWebBlocking()
     }
 
     // ---- loop --------------------------------------------------------------------------------
@@ -60,6 +93,7 @@ final class AppModel: ObservableObject {
         let now = Millis.now()
         snapshot = store.snapshot(now: now)
         enforce(now)
+        applyWebBlocking()
         if now - lastSyncAt > 30_000 {
             lastSyncAt = now
             Task { await sync.syncNow() }
