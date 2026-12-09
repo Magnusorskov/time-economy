@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ sealed class ManageNavIntent {
     data object Schedules : ManageNavIntent()
     data object Protection : ManageNavIntent()
     data object Account : ManageNavIntent()
+    data object Appearance : ManageNavIntent()
 }
 
 @HiltViewModel
@@ -89,8 +91,10 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                     RowDivider()
                     CardRow("Blocking & protection", "Setup, strict mode and emergency unlock", Icons.Default.Shield, colors.night, onClick = { onNavigate(ManageNavIntent.Protection) }) { Chevron() }
                 }
-                SectionTitle("Account")
+                SectionTitle("App")
                 AppCard(ScreenPadding) {
+                    CardRow("Appearance", "Colour theme, light and dark", Icons.Default.Palette, colors.earn, onClick = { onNavigate(ManageNavIntent.Appearance) }) { Chevron() }
+                    RowDivider()
                     CardRow("Sync account", "Keep your phone and Mac in step", Icons.Default.CloudSync, colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
                 }
             }

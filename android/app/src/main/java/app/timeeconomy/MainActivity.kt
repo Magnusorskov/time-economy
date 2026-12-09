@@ -46,9 +46,15 @@ import app.timeeconomy.ui.manage.RewardsScreen
 import app.timeeconomy.ui.protection.ProtectionScreen
 import app.timeeconomy.ui.schedules.SchedulesScreen
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.timeeconomy.data.AppearanceRepository
+import app.timeeconomy.ui.appearance.AppearanceScreen
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var appearanceRepository: AppearanceRepository
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -57,7 +63,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { TimeEconomyTheme { AppNavigation() } }
+        setContent {
+            val appearance by appearanceRepository.appearance.collectAsStateWithLifecycle()
+            TimeEconomyTheme(appearance) { AppNavigation() }
+        }
     }
 }
 
@@ -73,6 +82,7 @@ private object Routes {
     const val SCHEDULES = "manage/schedules"
     const val PROTECTION = "manage/protection"
     const val ACCOUNT = "manage/account"
+    const val APPEARANCE = "manage/appearance"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -130,6 +140,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Schedules -> Routes.SCHEDULES
                             ManageNavIntent.Protection -> Routes.PROTECTION
                             ManageNavIntent.Account -> Routes.ACCOUNT
+                            ManageNavIntent.Appearance -> Routes.APPEARANCE
                         },
                     )
                 })
@@ -155,6 +166,7 @@ private fun AppNavigation() {
             composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { nav.popBackStack() }) }
         }
     }
 }

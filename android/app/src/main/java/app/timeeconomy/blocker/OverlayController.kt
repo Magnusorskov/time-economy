@@ -5,6 +5,7 @@ import android.graphics.PixelFormat
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import app.timeeconomy.ui.common.Appearance
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -17,7 +18,11 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
  * Full-screen lock drawn as an accessibility overlay, so it needs no "draw over other apps"
  * permission and sits above the blocked app. Must be used from the main thread.
  */
-class OverlayController(private val service: AccessibilityService) {
+class OverlayController(
+    private val service: AccessibilityService,
+    /** Read when the lock is shown, so it matches the app's colour theme. */
+    private val appearance: () -> Appearance,
+) {
 
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private var view: ComposeView? = null
@@ -35,7 +40,8 @@ class OverlayController(private val service: AccessibilityService) {
         val composeView = ComposeView(service).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
-            setContent { state.value?.let { LockOverlay(it) { action -> onAction(action) } } }
+            val look = appearance()
+            setContent { state.value?.let { LockOverlay(it, look) { action -> onAction(action) } } }
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,

@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Toll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButtonDefaults
@@ -236,4 +239,35 @@ fun ListHint(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
     )
+}
+
+/**
+ * Points per minute as a small coin badge: "+1.5 /min" for earning, "3 /min" for spending.
+ * [milliPerMinute] uses the ledger's milli-points.
+ */
+@Composable
+fun RateChip(milliPerMinute: Int, earning: Boolean, modifier: Modifier = Modifier) {
+    val color = if (earning) MaterialTheme.colorScheme.earn else MaterialTheme.colorScheme.spend
+    val value = java.math.BigDecimal(milliPerMinute).movePointLeft(3).stripTrailingZeros().toPlainString()
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.12f))
+            .padding(start = 4.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = (if (earning) "Earns " else "Costs ") + "$value points per minute"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(16.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Toll, contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(11.dp))
+        }
+        Text(
+            (if (earning) "+" else "") + value,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            color = color,
+        )
+        Text("/min", style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f))
+    }
 }

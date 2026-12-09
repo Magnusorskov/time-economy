@@ -47,6 +47,7 @@ import app.timeeconomy.ui.common.AddFab
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.RateChip
 import app.timeeconomy.ui.common.RowDivider
 import app.timeeconomy.ui.common.ScreenPadding
 import app.timeeconomy.ui.common.spend
@@ -168,12 +169,11 @@ fun RewardsScreenContent(
                         data.rewards.forEachIndexed { i, r ->
                             if (i > 0) RowDivider()
                             val detail = buildList {
-                                add("${formatRate(r.cost.milliPerMinute)} pt/min")
                                 if (r.id == BROWSING_REWARD_ID) add("unlocks all blocked sites")
                                 if (r.packages.isNotEmpty()) add(if (r.packages.size == 1) "1 app" else "${r.packages.size} apps")
                                 if (r.domains.isNotEmpty()) add(r.domains.joinToString())
                                 if (!r.hardBlock) add("not blocked")
-                            }.joinToString(" · ")
+                            }.joinToString(" · ").ifEmpty { "Nothing blocked yet" }.replaceFirstChar { it.uppercase() }
                             CardRow(
                                 title = if (r.archived) "${r.name} (archived)" else r.name,
                                 subtitle = detail,
@@ -181,7 +181,7 @@ fun RewardsScreenContent(
                                 tint = colors.spend,
                                 enabled = !r.archived,
                                 onClick = { onEvent(RewardsEvent.Edit(r)) },
-                            )
+                            ) { RateChip(r.cost.milliPerMinute, earning = false) }
                         }
                     }
                 }

@@ -30,13 +30,10 @@ import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatClock
 import app.timeeconomy.formatMinutes
 import app.timeeconomy.formatPoints
-import app.timeeconomy.formatRate
 import app.timeeconomy.core.UnlockStatus
-import androidx.compose.material.icons.filled.Lock
 import app.timeeconomy.service.SessionController
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
-import app.timeeconomy.ui.common.SectionTitle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Duration
 import java.time.LocalTime
@@ -53,26 +50,44 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
 import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.Notice
-import app.timeeconomy.ui.common.PageHeader
-import app.timeeconomy.ui.common.Pill
-import app.timeeconomy.ui.common.ProgressLine
-import app.timeeconomy.ui.common.RowDivider
 import app.timeeconomy.ui.common.ScreenPadding
-import app.timeeconomy.ui.common.StartButton
 import app.timeeconomy.ui.common.earn
 import app.timeeconomy.ui.common.iconForName
 import app.timeeconomy.ui.common.night
 import app.timeeconomy.ui.common.overline
 import app.timeeconomy.ui.common.spend
 import java.time.LocalDate
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import app.timeeconomy.ui.common.IconBadge
+import app.timeeconomy.ui.common.RateChip
 
 // ---- state ----------------------------------------------------------------------------------
 
@@ -213,8 +228,7 @@ fun DashboardScreenContent(
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { PageHeader("Today", overline = LocalDate.now().format(WEEKDAY)) }
-            item { BalanceCard(data) }
+            item { Hero(data, onStop = { onEvent(DashboardEvent.Stop) }) }
             state.message?.let { msg ->
                 item {
                     AppCard(ScreenPadding, color = colors.errorContainer) {
@@ -225,93 +239,179 @@ fun DashboardScreenContent(
                     }
                 }
             }
-            data.active?.let { item { ActiveCard(it, onStop = { onEvent(DashboardEvent.Stop) }) } }
-            if (!data.unlock.unlocked) item { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
+            item { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
                 item { Notice(Icons.Default.Bedtime, "Bedtime: rewards are locked until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
             items(data.focus) { f ->
                 Notice(
                     Icons.Default.WorkOutline,
-                    "Focus window until ${f.endsAt.format(TIME)}: ${formatMinutes(f.remainingMillis)} of rewards left",
+                    "Work break until ${f.endsAt.format(TIME)}: ${formatMinutes(f.remainingMillis)} of rewards left",
                     colors.night,
                     ScreenPadding,
                 )
             }
 
-            item { SectionTitle("Earn", Modifier.padding(top = 4.dp)) }
-            item {
-                AppCard(ScreenPadding) {
-                    if (data.activities.isEmpty()) {
+            item { SectionHeader("Earn", null) }
+            if (data.activities.isEmpty()) {
+                item {
+                    AppCard(ScreenPadding) {
                         CardRow("No activities yet", "Add one to start earning", Icons.Default.Add, colors.earn, onClick = { onNavigate(DashboardNavIntent.OpenManage) })
-                    }
-                    data.activities.forEachIndexed { i, a ->
-                        if (i > 0) RowDivider()
-                        val running = data.active?.kind == SessionKind.ACTIVITY && data.active.name == a.name
-                        CardRow(
-                            title = a.name,
-                            subtitle = if (a.work) "Work · ${formatRate(a.earn.milliPerMinute)} pt/min" else "${formatRate(a.earn.milliPerMinute)} pt/min",
-                            icon = iconForName(a.name, isReward = false, work = a.work),
-                            tint = colors.earn,
-                        ) {
-                            StartButton(colors.earn, enabled = !running, contentDescription = "Start ${a.name}") {
-                                onEvent(DashboardEvent.StartActivity(a.id))
-                            }
-                        }
                     }
                 }
             }
+            items(data.activities.chunked(2)) { pair ->
+                TileRow(pair) { a ->
+                    val running = data.active?.kind == SessionKind.ACTIVITY && data.active.name == a.name
+                    Tile(
+                        name = a.name,
+                        detail = if (running) "Running" else if (a.work) "Work" else "Productive",
+                        rate = a.earn.milliPerMinute,
+                        earning = true,
+                        icon = iconForName(a.name, isReward = false, work = a.work),
+                        tint = colors.earn,
+                        enabled = !running,
+                        onClick = { onEvent(DashboardEvent.StartActivity(a.id)) },
+                    )
+                }
+            }
 
-            item { SectionTitle("Spend", Modifier.padding(top = 4.dp)) }
             item {
-                AppCard(ScreenPadding) {
-                    data.rewards.forEachIndexed { i, r ->
-                        if (i > 0) RowDivider()
-                        CardRow(
-                            title = r.reward.name,
-                            subtitle = rewardSubtitle(r, data.unlock.unlocked),
-                            icon = iconForName(r.reward.name, isReward = true),
-                            tint = colors.spend,
-                            enabled = r.canStart,
-                        ) {
-                            Column(horizontalAlignment = Alignment.End) {
-                                StartButton(colors.spend, enabled = r.canStart, contentDescription = "Start ${r.reward.name}") {
-                                    onEvent(DashboardEvent.StartReward(r.reward.id))
-                                }
-                            }
-                        }
-                    }
+                SectionHeader(
+                    "Spend",
+                    when {
+                        !data.unlock.unlocked -> "Unlocks in ${formatMinutes(data.unlock.workLeftMillis + data.unlock.productiveLeftMillis)}"
+                        else -> null
+                    },
+                )
+            }
+            items(data.rewards.chunked(2)) { pair ->
+                TileRow(pair) { r ->
+                    Tile(
+                        name = r.reward.name,
+                        detail = rewardDetail(r, data.unlock.unlocked),
+                        rate = r.reward.cost.milliPerMinute,
+                        earning = false,
+                        icon = iconForName(r.reward.name, isReward = true),
+                        tint = colors.spend,
+                        enabled = r.canStart,
+                        onClick = { onEvent(DashboardEvent.StartReward(r.reward.id)) },
+                    )
                 }
             }
         }
     }
 }
 
-private fun rewardSubtitle(r: DashboardScreenState.RewardItem, unlocked: Boolean): String = buildList {
-    add("${formatRate(r.reward.cost.milliPerMinute)} pt/min")
-    when {
-        r.grantMillis > 0 -> add("${formatMinutes(r.grantMillis)} free today")
-        r.canStart -> add("up to ${formatMinutes(r.spendableMillis)}")
-        !unlocked && r.reward.hardBlock -> add("locked")
-        else -> add("not enough points")
-    }
-    if (r.reward.id == BROWSING_REWARD_ID) add("all blocked sites")
-}.joinToString(" · ")
+private fun rewardDetail(r: DashboardScreenState.RewardItem, unlocked: Boolean): String = when {
+    r.grantMillis > 0 -> "${formatMinutes(r.grantMillis)} free today"
+    r.canStart && r.reward.id == BROWSING_REWARD_ID -> "All sites · up to ${formatMinutes(r.spendableMillis)}"
+    r.canStart -> "Up to ${formatMinutes(r.spendableMillis)}"
+    !unlocked && r.reward.hardBlock -> "Locked"
+    else -> "Not enough points"
+}
 
 @Composable
-private fun BalanceCard(data: DashboardScreenState.Data) {
+private fun SectionHeader(title: String, trailing: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(title.uppercase(), style = MaterialTheme.typography.overline, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun <T> TileRow(items: List<T>, tile: @Composable (T) -> Unit) {
+    Row(ScreenPadding.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.forEach { Box(Modifier.weight(1f).fillMaxHeight()) { tile(it) } }
+        if (items.size == 1) Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun Tile(name: String, detail: String, rate: Int, earning: Boolean, icon: ImageVector, tint: Color, enabled: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxSize().alpha(if (enabled) 1f else 0.5f),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                IconBadge(icon, tint)
+                Spacer(Modifier.weight(1f))
+                RateChip(rate, earning)
+            }
+            Column {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    AppCard(ScreenPadding) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("POINTS", style = MaterialTheme.typography.overline, color = colors.onSurfaceVariant)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(colors.earn.copy(alpha = 0.12f))
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
+    ) {
+        Text(
+            "${LocalDate.now().format(WEEKDAY)} · Today".uppercase(),
+            style = MaterialTheme.typography.overline,
+            color = colors.earn,
+        )
+        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Bottom) {
             Text(
                 formatPoints(data.points).removeSuffix(" pts"),
-                style = MaterialTheme.typography.displayMedium,
+                style = MaterialTheme.typography.displayLarge,
                 color = colors.earn,
             )
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (data.weeklyReset) Pill("Expire Mon 00:00", colors.night, Icons.Default.EventRepeat)
-                if (data.blackoutEndsAt != null) Pill("Bedtime", colors.night, Icons.Default.Bedtime)
+            Text("points", style = MaterialTheme.typography.titleMedium, color = colors.earn, modifier = Modifier.padding(start = 8.dp, bottom = 10.dp))
+        }
+        val sub = buildList {
+            if (data.weeklyReset) add("Expire Monday 00:00")
+            if (data.blackoutEndsAt != null) add("bedtime until ${data.blackoutEndsAt.format(TIME)}")
+        }.joinToString(" · ")
+        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        data.active?.let { ActiveCard(it, onStop) }
+    }
+}
+
+@Composable
+private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val isReward = active.kind == SessionKind.REWARD
+    val accent = if (isReward) colors.spend else colors.earn
+    Surface(Modifier.fillMaxWidth().padding(top = 16.dp), shape = MaterialTheme.shapes.medium, color = colors.surfaceContainer) {
+        Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    if (isReward) "${active.name} · spending" else "${active.name} · +${formatPoints(active.earnedPoints)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Text(
+                    if (isReward && active.leftMillis != null) "${formatClock(active.leftMillis)} left" else formatClock(active.elapsedMillis),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            }
+            Button(
+                onClick = onStop,
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = colors.surface),
+                modifier = Modifier.height(44.dp),
+            ) {
+                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Stop", Modifier.padding(start = 6.dp))
             }
         }
     }
@@ -320,64 +420,68 @@ private fun BalanceCard(data: DashboardScreenState.Data) {
 @Composable
 private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
     val colors = MaterialTheme.colorScheme
+    val showWork = u.workDay && u.workNeededMillis > 0
+    val showProductive = u.productiveNeededMillis > 0
+    if (!showWork && !showProductive) return
     AppCard(ScreenPadding) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = colors.spend, modifier = Modifier.size(18.dp))
-                Text("Leisure unlocks after", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp).weight(1f))
-            }
-            if (u.workDay && !u.weekMet && u.workNeededMillis > 0) {
-                ProgressLine(
-                    "Work",
-                    "${formatMinutes(u.workMillis)} / ${formatMinutes(u.workNeededMillis)}",
-                    u.workMillis.toFloat() / u.workNeededMillis,
-                    colors.earn,
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showWork) {
+                val done = u.workMet
+                Ring(
+                    label = "Work",
+                    detail = when {
+                        u.weekMet -> "Week done"
+                        done -> "Done"
+                        else -> "${formatMinutes(u.workLeftMillis)} left"
+                    },
+                    fraction = if (done) 1f else u.workMillis.toFloat() / u.workNeededMillis,
+                    color = colors.earn,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            if (u.productiveNeededMillis > 0) {
-                ProgressLine(
-                    "Productive",
-                    "${formatMinutes(u.productiveMillis)} / ${formatMinutes(u.productiveNeededMillis)}",
-                    u.productiveMillis.toFloat() / u.productiveNeededMillis,
-                    colors.earn,
+            if (showProductive) {
+                Ring(
+                    label = "Productive",
+                    detail = if (u.productiveMet) "Done" else "${formatMinutes(u.productiveLeftMillis)} left",
+                    fraction = u.productiveMillis.toFloat() / u.productiveNeededMillis,
+                    color = colors.earn,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            if (inFocus) {
-                Text("The work break is open now.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
+        }
+        if (inFocus && !u.unlocked) {
+            Text(
+                "The work break is open now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val isReward = active.kind == SessionKind.REWARD
-    val bg = if (isReward) colors.spend else colors.earn
-    val fg = colors.surface
-    AppCard(ScreenPadding, color = bg) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    (if (isReward) "Spending · " else "Earning · ") + active.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = fg.copy(alpha = 0.85f),
-                )
-                if (isReward && active.leftMillis != null) {
-                    Text(formatClock(active.leftMillis), style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), color = fg)
-                    Text("left", style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.85f))
-                } else {
-                    Text(formatClock(active.elapsedMillis), style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), color = fg)
-                    Text("+${formatPoints(active.earnedPoints)}", style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.85f))
-                }
+private fun Ring(label: String, detail: String, fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val f = fraction.coerceIn(0f, 1f)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                val inset = stroke.width / 2
+                val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
+                drawArc(track, 0f, 360f, false, topLeft = Offset(inset, inset), size = arcSize, style = stroke)
+                if (f > 0f) drawArc(color, -90f, 360f * f, false, topLeft = Offset(inset, inset), size = arcSize, style = stroke)
             }
-            FilledTonalButton(
-                onClick = onStop,
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = fg, contentColor = bg),
-            ) {
-                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("Stop", Modifier.padding(start = 6.dp))
+            if (f >= 1f) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+            } else {
+                Text("${(f * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
             }
+        }
+        Column {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

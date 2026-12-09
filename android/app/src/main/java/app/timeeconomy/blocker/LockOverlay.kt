@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.timeeconomy.ui.common.TimeEconomyTheme
+import app.timeeconomy.ui.common.Appearance
 
 /** Everything the lock screen shows. Built by the blocker from a [app.timeeconomy.core.Block]. */
 data class LockOverlayState(
@@ -54,8 +55,8 @@ sealed class LockOverlayAction {
 }
 
 @Composable
-fun LockOverlay(state: LockOverlayState, onAction: (LockOverlayAction) -> Unit) {
-    TimeEconomyTheme {
+fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (LockOverlayAction) -> Unit) {
+    TimeEconomyTheme(appearance) {
         val colors = MaterialTheme.colorScheme
         val accent = when (state.kind) {
             LockOverlayState.Kind.BEDTIME, LockOverlayState.Kind.FOCUS_CAP, LockOverlayState.Kind.TAMPER -> colors.night

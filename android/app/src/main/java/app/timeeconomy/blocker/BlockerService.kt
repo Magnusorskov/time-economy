@@ -10,6 +10,7 @@ import app.timeeconomy.core.Foreground
 import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.Gate
 import app.timeeconomy.core.SessionKind
+import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
@@ -35,6 +36,7 @@ class BlockerService : AccessibilityService() {
     @Inject lateinit var economyRepository: EconomyRepository
     @Inject lateinit var protectionRepository: ProtectionRepository
     @Inject lateinit var sessionController: SessionController
+    @Inject lateinit var appearanceRepository: AppearanceRepository
 
     private val scope = MainScope()
     private lateinit var overlay: OverlayController
@@ -46,7 +48,7 @@ class BlockerService : AccessibilityService() {
     private var windowClass: String? = null
 
     override fun onServiceConnected() {
-        overlay = OverlayController(this)
+        overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
         val imes = getSystemService(InputMethodManager::class.java)?.enabledInputMethodList?.map { it.packageName }.orEmpty()
         ignored = setOf(packageName, "com.android.systemui") + imes

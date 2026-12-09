@@ -10,38 +10,50 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Time Economy design tokens. The same three accent colours are used on the phone, the Mac and
-// the watch: green = earning, amber = spending, indigo = locked / bedtime.
-// No dynamic (wallpaper) colour, so the app looks the same everywhere.
+// Time Economy design tokens. Every theme has three accents, used the same way everywhere:
+// earn (activities), spend (rewards) and night (locks, bedtime, schedules).
+// No dynamic (wallpaper) colour, so the app looks the same on every phone.
 
-object Brand {
-    // Light-mode accents are a shade darker so text in them passes 4.5:1 on white.
-    val EarnLight = Color(0xFF0B7A55)
-    val EarnDark = Color(0xFF3DDC97)
-    val SpendLight = Color(0xFF9A5200)
-    val SpendDark = Color(0xFFFFB454)
-    val NightLight = Color(0xFF5B57D9)
-    val NightDark = Color(0xFFA5A2FF)
+/** A colour theme the user can pick. Each has an earn, spend and night accent for light and dark. */
+enum class Palette(
+    val label: String,
+    val earnLight: Color, val earnDark: Color,
+    val spendLight: Color, val spendDark: Color,
+    val nightLight: Color, val nightDark: Color,
+) {
+    // Light-mode accents are dark enough for text on white (4.5:1).
+    MINT("Mint", Color(0xFF0B7A55), Color(0xFF3DDC97), Color(0xFF9A5200), Color(0xFFFFB454), Color(0xFF4F4BC9), Color(0xFFA5A2FF)),
+    OCEAN("Ocean", Color(0xFF0B63B6), Color(0xFF6CB6FF), Color(0xFFB3401A), Color(0xFFFF9F7A), Color(0xFF6B45C2), Color(0xFFC3ABFF)),
+    SUNSET("Sunset", Color(0xFFB93C0B), Color(0xFFFF8A5B), Color(0xFFAD1F63), Color(0xFFFF7AB8), Color(0xFF3949AB), Color(0xFF9FA8FF)),
+    PLUM("Plum", Color(0xFF7339BD), Color(0xFFC9A2FF), Color(0xFF9A5200), Color(0xFFFFB454), Color(0xFF14708C), Color(0xFF7FD3F0)),
+    FOREST("Forest", Color(0xFF2E6B30), Color(0xFF8BD08F), Color(0xFF7A5C00), Color(0xFFE6C35C), Color(0xFF3F5866), Color(0xFFB0C4CE)),
 }
 
-private val Light = lightColorScheme(
-    primary = Brand.EarnLight,
+enum class DarkMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
+data class Appearance(val palette: Palette = Palette.MINT, val mode: DarkMode = DarkMode.SYSTEM)
+
+private fun blend(base: Color, accent: Color, amount: Float) = lerp(base, accent, amount)
+
+private fun lightScheme(p: Palette) = lightColorScheme(
+    primary = p.earnLight,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD3F5E6),
-    onPrimaryContainer = Color(0xFF003A26),
-    secondary = Brand.SpendLight,
+    primaryContainer = blend(Color.White, p.earnLight, 0.16f),
+    onPrimaryContainer = blend(Color.Black, p.earnLight, 0.45f),
+    secondary = p.spendLight,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFE6C7),
-    onSecondaryContainer = Color(0xFF3D2000),
-    tertiary = Brand.NightLight,
+    secondaryContainer = blend(Color.White, p.spendLight, 0.16f),
+    onSecondaryContainer = blend(Color.Black, p.spendLight, 0.45f),
+    tertiary = p.nightLight,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFE5E3FF),
-    onTertiaryContainer = Color(0xFF17125E),
+    tertiaryContainer = blend(Color.White, p.nightLight, 0.14f),
+    onTertiaryContainer = blend(Color.Black, p.nightLight, 0.45f),
     background = Color(0xFFF4F6F8),
     onBackground = Color(0xFF15191E),
     surface = Color(0xFFF4F6F8),
@@ -49,8 +61,8 @@ private val Light = lightColorScheme(
     surfaceVariant = Color(0xFFE6EAEE),
     onSurfaceVariant = Color(0xFF5D6670),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White,
     surfaceContainerHigh = Color(0xFFEEF1F4),
     surfaceContainerHighest = Color(0xFFE6EAEE),
     outline = Color(0xFFBFC6CD),
@@ -58,22 +70,24 @@ private val Light = lightColorScheme(
     error = Color(0xFFC62E2E),
 )
 
-private val Dark = darkColorScheme(
-    primary = Brand.EarnDark,
-    onPrimary = Color(0xFF00321F),
-    primaryContainer = Color(0xFF0C4B35),
-    onPrimaryContainer = Color(0xFFBDF3DA),
-    secondary = Brand.SpendDark,
-    onSecondary = Color(0xFF452300),
-    secondaryContainer = Color(0xFF5A3300),
-    onSecondaryContainer = Color(0xFFFFE0B8),
-    tertiary = Brand.NightDark,
-    onTertiary = Color(0xFF1C1870),
-    tertiaryContainer = Color(0xFF2F2B85),
-    onTertiaryContainer = Color(0xFFE3E1FF),
-    background = Color(0xFF0E1114),
+private val DarkBase = Color(0xFF0E1114)
+
+private fun darkScheme(p: Palette) = darkColorScheme(
+    primary = p.earnDark,
+    onPrimary = DarkBase,
+    primaryContainer = blend(DarkBase, p.earnDark, 0.28f),
+    onPrimaryContainer = blend(Color.White, p.earnDark, 0.3f),
+    secondary = p.spendDark,
+    onSecondary = DarkBase,
+    secondaryContainer = blend(DarkBase, p.spendDark, 0.28f),
+    onSecondaryContainer = blend(Color.White, p.spendDark, 0.3f),
+    tertiary = p.nightDark,
+    onTertiary = DarkBase,
+    tertiaryContainer = blend(DarkBase, p.nightDark, 0.28f),
+    onTertiaryContainer = blend(Color.White, p.nightDark, 0.3f),
+    background = DarkBase,
     onBackground = Color(0xFFE4E8EC),
-    surface = Color(0xFF0E1114),
+    surface = DarkBase,
     onSurface = Color(0xFFE4E8EC),
     surfaceVariant = Color(0xFF2A3036),
     onSurfaceVariant = Color(0xFF9DA6B0),
@@ -120,9 +134,14 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-fun TimeEconomyTheme(content: @Composable () -> Unit) {
+fun TimeEconomyTheme(appearance: Appearance = Appearance(), content: @Composable () -> Unit) {
+    val dark = when (appearance.mode) {
+        DarkMode.SYSTEM -> isSystemInDarkTheme()
+        DarkMode.LIGHT -> false
+        DarkMode.DARK -> true
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        colorScheme = if (dark) darkScheme(appearance.palette) else lightScheme(appearance.palette),
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

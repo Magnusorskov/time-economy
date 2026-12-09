@@ -43,6 +43,7 @@ import app.timeeconomy.ui.common.AddFab
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.RateChip
 import app.timeeconomy.ui.common.RowDivider
 import app.timeeconomy.ui.common.ScreenPadding
 import app.timeeconomy.ui.common.earn
@@ -162,12 +163,12 @@ fun ActivitiesScreenContent(
                             if (i > 0) RowDivider()
                             CardRow(
                                 title = if (a.archived) "${a.name} (archived)" else a.name,
-                                subtitle = "${formatRate(a.earn.milliPerMinute)} pt/min" + if (a.work) " · work" else if (a.productive) " · productive" else "",
+                                subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Earns nothing",
                                 icon = iconForName(a.name, isReward = false, work = a.work),
                                 tint = colors.earn,
                                 enabled = !a.archived,
                                 onClick = { onEvent(ActivitiesEvent.Edit(a)) },
-                            )
+                            ) { RateChip(a.earn.milliPerMinute, earning = true) }
                         }
                     }
                 }
