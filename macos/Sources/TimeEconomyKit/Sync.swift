@@ -200,6 +200,7 @@ public final class SyncEngine: ObservableObject {
         try await pullTable("windows") { row in
             Self.window(row).map { self.store.applyRemote(window: $0, deleted: row["deleted"] as? Bool ?? false) }
         }
+        try await pullTable("rules") { row in self.store.applyRemote(rules: Self.rules(row)) }
         try await pullTable("sessions") { row in Self.session(row).map { self.store.applyRemote(session: $0) } }
         store.commitRemote()
     }
@@ -235,13 +236,12 @@ public final class SyncEngine: ObservableObject {
     }
 
     static func json(_ a: Activity) -> [String: Any] {
-        ["id": a.id, "name": a.name, "activity_minutes": a.rate.activityMinutes,
-         "reward_minutes": a.rate.rewardMinutes, "archived": a.archived]
+        ["id": a.id, "name": a.name, "earn_milli": a.earn.milliPerMinute, "work": a.work, "archived": a.archived]
     }
 
     static func json(_ r: Reward) -> [String: Any] {
         ["id": r.id, "name": r.name, "packages": Array(r.packages), "domains": Array(r.domains),
-         "hard_block": r.hardBlock, "archived": r.archived]
+         "hard_block": r.hardBlock, "archived": r.archived, "cost_milli": r.cost.milliPerMinute]
     }
 
     static func json(_ g: DailyGrant, deleted: Bool) -> [String: Any] {
@@ -259,16 +259,24 @@ public final class SyncEngine: ObservableObject {
     }
 
     static func activity(_ o: [String: Any]) -> Activity? {
-        guard let id = o["id"] as? String, let name = o["name"] as? String,
-              let a = o["activity_minutes"] as? Int, let r = o["reward_minutes"] as? Int else { return nil }
-        return Activity(id: id, name: name, rate: Rate(a, r), archived: o["archived"] as? Bool ?? false)
+        guard let id = o["id"] as? String, let name = o["name"] as? String else { return nil }
+        return Activity(id: id, name: name, earn: PointRate(o["earn_milli"] as? Int ?? 1000),
+                        work: o["work"] as? Bool ?? false, archived: o["archived"] as? Bool ?? false)
     }
 
     static func reward(_ o: [String: Any]) -> Reward? {
         guard let id = o["id"] as? String, let name = o["name"] as? String else { return nil }
         return Reward(id: id, name: name, packages: Set(o["packages"] as? [String] ?? []),
                       domains: Set(o["domains"] as? [String] ?? []), hardBlock: o["hard_block"] as? Bool ?? true,
-                      archived: o["archived"] as? Bool ?? false)
+                      archived: o["archived"] as? Bool ?? false, cost: PointRate(o["cost_milli"] as? Int ?? 1000))
+    }
+
+    static func rules(_ o: [String: Any]) -> Rules {
+        Rules(workMinutesPerDay: o["work_minutes_per_day"] as? Int ?? 0,
+              workMinutesPerWeek: o["work_minutes_per_week"] as? Int ?? 0,
+              workDays: Set(o["work_days"] as? [Int] ?? Array(1...5)),
+              productiveMinutesPerDay: o["productive_minutes_per_day"] as? Int ?? 0,
+              weeklyReset: o["weekly_reset"] as? Bool ?? false)
     }
 
     static func grant(_ o: [String: Any]) -> DailyGrant? {

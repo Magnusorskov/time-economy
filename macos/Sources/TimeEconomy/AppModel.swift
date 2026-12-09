@@ -120,7 +120,8 @@ final class AppModel: ObservableObject {
         switch reason {
         case .BLACKOUT: return "Bedtime has started. Rewards are locked until the blackout ends."
         case .FOCUS_CAP_REACHED: return "You've used this focus window's reward cap."
-        default: return "You're out of time. Start an activity to earn more."
+        case .LOCKED: return "The work break is over. Rewards unlock once today's work and productive time are done."
+        default: return "You're out of points. Start an activity to earn more."
         }
     }
 
@@ -158,6 +159,27 @@ func formatMinutes(_ millis: Millis) -> String {
     if h > 0 && m > 0 { return "\(h)h \(m)m" }
     if h > 0 { return "\(h)h" }
     return "\(m)m"
+}
+
+/// Milli-points -> "12 pts" / "12.5 pts".
+func formatPoints(_ milli: Millis) -> String {
+    let tenths = max(0, milli) / 100
+    return tenths % 10 == 0 ? "\(tenths / 10) pts" : "\(tenths / 10).\(tenths % 10) pts"
+}
+
+/// 1500 -> "1.5".
+func formatRate(_ r: PointRate) -> String {
+    let v = Double(r.milliPerMinute) / 1000
+    return v == v.rounded() ? String(Int(v)) : String(format: "%g", v)
+}
+
+/// What's left before rewards unlock today, or nil.
+func unlockText(_ u: UnlockStatus) -> String? {
+    if u.unlocked { return nil }
+    var parts: [String] = []
+    if !u.workMet { parts.append("\(formatMinutes(u.workLeftMillis)) more work") }
+    if !u.productiveMet { parts.append("\(formatMinutes(u.productiveLeftMillis)) more productive time") }
+    return "Rewards unlock after " + parts.joined(separator: " and ")
 }
 
 func formatTime(_ millis: Millis) -> String {

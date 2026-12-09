@@ -10,29 +10,48 @@ public extension Millis {
 
 public let minuteMillis: Millis = 60_000
 
-/// Earn rate: `activityMinutes` of activity earns `rewardMinutes` of reward time (e.g. 3:1).
-public struct Rate: Codable, Hashable, Sendable {
-    public var activityMinutes: Int
-    public var rewardMinutes: Int
+/// Points per minute, in thousandths (1500 = 1.5 pt/min). Ledger amounts are milli-points.
+public struct PointRate: Codable, Hashable, Sendable {
+    public var milliPerMinute: Int
 
-    public init(_ activityMinutes: Int, _ rewardMinutes: Int) {
-        self.activityMinutes = activityMinutes
-        self.rewardMinutes = rewardMinutes
-    }
+    public init(_ milliPerMinute: Int) { self.milliPerMinute = milliPerMinute }
 
-    public func earned(_ activityMillis: Millis) -> Millis {
-        activityMillis * Millis(rewardMinutes) / Millis(activityMinutes)
+    public static let one = PointRate(1000)
+
+    /// Milli-points earned or spent over `millis` (rounded down).
+    public func points(for millis: Millis) -> Millis { millis * Millis(milliPerMinute) / minuteMillis }
+
+    /// Time `milliPoints` buys at this rate (rounded down). Free rates never run out.
+    public func millis(for milliPoints: Millis) -> Millis {
+        milliPerMinute == 0 ? .max : max(0, milliPoints) * minuteMillis / Millis(milliPerMinute)
     }
 }
 
 public struct Activity: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
-    public var rate: Rate
+    public var earn: PointRate
+    /// Work counts toward the work target instead of productive time.
+    public var work: Bool
     public var archived: Bool
 
-    public init(id: String, name: String, rate: Rate, archived: Bool = false) {
-        self.id = id; self.name = name; self.rate = rate; self.archived = archived
+    public init(id: String, name: String, earn: PointRate, work: Bool = false, archived: Bool = false) {
+        self.id = id; self.name = name; self.earn = earn; self.work = work; self.archived = archived
+    }
+
+    /// Anything that earns points and isn't work.
+    public var productive: Bool { !work && earn.milliPerMinute > 0 }
+
+    private enum CodingKeys: String, CodingKey { case id, name, earn, work, archived }
+
+    // Tolerates data saved before points existed (it is replaced on the next sync).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        earn = try c.decodeIfPresent(PointRate.self, forKey: .earn) ?? .one
+        work = try c.decodeIfPresent(Bool.self, forKey: .work) ?? false
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
     }
 }
 
@@ -45,11 +64,26 @@ public struct Reward: Codable, Hashable, Identifiable, Sendable {
     public var domains: Set<String>
     public var hardBlock: Bool
     public var archived: Bool
+    /// Points per minute while a session runs (after any grant minutes).
+    public var cost: PointRate
 
     public init(id: String, name: String, packages: Set<String> = [], domains: Set<String> = [],
-                hardBlock: Bool = true, archived: Bool = false) {
+                hardBlock: Bool = true, archived: Bool = false, cost: PointRate = .one) {
         self.id = id; self.name = name; self.packages = packages; self.domains = domains
-        self.hardBlock = hardBlock; self.archived = archived
+        self.hardBlock = hardBlock; self.archived = archived; self.cost = cost
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, packages, domains, hardBlock, archived, cost }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        packages = try c.decodeIfPresent(Set<String>.self, forKey: .packages) ?? []
+        domains = try c.decodeIfPresent(Set<String>.self, forKey: .domains) ?? []
+        hardBlock = try c.decodeIfPresent(Bool.self, forKey: .hardBlock) ?? true
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        cost = try c.decodeIfPresent(PointRate.self, forKey: .cost) ?? .one
     }
 }
 
@@ -92,14 +126,44 @@ public struct ScheduleWindow: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Daily unlock requirements and the weekly reset (spec rules 11 and 12). Defaults require nothing.
+public struct Rules: Codable, Hashable, Sendable {
+    public var workMinutesPerDay = 0
+    public var workMinutesPerWeek = 0
+    /// ISO weekdays 1 (Mon) ... 7 (Sun).
+    public var workDays: Set<Int> = Set(1...5)
+    public var productiveMinutesPerDay = 0
+    /// Points expire each Monday 00:00.
+    public var weeklyReset = false
+
+    public init(workMinutesPerDay: Int = 0, workMinutesPerWeek: Int = 0, workDays: Set<Int> = Set(1...5),
+                productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false) {
+        self.workMinutesPerDay = workMinutesPerDay; self.workMinutesPerWeek = workMinutesPerWeek
+        self.workDays = workDays; self.productiveMinutesPerDay = productiveMinutesPerDay; self.weeklyReset = weeklyReset
+    }
+}
+
 public struct Config: Codable, Hashable, Sendable {
+    public var rules = Rules()
     public var activities: [Activity] = []
     public var rewards: [Reward] = []
     public var grants: [DailyGrant] = []
     public var windows: [ScheduleWindow] = []
 
-    public init(activities: [Activity] = [], rewards: [Reward] = [], grants: [DailyGrant] = [], windows: [ScheduleWindow] = []) {
-        self.activities = activities; self.rewards = rewards; self.grants = grants; self.windows = windows
+    public init(rules: Rules = Rules(), activities: [Activity] = [], rewards: [Reward] = [], grants: [DailyGrant] = [],
+                windows: [ScheduleWindow] = []) {
+        self.rules = rules; self.activities = activities; self.rewards = rewards; self.grants = grants; self.windows = windows
+    }
+
+    private enum CodingKeys: String, CodingKey { case rules, activities, rewards, grants, windows }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rules = try c.decodeIfPresent(Rules.self, forKey: .rules) ?? Rules()
+        activities = try c.decodeIfPresent([Activity].self, forKey: .activities) ?? []
+        rewards = try c.decodeIfPresent([Reward].self, forKey: .rewards) ?? []
+        grants = try c.decodeIfPresent([DailyGrant].self, forKey: .grants) ?? []
+        windows = try c.decodeIfPresent([ScheduleWindow].self, forKey: .windows) ?? []
     }
 
     public var blackouts: [ScheduleWindow] { windows.filter { $0.type == .BLACKOUT } }

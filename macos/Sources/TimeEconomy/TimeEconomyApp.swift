@@ -43,7 +43,7 @@ struct MenuBarLabel: View {
         } else if snapshot.blackout != nil {
             item("moon.zzz", "Bedtime")
         } else {
-            item("hourglass", formatMinutes(snapshot.poolMillis))
+            item("hourglass", formatPoints(snapshot.points))
         }
     }
 }

@@ -132,6 +132,9 @@ public final class Store: ObservableObject {
         if !deleted { data.config.windows.append(window) }
     }
 
+    /// Rules are edited on the phone only, so the server copy always wins here.
+    func applyRemote(rules: Rules) { data.config.rules = rules }
+
     func commitRemote() { save() }
 
     private func upsert<T: Identifiable>(_ list: inout [T], _ item: T) where T.ID == String {
