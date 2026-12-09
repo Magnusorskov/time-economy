@@ -72,7 +72,7 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
     val colors = MaterialTheme.colorScheme
     // Content scrolls under nothing: it stops at the status bar.
     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageHeader("Manage", overline = "Settings")
+        PageHeader("Settings")
         ScreenResourceNotNull(state.data) { _ ->
             Column {
                 SectionTitle("Economy")

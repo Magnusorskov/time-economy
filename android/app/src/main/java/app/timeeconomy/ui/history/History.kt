@@ -137,7 +137,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item { PageHeader("History", overline = "Finished sessions") }
+                item { PageHeader("History") }
                 if (data.days.isEmpty()) {
                     item {
                         AppCard(ScreenPadding) {

@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
@@ -105,7 +107,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.DASHBOARD, "Today", Icons.Default.Home),
     Tab(Routes.HISTORY, "History", Icons.Default.History),
-    Tab(Routes.MANAGE, "Manage", Icons.Default.Tune),
+    Tab(Routes.MANAGE, "Settings", Icons.Default.Tune),
 )
 
 @Composable
@@ -142,6 +144,11 @@ private fun AppNavigation() {
         NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier
                 .padding(bottom = padding.calculateBottomPadding())
                 .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
+            // No animations between pages.
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
         ) {
             composable(Routes.DASHBOARD) {
                 DashboardScreen(onNavigate = { intent ->

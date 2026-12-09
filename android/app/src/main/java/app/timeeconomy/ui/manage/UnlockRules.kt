@@ -15,6 +15,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,6 +96,8 @@ data class UnlockRulesScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Null until the user edits something; then it holds the edited values. */
     val form: UnlockRulesForm? = null,
+    /** Shown once as a snackbar, e.g. after saving. */
+    val message: String? = null,
 ) {
     data class Data(val saved: Rules, val today: LocalDate)
 
@@ -126,6 +133,7 @@ data class UnlockRulesScreenState(
 sealed class UnlockRulesEvent {
     data class FormChanged(val form: UnlockRulesForm) : UnlockRulesEvent()
     data object Save : UnlockRulesEvent()
+    data object DismissMessage : UnlockRulesEvent()
 }
 
 sealed class UnlockRulesNavIntent {
@@ -135,9 +143,10 @@ sealed class UnlockRulesNavIntent {
 @HiltViewModel
 class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepository) : ViewModel() {
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
+    private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form) { rules, f ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f)
+    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form, message) { rules, f, msg ->
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f, msg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
@@ -148,8 +157,10 @@ class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepositor
                 viewModelScope.launch {
                     repo.save(rules)
                     form.value = null
+                    message.value = "Saved"
                 }
             }
+            UnlockRulesEvent.DismissMessage -> message.value = null
         }
     }
 }
@@ -166,7 +177,18 @@ fun UnlockRulesScreenContent(
     onEvent: (UnlockRulesEvent) -> Unit,
     onNavigate: (UnlockRulesNavIntent) -> Unit,
 ) {
-    Scaffold(topBar = { BackTopBar("Unlock rules") { onNavigate(UnlockRulesNavIntent.GoBack) } }) { padding ->
+    val snackbar = remember { SnackbarHostState() }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(state.message) {
+        val msg = state.message ?: return@LaunchedEffect
+        focus.clearFocus()
+        snackbar.showSnackbar(msg)
+        onEvent(UnlockRulesEvent.DismissMessage)
+    }
+    Scaffold(
+        topBar = { BackTopBar("Unlock rules") { onNavigate(UnlockRulesNavIntent.GoBack) } },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { _ ->
             val form = state.shown ?: return@ScreenResourceNotNull
             val change = { f: UnlockRulesForm -> onEvent(UnlockRulesEvent.FormChanged(f)) }
@@ -229,7 +251,7 @@ fun UnlockRulesScreenContent(
                     }
                 }
                 AppCard(ScreenPadding) {
-                    CardRow("Points expire every Monday", null, Icons.Default.EventRepeat, colors.night) {
+                    CardRow("Reset points on Mondays", null, Icons.Default.EventRepeat, colors.night) {
                         Switch(checked = form.weeklyReset, onCheckedChange = { change(form.copy(weeklyReset = it)) })
                     }
                 }
