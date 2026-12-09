@@ -17,6 +17,8 @@ public struct LedgerState: Hashable, Sendable {
     public var focusUsed: [FocusKey: Millis] = [:]
     public var workByDay: [Day: Millis] = [:]
     public var productiveByDay: [Day: Millis] = [:]
+    /// Prepaid time bought and not used yet, per reward id.
+    public var credit: [String: Millis] = [:]
     public init() {}
 }
 
@@ -33,6 +35,8 @@ public struct Settlement: Hashable, Sendable {
     public var pointsTimeMillis: Millis = 0
     /// Milli-points spent.
     public var spentPoints: Millis = 0
+    /// Prepaid time added by a purchase.
+    public var purchasedMillis: Millis = 0
 
     public var durationMillis: Millis { effectiveEnd - session.start }
 }
@@ -83,6 +87,8 @@ public struct Snapshot: Sendable {
     public var unlock: UnlockStatus
     /// Balance in milli-points.
     public var points: Millis { state.points }
+    /// Bought time left for a reward (prepaid).
+    public func credit(_ rewardId: String) -> Millis { state.credit[rewardId] ?? 0 }
 }
 
 public enum Gate: Hashable, Sendable {
@@ -92,6 +98,8 @@ public enum Gate: Hashable, Sendable {
     case locked(UnlockStatus)
     case zeroBalance
     case noSession(spendableMillis: Millis)
+    /// Prepaid: no bought time left, but this much can be bought now.
+    case needsPurchase(buyableMillis: Millis)
 }
 
 public struct Economy: Sendable {
@@ -186,20 +194,26 @@ public struct Economy: Sendable {
         let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.map { copies in
             copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
         }
-        let sorted = unique.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
-        return sorted.enumerated().map { i, s in
+        let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
+        // Purchases are instant and don't take part in the single-active-session rule.
+        let purchases = unique.filter { $0.kind == .PURCHASE }.map { p -> Session in var p = p; p.end = p.start; return p }
+        let sorted = unique.filter { $0.kind != .PURCHASE }.sorted(by: order)
+        let trimmed: [Session] = sorted.enumerated().map { i, s in
             guard i + 1 < sorted.count else { return s }
             let next = sorted[i + 1]
             var s = s
             if s.end == nil || s.end! > next.start { s.end = next.start }
             return s
         }
+        return (trimmed + purchases).sorted(by: order)
     }
 
     // ---- snapshot ----------------------------------------------------------------------------
 
     public func snapshot(_ sessions: [Session], now: Millis) -> Snapshot {
-        let normalized = normalize(sessions).filter { $0.start <= now }
+        // The running session (if any) is settled last, so time bought while it runs counts for it.
+        let all = normalize(sessions).filter { $0.start <= now }
+        let normalized = all.filter { $0.end != nil } + all.filter { $0.end == nil }
         var state = LedgerState()
         var settlements: [Settlement] = []
         var active: ActiveStatus?
@@ -248,6 +262,27 @@ public struct Economy: Sendable {
         return settle(probe, requestedEnd: snap.now + Self.horizon, state: snap.state).0.durationMillis
     }
 
+    /// Prepaid: whole minutes (as millis) of the reward that can be bought now (rule 15).
+    public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { maxPurchase(rewardId, snap.now, snap.state) }
+
+    private func maxPurchase(_ rewardId: String, _ t: Millis, _ state: LedgerState) -> Millis {
+        guard config.rules.prepaid, let reward = config.reward(rewardId), blackoutAt(t) == nil else { return 0 }
+        let day = dayOf(t)
+        let inFocus: [(ScheduleWindow, Interval)] = config.focusWindows.compactMap { f in containing(f.window, t).map { (f, $0) } }
+        if inFocus.isEmpty && !unlockStatus(day, state).unlocked { return 0 }
+        let have = (state.credit[rewardId] ?? 0) + eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
+        var room = reward.cost.millis(for: state.points)
+        if let bed = nextBlackoutStart(after: t) { room = min(room, bed - t - have) }
+        if let cap = inFocus.map({ f, occ in
+            Millis(f.capMinutes) * minuteMillis - (state.focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
+        }).min() { room = min(room, cap - have) }
+        return (max(0, room) / minuteMillis) * minuteMillis
+    }
+
+    private func nextBlackoutStart(after t: Millis) -> Millis? {
+        config.blackouts.flatMap { occurrences($0.window, from: t, to: t + Self.horizon) }.map(\.start).filter { $0 > t }.min()
+    }
+
     public func unlockStatus(_ day: Day, _ state: LedgerState) -> UnlockStatus {
         let r = config.rules
         let monday = mondayOf(day)
@@ -267,6 +302,8 @@ public struct Economy: Sendable {
         var next = state
         next.points = 0
         next.pointsWeek = week
+        // Bought time was paid with this week's points, so it expires with them.
+        next.credit = [:]
         return next
     }
 
@@ -281,6 +318,10 @@ public struct Economy: Sendable {
         if snap.focus.isEmpty && !snap.unlock.unlocked { return .locked(snap.unlock) }
         if let f = snap.focus.filter({ $0.remainingMillis <= 0 }).max(by: { $0.occurrence.end < $1.occurrence.end }) {
             return .focusCapReached(windowEndsAt: f.occurrence.end)
+        }
+        if config.rules.prepaid {
+            let b = buyable(rewardId, snap)
+            if b > 0 { return .needsPurchase(buyableMillis: b) }
         }
         return .zeroBalance
     }
@@ -305,6 +346,17 @@ public struct Economy: Sendable {
             return (Settlement(session: session, day: day, effectiveEnd: end, stopReason: nil, earnedPoints: earned), next)
         case .REWARD:
             return settleReward(session, requestedEnd: end, day: day, state: state)
+        case .PURCHASE:
+            guard config.rules.prepaid, let reward = config.reward(session.targetId) else {
+                return (Settlement(session: session, day: day, effectiveEnd: session.start, stopReason: nil), state)
+            }
+            let bought = min(Millis(max(0, session.minutes)) * minuteMillis, maxPurchase(reward.id, session.start, state))
+            let cost = reward.cost.points(for: bought)
+            var next = state
+            next.points -= cost
+            next.credit[reward.id, default: 0] += bought
+            return (Settlement(session: session, day: day, effectiveEnd: session.start, stopReason: nil,
+                               spentPoints: cost, purchasedMillis: bought), next)
         }
     }
 
@@ -312,7 +364,9 @@ public struct Economy: Sendable {
         let cost = config.reward(session.targetId)?.cost ?? .one
         let grants = eligibleGrants(session.targetId)
         let grantTime = grants.reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
-        let (sum, overflow) = grantTime.addingReportingOverflow(cost.millis(for: state.points))
+        let prepaid = config.rules.prepaid
+        let paidTime = prepaid ? (state.credit[session.targetId] ?? 0) : cost.millis(for: state.points)
+        let (sum, overflow) = grantTime.addingReportingOverflow(paidTime)
         var balance = overflow ? Millis.max : sum
         var focusUsed = state.focusUsed
         var t = session.start
@@ -355,6 +409,15 @@ public struct Economy: Sendable {
                 grantUsed[GrantKey(grantId: g.id, day: day), default: 0] += take
                 toCharge -= take
             }
+        }
+        if prepaid {
+            // Bought time was paid for at purchase; using it costs no more points.
+            var next = state
+            next.credit[session.targetId] = max(0, (state.credit[session.targetId] ?? 0) - toCharge)
+            next.grantUsed = grantUsed
+            next.focusUsed = focusUsed
+            return (Settlement(session: session, day: day, effectiveEnd: t, stopReason: reason,
+                               grantSpend: grantSpend, pointsTimeMillis: toCharge), next)
         }
         let spent = min(cost.points(for: toCharge), max(0, state.points))
         var next = state

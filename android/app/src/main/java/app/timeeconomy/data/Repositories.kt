@@ -49,12 +49,14 @@ fun Activity.toEntity() = ActivityEntity(id, name, earn.milliPerMinute, work, ar
 fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli))
 fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived, cost.milliPerMinute)
 
-fun RulesEntity?.toDomain(): Rules = if (this == null) Rules() else Rules(
+fun RulesEntity?.toDomain(): Rules = if (this == null) Rules(prepaid = true) else Rules(
     workMinutesPerDay = workMinutesPerDay,
     workMinutesPerWeek = workMinutesPerWeek,
     workDays = workDays.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet(),
     productiveMinutesPerDay = productiveMinutesPerDay,
     weeklyReset = weeklyReset,
+    // Reward time is always bought upfront in the app and metered while the reward is in front.
+    prepaid = true,
 )
 
 fun Rules.toEntity() = RulesEntity(
@@ -76,10 +78,10 @@ fun WindowEntity.toTimeWindow() = TimeWindow(
 
 fun SessionEntity.toDomain() = Session(
     id, SessionKind.valueOf(kind), targetId,
-    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli),
+    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes,
 )
 
-private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli())
+private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes)
 
 // ---- repositories -------------------------------------------------------------------------
 
@@ -178,6 +180,14 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())
+
+    /** Records buying [minutes] of a reward. Doesn't touch the running session. */
+    suspend fun buy(rewardId: String, minutes: Int, id: String = newId(), at: Instant = clock.now()): Boolean {
+        if (dao.byId(id) != null) return false
+        val now = minOf(at, clock.now())
+        dao.insert(Session(id, SessionKind.PURCHASE, rewardId, now, now, minutes).toEntity())
+        return true
+    }
 
     suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
 

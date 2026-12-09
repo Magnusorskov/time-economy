@@ -25,12 +25,44 @@ class SessionController @Inject constructor(
     suspend fun startReward(rewardId: String): Boolean {
         val live = economy.live.value ?: return false
         if (!live.economy.canStartReward(rewardId, live.snapshot)) return false
-        sessions.start(SessionKind.REWARD, rewardId)
+        val session = sessions.start(SessionKind.REWARD, rewardId)
+        prefs.edit().putString(KEY_LOCAL_REWARD, session.id).apply()
         SessionService.startIfNeeded(context)
         return true
     }
 
+    /**
+     * The last reward session started on this phone. Metering only stops sessions started here,
+     * so the phone never ends a Browsing session the Mac is metering (and the other way round).
+     */
+    private val prefs by lazy { context.getSharedPreferences("metering", Context.MODE_PRIVATE) }
+    private fun startedHere(id: String) = prefs.getString(KEY_LOCAL_REWARD, null) == id
+
     suspend fun stop() = sessions.stopRunning()
+
+    /** Stops the running reward session if this phone started it (used when its app leaves the screen). */
+    suspend fun stopReward(rewardId: String) {
+        val active = economy.live.value?.snapshot?.active ?: return
+        if (active.session.kind == SessionKind.REWARD && active.session.targetId == rewardId && startedHere(active.session.id)) {
+            sessions.stop(active.session.id, java.time.Instant.now())
+        }
+    }
+
+    /**
+     * Buys [minutes] of a reward with points. The core caps it at what's allowed right now
+     * (balance, bedtime, focus cap); returns false when nothing at all can be bought.
+     */
+    suspend fun buy(rewardId: String, minutes: Int): Boolean {
+        val live = economy.live.value ?: return false
+        if (live.economy.buyable(rewardId, live.snapshot) <= 0) return false
+        return sessions.buy(rewardId, minutes)
+    }
+
+    suspend fun buyFromWatch(id: String, rewardId: String, minutes: Int, at: Instant): Boolean {
+        val live = economy.live.value ?: return false
+        if (live.economy.buyable(rewardId, live.snapshot) <= 0) return false
+        return sessions.buy(rewardId, minutes, id, at)
+    }
 
     /**
      * A start from the watch, with the watch's own session id and start time.
@@ -47,4 +79,8 @@ class SessionController @Inject constructor(
     }
 
     suspend fun stopFromWatch(at: Instant) = sessions.stopRunningAt(at)
+
+    private companion object {
+        const val KEY_LOCAL_REWARD = "localRewardSessionId"
+    }
 }

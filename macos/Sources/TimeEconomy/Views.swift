@@ -59,12 +59,18 @@ struct MenuContent: View {
 
                 SectionLabel("Spend")
                 // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
+                // Time is bought upfront. Browsing is used automatically while a blocked site is in front;
+                // other rewards (e.g. Reading) can't be seen on the Mac, so they keep a play button.
                 ForEach(model.config.rewards.filter { !$0.archived && $0.domains.isEmpty }) { r in
-                    let grant = economy.eligibleGrants(r.id).reduce(Millis(0)) { $0 + economy.grantRemaining($1.id, snap) }
-                    let spendable = economy.spendable(r.id, snap)
-                    Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name,
-                        subtitle: grant > 0 ? "\(formatMinutes(grant)) free today" : spendable > 0 ? "Up to \(formatMinutes(spendable))" : "Locked",
-                        rate: r.cost.milliPerMinute, earning: false, enabled: spendable > 0) { model.startReward(r.id) }
+                    let left = model.timeLeft(r.id)
+                    let options = model.buyOptions(r.id)
+                    let isBrowsing = r.id == browsingRewardId
+                    let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? ", used on blocked sites" : "")
+                        : options.isEmpty ? "Locked" : "Buy time to unlock"
+                    Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
+                        rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
+                        showPlay: !isBrowsing, buyOptions: options, cost: r.cost,
+                        onBuy: { model.buy(r.id, minutes: $0) }) { model.startReward(r.id) }
                 }
 
                 Divider().padding(.top, 2)
@@ -100,6 +106,11 @@ private struct Row: View {
     let rate: Int
     let earning: Bool
     let enabled: Bool
+    var showPlay = true
+    /// Minutes that can be bought now (spend rows only).
+    var buyOptions: [Int] = []
+    var cost: PointRate = .one
+    var onBuy: ((Int) -> Void)? = nil
     let start: () -> Void
 
     var body: some View {
@@ -111,15 +122,32 @@ private struct Row: View {
             }
             Spacer()
             RateChip(rate: rate, earning: earning)
-            Button(action: start) {
-                Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(.white)
-                    .frame(width: 24, height: 24).background(Circle().fill(enabled ? tint : Color.secondary.opacity(0.4)))
+            if let onBuy, !buyOptions.isEmpty {
+                Menu {
+                    ForEach(buyOptions, id: \.self) { m in
+                        Button("\(m) min · \(formatPoints(cost.points(for: Millis(m) * 60_000)))") { onBuy(m) }
+                    }
+                } label: {
+                    Text("Buy").font(.caption.weight(.semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(tint.opacity(0.15)))
+                .accessibilityLabel("Buy \(title) time")
             }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-            .accessibilityLabel("Start \(title)")
+            if showPlay {
+                Button(action: start) {
+                    Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(.white)
+                        .frame(width: 24, height: 24).background(Circle().fill(enabled ? tint : Color.secondary.opacity(0.4)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .accessibilityLabel("Start \(title)")
+            }
         }
-        .opacity(enabled ? 1 : 0.55)
+        .opacity(enabled || !buyOptions.isEmpty ? 1 : 0.55)
     }
 }
 
@@ -215,15 +243,20 @@ struct HistoryView: View {
                 Section("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))") {
                     ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
                         let isActivity = s.session.kind == .ACTIVITY
-                        let name = isActivity ? model.config.activity(s.session.targetId)?.name : model.config.reward(s.session.targetId)?.name
+                        let isPurchase = s.session.kind == .PURCHASE
+                        let rewardName = model.config.reward(s.session.targetId)?.name
+                        let name = isActivity ? model.config.activity(s.session.targetId)?.name
+                            : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(name ?? "Deleted")
-                                Text("\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))")
+                                Text(isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
+                                     : "\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(isActivity ? "+\(formatPoints(s.earnedPoints))" : "-\(formatPoints(s.spentPoints))").monospacedDigit()
+                            Text(isActivity ? "+\(formatPoints(s.earnedPoints))"
+                                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
                         }
                     }
                 }

@@ -43,7 +43,12 @@ public final class Store: ObservableObject {
         return dir.appendingPathComponent("data.json")
     }
 
-    public var economy: Economy { Economy(config: data.config) }
+    /// Rewards are always prepaid on the Mac too (rule 15): minutes are bought, then used.
+    public var economy: Economy {
+        var config = data.config
+        config.rules.prepaid = true
+        return Economy(config: config)
+    }
 
     public func snapshot(now: Millis = .now()) -> Snapshot { economy.snapshot(data.sessions, now: now) }
 
@@ -79,6 +84,19 @@ public final class Store: ObservableObject {
             d.unsyncedSessionIds.insert(session.id)
         }
         return session
+    }
+
+    /// Buys minutes of a reward with points. The core caps it at what's allowed at that moment.
+    @discardableResult
+    public func buy(_ rewardId: String, minutes: Int, now: Millis = .now()) -> Bool {
+        guard minutes > 0, economy.buyable(rewardId, snapshot(now: now)) > 0 else { return false }
+        let session = Session(id: UUID().uuidString.lowercased(), kind: .PURCHASE, targetId: rewardId,
+                              start: now, end: now, minutes: minutes)
+        update { d in
+            d.sessions.append(session)
+            d.unsyncedSessionIds.insert(session.id)
+        }
+        return true
     }
 
     public func stopRunning(at time: Millis = .now()) {

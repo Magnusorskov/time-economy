@@ -28,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>Time Economy reads the address of your browser's open tab, so Browsing time is only used while a blocked site is in front.</string>
 </dict>
 </plist>
 PLIST

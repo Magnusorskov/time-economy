@@ -135,12 +135,18 @@ public struct Rules: Codable, Hashable, Sendable {
     public var productiveMinutesPerDay = 0
     /// Points expire each Monday 00:00.
     public var weeklyReset = false
+    /// Prepaid rewards (rule 15): time is bought upfront and reward sessions only use bought time.
+    /// Not stored or synced: the apps always turn it on.
+    public var prepaid = false
 
     public init(workMinutesPerDay: Int = 0, workMinutesPerWeek: Int = 0, workDays: Set<Int> = Set(1...5),
-                productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false) {
+                productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false, prepaid: Bool = false) {
         self.workMinutesPerDay = workMinutesPerDay; self.workMinutesPerWeek = workMinutesPerWeek
         self.workDays = workDays; self.productiveMinutesPerDay = productiveMinutesPerDay; self.weeklyReset = weeklyReset
+        self.prepaid = prepaid
     }
+
+    private enum CodingKeys: String, CodingKey { case workMinutesPerDay, workMinutesPerWeek, workDays, productiveMinutesPerDay, weeklyReset }
 }
 
 public struct Config: Codable, Hashable, Sendable {
@@ -172,7 +178,11 @@ public struct Config: Codable, Hashable, Sendable {
     public func reward(_ id: String) -> Reward? { rewards.first { $0.id == id } }
 }
 
-public enum SessionKind: String, Codable, Sendable { case ACTIVITY, REWARD }
+public enum SessionKind: String, Codable, Sendable {
+    case ACTIVITY, REWARD
+    /// Buying `minutes` of a reward with points. Instant: end equals start.
+    case PURCHASE
+}
 
 public struct Session: Codable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -180,9 +190,23 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
     public var targetId: String
     public var start: Millis
     public var end: Millis?
+    /// Minutes bought, for purchases.
+    public var minutes: Int = 0
 
-    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil) {
-        self.id = id; self.kind = kind; self.targetId = targetId; self.start = start; self.end = end
+    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil, minutes: Int = 0) {
+        self.id = id; self.kind = kind; self.targetId = targetId; self.start = start; self.end = end; self.minutes = minutes
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, kind, targetId, start, end, minutes }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(SessionKind.self, forKey: .kind)
+        targetId = try c.decode(String.self, forKey: .targetId)
+        start = try c.decode(Millis.self, forKey: .start)
+        end = try c.decodeIfPresent(Millis.self, forKey: .end)
+        minutes = try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0
     }
 }
 

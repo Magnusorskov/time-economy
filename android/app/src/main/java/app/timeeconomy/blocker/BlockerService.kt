@@ -14,6 +14,12 @@ import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatRate
+import app.timeeconomy.core.RewardMatcher
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import app.timeeconomy.service.SessionController
 import dagger.hilt.android.AndroidEntryPoint
 import java.time.Instant
@@ -56,6 +62,16 @@ class BlockerService : AccessibilityService() {
             combine(economyRepository.live.filterNotNull(), protectionRepository.protection) { _, _ -> }
                 .collect { evaluate() }
         }
+        // Bought time only ticks while the reward is on screen, so a screen turning off pauses it.
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    }
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            foreground = null
+            val active = economyRepository.live.value?.snapshot?.active ?: return
+            if (active.session.kind == SessionKind.REWARD) scope.launch { sessionController.stopReward(active.session.targetId) }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -79,6 +95,7 @@ class BlockerService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenOff) }
         if (::overlay.isInitialized) overlay.hide()
         scope.cancel()
         super.onDestroy()
@@ -100,6 +117,7 @@ class BlockerService : AccessibilityService() {
         if (!::overlay.isInitialized) return
         val live = economyRepository.live.value ?: return
         val fg = foreground
+        if (meter(live, fg)) return
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
         if (block == null) {
             if (overlay.isShowing) overlay.hide()
@@ -149,6 +167,13 @@ class BlockerService : AccessibilityService() {
                         "You don't have enough points for $name. Earn some to unlock it.",
                         earnLabel = earnLabel,
                     )
+                    is Gate.NeedsPurchase -> LockOverlayState(
+                        LockOverlayState.Kind.BUY, "$name is locked",
+                        (if (block.reward.id == BROWSING_REWARD_ID) "Buy Browsing time to unlock all blocked websites." else "Buy time to use $name.") +
+                            " It only counts down while it's open.",
+                        earnLabel = earnLabel,
+                        buyOptions = buyOptions(gate.buyableMillis, block.reward.cost.milliPerMinute),
+                    )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
                         (if (block.reward.id == BROWSING_REWARD_ID) "Start Browsing to unlock all blocked websites." else "Start a session to use $name.") +
@@ -174,6 +199,11 @@ class BlockerService : AccessibilityService() {
                 val id = lockedRewardId ?: return
                 scope.launch { if (sessionController.startReward(id)) overlay.hide() }
             }
+            is LockOverlayAction.Buy -> {
+                val id = lockedRewardId ?: return
+                // Once bought, the next evaluation sees the time and starts metering.
+                scope.launch { sessionController.buy(id, action.minutes) }
+            }
             LockOverlayAction.Close -> leave()
         }
     }
@@ -183,6 +213,45 @@ class BlockerService : AccessibilityService() {
         foreground = null
         overlay.hide()
         performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    /**
+     * Prepaid metering: starts a reward session while its app (or, for Browsing, a blocked site)
+     * is in front and there is time for it, and stops it when something else comes to the front.
+     * Returns true when it just started a session, so the lock isn't flashed meanwhile.
+     */
+    private fun meter(live: EconomyRepository.Live, fg: Foreground?): Boolean {
+        val economy = live.economy
+        val snap = live.snapshot
+        if (!economy.config.rules.prepaid || protectionRepository.protection.value.emergencyUnlocked) return false
+        val target = fg?.let { rewardInFront(economy.config, it) }
+        val active = snap.active?.takeIf { it.session.kind == SessionKind.REWARD && !it.expired(snap.now) }
+        // In a browser whose address bar can't be read right now, keep things as they are.
+        val unknown = fg != null && fg.packageName in BROWSER_URL_IDS && fg.url == null
+        if (active != null && !unknown && active.session.targetId != target) {
+            scope.launch { sessionController.stopReward(active.session.targetId) }
+        }
+        if (target == null || active?.session?.targetId == target) return false
+        if (economy.spendable(target, snap) <= 0) return false
+        if (overlay.isShowing) overlay.hide()
+        scope.launch { sessionController.startReward(target) }
+        return true
+    }
+
+    /** The reward whose time is used by what's in front: an app's reward, or Browsing for a blocked site. */
+    private fun rewardInFront(config: app.timeeconomy.core.Config, fg: Foreground): String? {
+        val matcher = RewardMatcher(config.rewards)
+        matcher.forPackage(fg.packageName)?.let { return it.id }
+        val site = fg.url?.let { matcher.forUrl(it) } ?: return null
+        if (!site.hardBlock) return null
+        return config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }?.id ?: site.id
+    }
+
+    /** 15, 30 and 60 minutes, as far as they're allowed now, or the most that is. */
+    private fun buyOptions(buyableMillis: Long, milliPerMinute: Int): List<LockOverlayState.BuyOption> {
+        val max = (buyableMillis / 60_000).toInt()
+        val minutes = listOf(15, 30, 60).filter { it <= max }.ifEmpty { listOf(max) }.filter { it > 0 }
+        return minutes.map { m -> LockOverlayState.BuyOption(m, "${m} min · ${formatRate(m * milliPerMinute)} pts") }
     }
 
     private fun time(instant: Instant, live: EconomyRepository.Live): String =

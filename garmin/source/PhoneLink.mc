@@ -29,6 +29,11 @@ module PhoneLink {
         Snapshot.setActive({"kind" => kind, "name" => name, "start" => at, "stop" => null});
     }
 
+    // Buys reward time on the phone. It only counts down while the reward is open there.
+    function buy(targetId as String, minutes as Number) as Void {
+        enqueue({"t" => "buy", "id" => newId(), "target" => targetId, "minutes" => minutes, "at" => Snapshot.now()});
+    }
+
     function stopSession() as Void {
         enqueue({"t" => "stop", "at" => Snapshot.now()});
         Snapshot.setActive(null);

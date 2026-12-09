@@ -103,6 +103,8 @@ data class SessionEntity(
     val endMillis: Long?,
     /** Set when the server has this version of the row; null means it still needs pushing. */
     val syncedAt: Long? = null,
+    /** Minutes bought, for PURCHASE rows. */
+    @ColumnInfo(defaultValue = "0") val minutes: Int = 0,
 )
 
 class Converters {
@@ -262,7 +264,7 @@ interface SessionDao {
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
         SessionEntity::class, RulesEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -289,6 +291,13 @@ abstract class AppDatabase : RoomDatabase() {
          * rules table. Existing rewards cost 3 pt/min and activities are converted so every
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
+        /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
