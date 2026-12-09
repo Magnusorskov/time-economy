@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.common
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +96,7 @@ fun IconBadge(icon: ImageVector, tint: Color, size: Dp = 40.dp) {
 }
 
 /** One row inside an [AppCard]: badge, title, subtitle and an optional trailing element. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun CardRow(
     title: String,
@@ -103,18 +105,26 @@ fun CardRow(
     tint: Color = MaterialTheme.colorScheme.primary,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    /** Show this installed app's own icon instead of [icon]. */
+    appPackage: String? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
+    val appIcon = rememberAppIcon(appPackage)
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(enabled = enabled, onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                } else Modifier,
+            )
             .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (icon != null) IconBadge(icon, tint)
+        if (appIcon != null) AppIcon(appIcon) else if (icon != null) IconBadge(icon, tint)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {

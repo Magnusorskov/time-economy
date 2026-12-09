@@ -35,6 +35,9 @@ fun formatRate(milliPerMinute: Int): String =
     java.math.BigDecimal(milliPerMinute).movePointLeft(3).stripTrailingZeros().toPlainString()
 
 /** "1.5" or "1,5" -> 1500. Null when it isn't a number from 0 to 100 with at most 3 decimals. */
+/** "3" -> 3000. Whole points per minute from 1 to 100 (rule 17), or null. */
+fun parseWholeRate(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..100 }?.let { it * 1000 }
+
 fun parseRate(text: String): Int? {
     val value = text.trim().replace(',', '.').toBigDecimalOrNull() ?: return null
     if (value.signum() < 0 || value > java.math.BigDecimal(100) || value.stripTrailingZeros().scale() > 3) return null

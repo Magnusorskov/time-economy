@@ -129,6 +129,13 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
 
+    /** Saves [activities] in this order (long-press move up/down). */
+    suspend fun reorderActivities(activities: List<Activity>) =
+        activities.forEachIndexed { i, a -> if (a.style.position != i) save(a.copy(style = a.style.copy(position = i))) }
+
+    suspend fun reorderRewards(rewards: List<Reward>) =
+        rewards.forEachIndexed { i, r -> if (r.style.position != i) save(r.copy(style = r.style.copy(position = i))) }
+
     /** Websites belong only to Browsing; moves any left on other rewards (older setups or synced in). */
     suspend fun moveSitesToBrowsing() = config.first().sitesMovedToBrowsing().forEach { save(it) }
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())

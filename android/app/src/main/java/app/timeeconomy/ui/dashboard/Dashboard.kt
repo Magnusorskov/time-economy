@@ -1,5 +1,9 @@
 package app.timeeconomy.ui.dashboard
 
+import app.timeeconomy.ui.common.tintFor
+import app.timeeconomy.ui.common.iconFor
+import app.timeeconomy.ui.common.rememberAppIcon
+import app.timeeconomy.ui.common.AppIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -324,8 +328,8 @@ fun DashboardScreenContent(
                         detail = if (running) "Running" else if (a.work) "Work" else "Productive",
                         rate = a.earn.milliPerMinute,
                         earning = true,
-                        icon = iconForName(a.name, isReward = false, work = a.work),
-                        tint = colors.earn,
+                        icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                        tint = tintFor(a.style, colors.earn),
                         enabled = !running,
                         onClick = { onEvent(DashboardEvent.AskStart(a.id)) },
                     )
@@ -348,8 +352,9 @@ fun DashboardScreenContent(
                         detail = rewardDetail(r, data),
                         rate = r.reward.cost.milliPerMinute,
                         earning = false,
-                        icon = iconForName(r.reward.name, isReward = true),
-                        tint = colors.spend,
+                        icon = iconFor(r.reward.style, r.reward.name, isReward = true),
+                        tint = tintFor(r.reward.style, colors.spend),
+                        appPackage = r.reward.packages.sorted().firstOrNull()?.takeIf { r.reward.style.icon == null },
                         enabled = r.canStart || r.canBuy,
                         onClick = { onEvent(DashboardEvent.OpenBuy(r.reward.id)) },
                         badge = (r.creditMillis + r.grantMillis).takeIf { it > 0 }?.let { formatMinutes(it) },
@@ -424,7 +429,10 @@ private fun Tile(
     onClick: () -> Unit,
     /** Big time-left label, e.g. "25m", shown in place of the rate. */
     badge: String? = null,
+    /** Show this installed app's own icon instead of [icon]. */
+    appPackage: String? = null,
 ) {
+    val appIcon = rememberAppIcon(appPackage)
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -434,7 +442,7 @@ private fun Tile(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                IconBadge(icon, tint)
+                if (appIcon != null) AppIcon(appIcon) else IconBadge(icon, tint)
                 Spacer(Modifier.weight(1f))
                 RateChip(rate, earning)
             }
