@@ -45,7 +45,7 @@ struct MenuBarLabel: View {
         } else if snapshot.blackout != nil {
             item("moon.zzz", "Sleep")
         } else {
-            item("hourglass", formatPoints(snapshot.points))
+            item(coinSymbol, formatPoints(snapshot.points).replacingOccurrences(of: " pts", with: ""))
         }
     }
 }

@@ -245,13 +245,21 @@ private struct RewardEditor: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
     @State private var cost = "1"
-    @State private var domains = ""
+    @State private var sites: [String] = []
+    @State private var newSite = ""
     @State private var hardBlock = true
 
     private var isBrowsing: Bool { original?.id == browsingRewardId }
 
-    private var domainSet: Set<String> {
-        Set(domains.split(whereSeparator: { ",\n ".contains($0) }).compactMap { DomainMatcher.host(of: String($0)) })
+    /// What's typed in the add field as a website ("old.reddit.com", "https://x.com/home" -> "x.com").
+    private var newHost: String? {
+        DomainMatcher.host(of: newSite.trimmingCharacters(in: .whitespaces)).flatMap { $0.contains(".") ? $0 : nil }
+    }
+
+    private func addSite() {
+        guard let h = newHost else { return }
+        if !sites.contains(h) { sites.append(h); sites.sort() }
+        newSite = ""
     }
 
     var body: some View {
@@ -261,8 +269,27 @@ private struct RewardEditor: View {
             TextField("Name", text: $name)
             TextField("Costs points per minute (whole number)", text: $cost)
             if isBrowsing {
-                TextField("Blocked websites (comma separated)", text: $domains, axis: .vertical)
-                Text("Browsing time unlocks all of them").font(.caption).foregroundStyle(.secondary)
+                Section {
+                    ForEach(sites, id: \.self) { site in
+                        HStack {
+                            Text(site)
+                            Spacer()
+                            Button { sites.removeAll { $0 == site } } label: { Image(systemName: "minus.circle.fill") }
+                                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                                .help("Stop blocking \(site)")
+                        }
+                    }
+                    HStack {
+                        TextField("Add a website, e.g. old.reddit.com", text: $newSite)
+                            .onSubmit(addSite)
+                        Button("Add", action: addSite).disabled(newHost == nil)
+                    }
+                } header: {
+                    Text("Blocked websites")
+                } footer: {
+                    Text("Browsing time unlocks all of them. A site also blocks its subdomains in Chrome and Safari.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Toggle("Hard block", isOn: $hardBlock)
             }
@@ -273,7 +300,7 @@ private struct RewardEditor: View {
         }
         .onAppear {
             guard let r = original else { return }
-            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); domains = r.domains.sorted().joined(separator: ", ")
+            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); sites = r.domains.sorted()
             hardBlock = r.hardBlock
         }
     }
@@ -283,7 +310,8 @@ private struct RewardEditor: View {
         var r = original ?? Reward(id: UUID().uuidString.lowercased(), name: "", cost: price,
                                    style: Style(position: model.config.rewards.count))
         r.name = name.trimmingCharacters(in: .whitespaces); r.cost = price
-        r.domains = isBrowsing ? domainSet : []
+        if isBrowsing { addSite() } // a site typed but not added yet still counts
+        r.domains = isBrowsing ? Set(sites) : []
         r.hardBlock = hardBlock || isBrowsing
         model.store.save(reward: r)
         model.configChanged()
@@ -385,6 +413,11 @@ private struct RulesEditor: View {
     @State private var thisWeekIsB = false
     @State private var productive = ""
     @State private var weeklyReset = false
+    @State private var breakLength = ""
+    /// Each rule's switch; off saves it as 0 and hides its fields.
+    @State private var workOn = true
+    @State private var productiveOn = true
+    @State private var breakOn = true
 
     private var thisMonday: Day { model.economy.mondayOf(model.economy.dayOf(.now())) }
 
@@ -398,15 +431,32 @@ private struct RulesEditor: View {
     }
 
     private var parsed: Rules? {
-        guard let a = byDay(weekA), let p = Int(productive), p >= 0 else { return nil }
-        guard alternating else { return Rules(workMinutes: a, productiveMinutesPerDay: p, weeklyReset: weeklyReset) }
+        // Start from the saved rules so settings not edited here (prepaid, ...) are kept.
+        var rules = saved
+        rules.weeklyReset = weeklyReset
+        if productiveOn {
+            guard let p = Int(productive), (1...1440).contains(p) else { return nil }
+            rules.productiveMinutesPerDay = p
+        } else { rules.productiveMinutesPerDay = 0 }
+        if breakOn && workOn {
+            guard let b = Int(breakLength), (1...240).contains(b) else { return nil }
+            rules.breakMinutes = b
+        } else { rules.breakMinutes = 0 }
+        guard workOn else {
+            rules.workMinutes = [:]; rules.workMinutesB = [:]; rules.weekAMonday = nil
+            return rules
+        }
+        guard let a = byDay(weekA) else { return nil }
+        rules.workMinutes = a
+        guard alternating else { rules.weekAMonday = nil; return rules }
         guard let b = byDay(weekB) else { return nil }
         // Keep the saved anchor if it already gives this week the chosen letter.
-        let anchor: Day = {
+        rules.weekAMonday = {
             if let old = saved.weekAMonday, model.economy.isWeekB(thisMonday) == thisWeekIsB { return old }
             return thisWeekIsB ? model.economy.addingDays(thisMonday, 7) : thisMonday
         }()
-        return Rules(workMinutes: a, weekAMonday: anchor, workMinutesB: b, productiveMinutesPerDay: p, weeklyReset: weeklyReset)
+        rules.workMinutesB = b
+        return rules
     }
 
     private func total(_ texts: [String]) -> String {
@@ -414,6 +464,32 @@ private struct RulesEditor: View {
     }
 
     var body: some View {
+        Group {
+            Toggle("Work hours", isOn: $workOn).font(.headline)
+                .onChange(of: workOn) {
+                    // Switching Work on with no hours typed starts from 7:30 Monday to Friday.
+                    if workOn, weekA.allSatisfy({ (parseHours($0) ?? 0) == 0 }) {
+                        weekA = (0..<7).map { $0 < 5 ? formatHours(450) : "" }
+                        weekB = weekA
+                    }
+                }
+            if workOn { workFields }
+            Toggle("Productive time", isOn: $productiveOn).font(.headline)
+            if productiveOn { TextField("Minutes per day", text: $productive) }
+            Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
+            HStack {
+                Spacer()
+                Button("Save rules") {
+                    if let r = parsed { model.store.save(rules: r); model.configChanged() }
+                }
+                .disabled(parsed == nil || parsed == saved)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: saved) { load() }
+    }
+
+    @ViewBuilder private var workFields: some View {
         Group {
             Toggle("Alternating weeks (A/B)", isOn: $alternating)
             if alternating {
@@ -442,18 +518,9 @@ private struct RulesEditor: View {
                     if alternating { Text(total(weekB)).font(.callout.weight(.semibold)) }
                 }
             }
-            TextField("Productive minutes per day", text: $productive)
-            Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
-            HStack {
-                Spacer()
-                Button("Save rules") {
-                    if let r = parsed { model.store.save(rules: r); model.configChanged() }
-                }
-                .disabled(parsed == nil || parsed == saved)
-            }
+            Toggle("Work break", isOn: $breakOn)
+            if breakOn { TextField("Break length (minutes)", text: $breakLength) }
         }
-        .onAppear(perform: load)
-        .onChange(of: saved) { load() }
     }
 
     private func load() {
@@ -461,7 +528,12 @@ private struct RulesEditor: View {
         weekB = (1...7).map { formatHours(saved.workMinutesB[$0] ?? 0) }
         alternating = saved.weekAMonday != nil
         thisWeekIsB = saved.weekAMonday != nil && model.economy.isWeekB(thisMonday)
-        productive = String(saved.productiveMinutesPerDay); weeklyReset = saved.weeklyReset
+        weeklyReset = saved.weeklyReset
+        workOn = saved.workMinutesInWeek(weekB: false) + saved.workMinutesInWeek(weekB: true) > 0
+        productiveOn = saved.productiveMinutesPerDay > 0
+        productive = String(saved.productiveMinutesPerDay > 0 ? saved.productiveMinutesPerDay : 30)
+        breakOn = saved.breakMinutes > 0
+        breakLength = String(saved.breakMinutes > 0 ? saved.breakMinutes : 30)
     }
 }
 

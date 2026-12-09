@@ -1,5 +1,6 @@
 package app.timeeconomy.data.sync
 
+import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.ConfigRepository
 import android.content.Context
 import android.util.Log
@@ -136,7 +137,8 @@ class SyncManager @Inject constructor(
             rules.forEach { configDao.markRulesClean(it.id, it.updatedAt) }
         }
 
-        val sessions = sessionDao.unsynced()
+        // Test points from the developer tool never leave the device.
+        val sessions = sessionDao.unsynced().filter { it.kind != SessionKind.BONUS.name }
         api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
         val now = System.currentTimeMillis()
         sessions.forEach { sessionDao.markSynced(it.id, it.endMillis, now) }

@@ -238,7 +238,7 @@ fun Pill(text: String, color: Color, icon: ImageVector? = null) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+        CoinText(text, style = MaterialTheme.typography.labelMedium, color = color)
     }
 }
 
@@ -290,9 +290,7 @@ fun RateChip(milliPerMinute: Int, earning: Boolean, modifier: Modifier = Modifie
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // A small coin: a filled disc with a thin inner ring.
-        Box(Modifier.size(14.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(8.dp).border(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), CircleShape))
-        }
+        Coin(color, Modifier.size(14.dp))
         Text(
             (if (earning) "+" else "") + value,
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),

@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.history
 
+import app.timeeconomy.ui.common.CoinText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,7 +96,7 @@ data class HistoryScreenState(
     ) {
         val isRefund: Boolean get() = kind == SessionKind.PURCHASE && purchasedMillis < 0
         /** Points came in: earning, or unused bought time refunded at sleep. */
-        val isEarning: Boolean get() = kind == SessionKind.ACTIVITY || isRefund
+        val isEarning: Boolean get() = kind == SessionKind.ACTIVITY || kind == SessionKind.BONUS || isRefund
     }
 }
 
@@ -104,7 +105,7 @@ enum class HistoryFilter(val label: String) {
 
     fun keeps(e: HistoryScreenState.Entry): Boolean = when (this) {
         ALL -> true
-        EARNED -> e.kind == SessionKind.ACTIVITY
+        EARNED -> e.isEarning
         BOUGHT -> e.kind == SessionKind.PURCHASE
         USED -> e.kind == SessionKind.REWARD
     }
@@ -164,15 +165,16 @@ class HistoryViewModel @Inject constructor(
                         spentPoints = list.sumOf { it.spentPoints },
                         entries = list.sortedByDescending { it.session.start }.map { s ->
                             val isActivity = s.session.kind == SessionKind.ACTIVITY
+                            val isBonus = s.session.kind == SessionKind.BONUS
                             HistoryScreenState.Entry(
                                 id = s.session.id,
-                                name = (if (isActivity) e.config.activity(s.session.targetId)?.name else e.config.reward(s.session.targetId)?.name)
+                                name = (if (isBonus) "Test points" else if (isActivity) e.config.activity(s.session.targetId)?.name else e.config.reward(s.session.targetId)?.name)
                                     ?: "Deleted",
                                 kind = s.session.kind,
                                 start = s.session.start.atZone(zone).toLocalTime(),
                                 end = s.effectiveEnd.atZone(zone).toLocalTime(),
                                 durationMillis = s.durationMillis,
-                                amountPoints = if (isActivity || s.purchasedMillis < 0) s.earnedPoints else s.spentPoints,
+                                amountPoints = if (isActivity || isBonus || s.purchasedMillis < 0) s.earnedPoints else s.spentPoints,
                                 purchasedMillis = s.purchasedMillis,
                                 note = when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
@@ -251,7 +253,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 val isPurchase = entry.kind == SessionKind.PURCHASE
                                 // Unused bought time handed back when sleep started.
                                 val isRefund = isPurchase && entry.purchasedMillis < 0
-                                val tint = if (isActivity || isRefund) colors.earn else colors.spend
+                                val isBonus = entry.kind == SessionKind.BONUS
+                                val tint = if (isActivity || isRefund || isBonus) colors.earn else colors.spend
                                 CardRow(
                                     title = when {
                                         isRefund -> "Refund ${entry.name}"
@@ -260,6 +263,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     },
                                     subtitle = if (isRefund) {
                                         "${entry.start.format(TIME)} · ${formatMinutes(-entry.purchasedMillis)} unused at sleep"
+                                    } else if (isBonus) {
+                                        "${entry.start.format(TIME)} · developer tool"
                                     } else if (isPurchase) {
                                         "${entry.start.format(TIME)} · ${formatMinutes(entry.purchasedMillis)}"
                                     } else {
@@ -277,10 +282,10 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     val amount = when {
                                         entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L -> "0"
-                                        isActivity || isRefund -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
-                                        else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                        isActivity || isRefund || isBonus -> "+" + formatPoints(entry.amountPoints)
+                                        else -> "-" + formatPoints(entry.amountPoints)
                                     }
-                                    Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)
+                                    CoinText(amount, style = MaterialTheme.typography.titleMedium, color = tint)
                                 }
                             }
                         }

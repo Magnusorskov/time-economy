@@ -69,11 +69,11 @@ final class AppModel: ObservableObject {
         afterChange()
     }
 
-    /// 15, 30 and 60 minutes, as far as they're allowed now, or the most that is.
+    /// 5, 10, 15, 30 and 60 minutes as far as they're allowed now, plus the most that is.
     func buyOptions(_ rewardId: String) -> [Int] {
         let max = Int(economy.buyable(rewardId, snapshot) / 60_000)
-        let options = [15, 30, 60].filter { $0 <= max }
-        return options.isEmpty ? (max > 0 ? [max] : []) : options
+        guard max > 0 else { return [] }
+        return [1, 5, 10, 15, 30, 60].filter { $0 < max } + [max]
     }
 
     /// Bought minutes plus free grant time left today.
@@ -124,6 +124,7 @@ final class AppModel: ObservableObject {
         trackUsage(front, now)
         logBlocked(front)
         meter(front, now)
+        updateBlockedPanel(front)
     }
 
     /// App (and website) in front since when, for APP_USAGE events.
@@ -166,6 +167,44 @@ final class AppModel: ObservableObject {
         case .open: reason = "OPEN"
         }
         store.log(AppEvent(type: AppEvent.Kind.blocked, subject: host, detail: ["kind": reason, "app": id]))
+    }
+
+    private let blockedPanel = BlockedPanel()
+
+    /// While a blocked site is in front and can't open now, say so (instead of "no internet").
+    private func updateBlockedPanel(_ front: SiteMeter.Front) {
+        guard case .browser(_, let url?) = front, let host = DomainMatcher.host(of: url),
+              blockedDomains.contains(where: { DomainMatcher.matches(host: host, domain: $0) }) else {
+            blockedPanel.hide()
+            return
+        }
+        let cost = config.reward(browsingRewardId)?.cost ?? .one
+        let info: BlockedInfo
+        switch economy.gate(browsingRewardId, snapshot) {
+        case .open, .noSession:
+            // Browsing time is there: the meter is opening the site now.
+            blockedPanel.hide()
+            return
+        case .blackout(let endsAt):
+            info = BlockedInfo(host: host, title: "Sleep time", message: "Sites open again at \(formatTime(endsAt)).", buyOptions: [], cost: cost)
+        case .focusCapReached:
+            info = BlockedInfo(host: host, title: "Break limit reached", message: "You've used all the time this break allows.", buyOptions: [], cost: cost)
+        case .locked:
+            info = BlockedInfo(host: host, title: "Locked for now", message: "Do today's work first, or start your break.", buyOptions: [], cost: cost)
+        case .zeroBalance:
+            info = BlockedInfo(host: host, title: "Out of points", message: "You have \(formatPoints(snapshot.points)). Start an activity from the menu bar to earn more.", buyOptions: [], cost: cost)
+        case .needsPurchase:
+            info = BlockedInfo(host: host, title: "Buy Browsing time", message: "You have \(formatPoints(snapshot.points)).", buyOptions: buyOptions(browsingRewardId), cost: cost)
+        }
+        blockedPanel.show(info, onBuy: { [weak self] minutes in
+            self?.buy(browsingRewardId, minutes: minutes)
+            self?.blockedPanel.hide()
+            // Give the helper a moment to unblock, then load the page again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { SiteMeter.reloadFrontTab() }
+        }, onClose: { [weak self] in
+            SiteMeter.leaveFrontTab()
+            self?.blockedPanel.hide()
+        })
     }
 
     private func meter(_ front: SiteMeter.Front, _ now: Millis) {

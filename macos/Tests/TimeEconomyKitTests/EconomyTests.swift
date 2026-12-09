@@ -162,9 +162,9 @@ final class WebBlockerTests: XCTestCase {
         let earn = Session(id: "a", kind: .ACTIVITY, targetId: "c", start: now - 3_600_000, end: now - 1_800_000)
         let ytSession = Session(id: "r", kind: .REWARD, targetId: "yt", start: now - 60_000)
         let browse = Session(id: "b", kind: .REWARD, targetId: browsingRewardId, start: now - 60_000)
-        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([earn, ytSession], now: now)), ["youtube.com", "reddit.com"])
+        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([earn, ytSession], now: now)), withSubdomains(["youtube.com", "reddit.com"]))
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([earn, browse], now: now)), [])
-        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([], now: now)), ["youtube.com", "reddit.com"])
+        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([], now: now)), withSubdomains(["youtube.com", "reddit.com"]))
     }
 }
 

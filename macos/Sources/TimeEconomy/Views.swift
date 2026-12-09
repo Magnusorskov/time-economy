@@ -23,7 +23,8 @@ struct MenuContent: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(formatPoints(snap.points).replacingOccurrences(of: " pts", with: ""))
                         .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(theme.earn)
-                    Text("points").font(.headline).foregroundStyle(theme.earn)
+                    Image(systemName: coinSymbol).font(.system(size: 22)).foregroundStyle(theme.earn)
+                        .accessibilityLabel("points")
                 }
                 Text([model.config.rules.weeklyReset ? "Expire Monday 00:00" : nil,
                       snap.blackout.map { "sleep until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
@@ -48,9 +49,11 @@ struct MenuContent: View {
                 }
 
                 SectionLabel("Earn")
-                ForEach(model.config.activities.filter { !$0.archived }) { a in
+                // With no work hours set (the Work rule switched off), Work isn't shown.
+                let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
+                ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
                     Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
-                        subtitle: a.work ? "Work" : "Productive", rate: a.earn.milliPerMinute, earning: true,
+                        subtitle: a.work ? workLeft(snap.unlock) : "Productive", rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
                 }
                 if model.config.activities.isEmpty {
@@ -125,7 +128,7 @@ private struct Row: View {
             if let onBuy, !buyOptions.isEmpty {
                 Menu {
                     ForEach(buyOptions, id: \.self) { m in
-                        Button("\(m) min · \(formatPoints(cost.points(for: Millis(m) * 60_000)))") { onBuy(m) }
+                        Button { onBuy(m) } label: { coinText("\(m) min · \(formatPoints(cost.points(for: Millis(m) * 60_000)))") }
                     }
                 } label: {
                     Text("Buy").font(.caption.weight(.semibold))
@@ -199,7 +202,7 @@ struct ActiveRow: View {
         HStack(spacing: 10) {
             Circle().fill(tint).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
-                Text(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
+                coinText(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
                     .font(.caption).foregroundStyle(.secondary)
                 if let stop = active.mustStopAt {
                     Text("\(formatClock(stop - now)) left").font(.title3.weight(.semibold)).monospacedDigit()
@@ -240,7 +243,7 @@ struct HistoryView: View {
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
-                Section("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))") {
+                Section {
                     ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
                         let isActivity = s.session.kind == .ACTIVITY
                         let isPurchase = s.session.kind == .PURCHASE
@@ -259,10 +262,12 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
+                            coinText(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
                                  : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
                         }
                     }
+                } header: {
+                    coinText("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))")
                 }
             }
         }
@@ -276,6 +281,8 @@ struct AccountView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var newPassword = ""
+    @State private var passwordNote: String?
 
     var body: some View {
         Form {
@@ -288,6 +295,12 @@ struct AccountView: View {
                 HStack {
                     Button("Sync now") { Task { await sync.syncNow() } }.disabled(sync.running)
                     Button("Sign out") { Task { await sync.signOut() } }
+                }
+                Section("Change password") {
+                    SecureField("New password (at least 6 characters)", text: $newPassword)
+                    if let passwordNote { Text(passwordNote).foregroundStyle(.secondary) }
+                    Button("Set new password") { changePassword() }
+                        .disabled(busy || newPassword.count < 6)
                 }
             } else {
                 Text("Use the same account as on your phone.")
@@ -302,6 +315,22 @@ struct AccountView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func changePassword() {
+        busy = true
+        passwordNote = nil
+        let password = newPassword
+        Task {
+            do {
+                try await sync.changePassword(password)
+                newPassword = ""
+                passwordNote = "Password changed. Use it to sign in on your phone."
+            } catch {
+                passwordNote = "Couldn't change it: \(error.localizedDescription)"
+            }
+            busy = false
+        }
     }
 
     private func submit(create: Bool) {
@@ -341,4 +370,11 @@ struct BlockingView: View {
         }
         .formStyle(.grouped)
     }
+}
+
+/// Subtitle for the Work row: what's left of today's hours (the name already says Work).
+func workLeft(_ u: UnlockStatus) -> String {
+    if !u.workDay { return "Day off" }
+    if u.workMet { return "Done today" }
+    return "\(formatMinutes(u.workLeftMillis)) left"
 }

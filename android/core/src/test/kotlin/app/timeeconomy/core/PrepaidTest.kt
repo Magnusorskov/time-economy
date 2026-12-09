@@ -320,4 +320,15 @@ class PrepaidTest {
         assertEquals(10 * MIN, snap.credit(youtube.id))
         assertEquals((45 - 30) * P, snap.points)
     }
+
+    @Test
+    fun `test points from the developer tool add whole points and can be spent`() {
+        val bonus = Session("t", SessionKind.BONUS, "test", at("2026-12-07T10:00"), at("2026-12-07T10:00"), 100)
+        val running = Session("a", SessionKind.ACTIVITY, coding.id, at("2026-12-07T09:00"), null)
+        val snap = e.snapshot(listOf(running, bonus, buy("b", youtube, "2026-12-07T10:01", 10)), at("2026-12-07T10:05"))
+        // A running activity isn't cut short by test points.
+        assertEquals(running.id, snap.active?.session?.id)
+        assertEquals(100 * P + 65 * P - 30 * P, snap.points)
+        assertEquals(10 * MIN, snap.credit(youtube.id))
+    }
 }
