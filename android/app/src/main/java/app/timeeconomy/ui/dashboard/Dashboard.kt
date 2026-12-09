@@ -481,13 +481,6 @@ private fun SectionHeader(title: String, trailing: String?) {
     }
 }
 
-@Composable (T) -> Unit) {
-    Row(ScreenPadding.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items.forEach { Box(Modifier.weight(1f).fillMaxHeight()) { tile(it) } }
-        if (items.size == 1) Spacer(Modifier.weight(1f))
-    }
-}
-
 @Composable
 private fun Tile(
     name: String,
