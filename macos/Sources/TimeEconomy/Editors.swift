@@ -466,6 +466,13 @@ private struct RulesEditor: View {
     var body: some View {
         Group {
             Toggle("Work hours", isOn: $workOn).font(.headline)
+                .onChange(of: workOn) {
+                    // Switching Work on with no hours typed starts from 7:30 Monday to Friday.
+                    if workOn, weekA.allSatisfy({ (parseHours($0) ?? 0) == 0 }) {
+                        weekA = (0..<7).map { $0 < 5 ? formatHours(450) : "" }
+                        weekB = weekA
+                    }
+                }
             if workOn { workFields }
             Toggle("Productive time", isOn: $productiveOn).font(.headline)
             if productiveOn { TextField("Minutes per day", text: $productive) }

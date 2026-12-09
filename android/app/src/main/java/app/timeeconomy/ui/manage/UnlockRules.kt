@@ -95,6 +95,14 @@ data class UnlockRulesForm(
     }
 }
 
+/** Switching Work on with no hours typed starts from 7:30 Monday to Friday, so nothing has to be retyped. */
+fun UnlockRulesForm.withWork(on: Boolean): UnlockRulesForm {
+    if (!on) return copy(workOn = false)
+    val empty = weekA.all { (parseHours(it) ?: 0) == 0 }
+    val seed = List(7) { if (it < 5) formatHours(450) else "" }
+    return copy(workOn = true, weekA = if (empty) seed else weekA, weekB = if (empty) seed else weekB)
+}
+
 fun formatHours(minutes: Int): String = Hours.format(minutes)
 
 fun parseHours(text: String): Int? = Hours.parse(text)
@@ -220,7 +228,7 @@ fun UnlockRulesScreenContent(
             ) {
                 AppCard(ScreenPadding) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RuleHeader(Icons.Default.Work, colors.earn, "Work hours", form.workOn) { change(form.copy(workOn = it)) }
+                        RuleHeader(Icons.Default.Work, colors.earn, "Work hours", form.workOn) { change(form.withWork(it)) }
                         if (form.workOn) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Alternating weeks (A/B)", Modifier.weight(1f))
