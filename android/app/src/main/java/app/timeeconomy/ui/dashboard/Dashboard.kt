@@ -392,7 +392,6 @@ fun DashboardScreenContent(
                     },
                 )
             }
-            val reserveBadge = rewards.any { it.creditMillis + it.grantMillis > 0 }
             itemsIndexed(rewards, key = { _, r -> REW + r.reward.id }) { i, r ->
                 ReorderableItem(reorder, key = REW + r.reward.id) { dragging ->
                     Tile(
@@ -406,7 +405,6 @@ fun DashboardScreenContent(
                         enabled = r.canStart || r.canBuy,
                         onClick = { onEvent(DashboardEvent.OpenBuy(r.reward.id)) },
                         badge = (r.creditMillis + r.grantMillis).takeIf { it > 0 }?.let { formatMinutes(it) },
-                        reserveBadge = reserveBadge,
                         lifted = dragging,
                         modifier = Modifier.tilePadding(i).longPressDraggableHandle(
                             onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
@@ -464,7 +462,7 @@ private fun List<String>.moved(from: String, to: String): List<String> {
 
 /** Tiles sit in two columns; keep the screen margin on the outer side only. */
 private fun Modifier.tilePadding(index: Int) =
-    if (index % 2 == 0) padding(start = 20.dp) else padding(end = 20.dp)
+    if (index % 2 == 0) padding(start = 16.dp) else padding(end = 16.dp)
 
 /** A grid item that spans both columns. */
 private fun LazyGridScope.full(content: @Composable LazyGridItemScope.() -> Unit) =
@@ -495,8 +493,6 @@ private fun Tile(
     badge: String? = null,
     /** Show this installed app's own icon instead of [icon]. */
     appPackage: String? = null,
-    /** Keep the badge line even without a badge, so tiles in a row line up. */
-    reserveBadge: Boolean = false,
     /** Picked up by a long-press drag. */
     lifted: Boolean = false,
     modifier: Modifier = Modifier,
@@ -515,12 +511,14 @@ private fun Tile(
             Row(verticalAlignment = Alignment.Top) {
                 if (appIcon != null) AppIcon(appIcon) else IconBadge(icon, tint)
                 Spacer(Modifier.weight(1f))
-                RateChip(rate, earning)
+                // Time left takes the rate's place, so every tile keeps the same height.
+                if (badge != null) {
+                    Text(badge, style = MaterialTheme.typography.titleLarge, color = tint)
+                } else {
+                    RateChip(rate, earning)
+                }
             }
             Column {
-                if (badge != null || reserveBadge) {
-                    Text(badge ?: " ", style = MaterialTheme.typography.headlineSmall, color = tint)
-                }
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
