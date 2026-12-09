@@ -178,7 +178,8 @@ private fun AppNavigation() {
                     when (intent) {
                         SuggestionsNavIntent.GoBack -> nav.popBackStack()
                         SuggestionsNavIntent.OpenUsageAccess -> {
-                            // Straight to this app's toggle where supported (its screen is exempt from strict mode).
+                            // Straight to this app's toggle where supported (let through strict mode for this visit).
+                            app.timeeconomy.blocker.UsageAccessPass.grant()
                             val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
                             runCatching { context.startActivity(direct) }
                                 .onFailure { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }

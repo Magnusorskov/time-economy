@@ -2,7 +2,10 @@ package app.timeeconomy.blocker
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
+import app.timeeconomy.MainActivity
 import app.timeeconomy.R
 import app.timeeconomy.core.Block
 import app.timeeconomy.core.Enforcer
@@ -109,33 +112,60 @@ class BlockerService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (pkg in ignored) return
+        // Events from this app are its lock overlay, except when one of its own screens opens.
+        if (pkg in ignored && pkg != packageName) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                windowClass = event.className?.toString()
-                foreground = read(pkg)
-                // Settings screens (App info, the accessibility list) often fill in after the window
-                // appears, or come back from recents without a content event: look again shortly.
-                if (pkg in GUARDED_PACKAGES) {
-                    scope.launch {
-                        for (wait in listOf(300L, 1_000L)) {
-                            delay(wait)
-                            if (foreground?.packageName != pkg) return@launch
-                            foreground = read(pkg)
-                            evaluate()
-                        }
-                    }
-                }
+                // The event's package isn't always the app in front: some screens (Settings' App info)
+                // send no event of their own, and the closing launcher's comes last. Use the app window.
+                val app = appInFront()
+                // This app counts when one of its own screens opens, not for its lock overlay.
+                if (pkg == packageName && app != packageName && event.className != MainActivity::class.java.name) return
+                val front = if (pkg == packageName) pkg else app ?: pkg
+                if (front in ignored && front != packageName) return
+                windowClass = if (front == pkg) event.className?.toString() else null
+                setForeground(front)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // Only browsers (the URL changes) and guarded screens need a closer look.
-                if (pkg != foreground?.packageName || (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES)) return
-                foreground = read(pkg)
+                if (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES) return
+                if (pkg != foreground?.packageName) {
+                    // A screen that came to the front without a window event of its own (from recents).
+                    if (appInFront() != pkg) return
+                    windowClass = null
+                    setForeground(pkg)
+                } else {
+                    foreground = read(pkg)
+                }
             }
             else -> return
         }
         trackUsage(foreground)
         evaluate()
+    }
+
+    /** The app on top, ignoring overlays (the lock screen), the keyboard and system bars. */
+    private fun appInFront(): String? = runCatching {
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        (apps.firstOrNull { it.isActive } ?: apps.firstOrNull())?.root?.packageName?.toString()
+    }.getOrNull()
+
+    private fun setForeground(pkg: String) {
+        if (pkg !in GUARDED_PACKAGES) UsageAccessPass.revoke()
+        // This app in front is a plain app (nothing to cover), so metering stops a running reward.
+        foreground = if (pkg == packageName) Foreground(pkg) else read(pkg)
+        // Settings screens (App info, the accessibility list) often fill in after the window
+        // appears: look again shortly.
+        if (pkg in GUARDED_PACKAGES) {
+            scope.launch {
+                for (wait in listOf(300L, 1_000L)) {
+                    delay(wait)
+                    if (foreground?.packageName != pkg) return@launch
+                    foreground = read(pkg)
+                    evaluate()
+                }
+            }
+        }
     }
 
     override fun onInterrupt() = Unit
@@ -153,14 +183,31 @@ class BlockerService : AccessibilityService() {
             ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString() }
         }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
-        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true
+        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
         val name = getString(R.string.app_name)
         // The active window can still be the previous one during a transition, so check every
         // window that belongs to the guarded app.
         val roots = listOfNotNull(root) + runCatching { windows.mapNotNull { it.root }.filter { it.packageName == pkg } }.getOrDefault(emptyList())
         val tamper = pkg in GUARDED_PACKAGES && !usageAccessScreen &&
-            roots.any { it.findAccessibilityNodeInfosByText(name)?.isNotEmpty() == true }
+            roots.any { mentions(it, name) }
         return Foreground(pkg, url, tamper)
+    }
+
+    /**
+     * True when a node under [root] shows [text]. Walks the tree itself: Compose screens (like
+     * Settings' App info) don't answer findAccessibilityNodeInfosByText.
+     */
+    private fun mentions(root: AccessibilityNodeInfo, text: String): Boolean {
+        if (root.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true) return true
+        val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 2_000) {
+            val node = queue.removeFirst()
+            seen++
+            if (node.text?.contains(text) == true || node.contentDescription?.contains(text) == true) return true
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return false
     }
 
     private fun evaluate() {
