@@ -207,7 +207,7 @@ private fun GrantDialog(state: GrantsScreenState, form: GrantsForm, rewards: Lis
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(GrantsEvent.Save) }) { Text("Save") } },
         dismissButton = {
             Row {
-                if (form.id != null) TextButton(onClick = { onEvent(GrantsEvent.Delete) }) { Text("Delete") }
+                if (form.id != null) TextButton(onClick = { onEvent(GrantsEvent.Delete) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { onEvent(GrantsEvent.Dismiss) }) { Text("Cancel") }
             }
         },

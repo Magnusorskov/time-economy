@@ -250,7 +250,8 @@ class DashboardViewModel @Inject constructor(
                     focus = snap.focus.map {
                         DashboardScreenState.FocusInfo(it.occurrence.end.atZone(zone).toLocalTime(), it.remainingMillis)
                     },
-                    breakEndsAt = snap.onBreak?.end?.atZone(zone)?.toLocalTime(),
+                    // Sleep overrides a break, so "rewards are open" would be wrong then.
+                    breakEndsAt = snap.onBreak?.takeIf { snap.blackout == null }?.end?.atZone(zone)?.toLocalTime(),
                     breakOffer = e.config.rules.breakMinutes.takeIf {
                         it > 0 && snap.onBreak == null && !snap.breakTakenToday && snap.blackout == null &&
                             snap.unlock.workDay && !snap.unlock.unlocked
