@@ -286,19 +286,18 @@ class EconomyTest {
     }
 
     @Test
-    fun `the balance cap stops points stacking up`() {
-        val e = Economy(base.copy(rules = Rules(maxBalancePoints = 100)), ZONE)
-        val snap = e.snapshot(
-            listOf(
-                activity("a", coding, "2026-12-07T09:00", "2026-12-07T11:00"), // 120 pts, capped to 100
-                reward("r", youtube, "2026-12-07T11:00", "2026-12-07T11:10"), // -30
-                activity("b", coding, "2026-12-07T12:00", "2026-12-07T13:00"), // +60, capped to 100
-            ),
-            at("2026-12-07T14:00"),
+    fun `with the weekly reset, points expire when Monday starts`() {
+        val e = Economy(base.copy(rules = Rules(weeklyReset = true)), ZONE)
+        val sessions = listOf(
+            activity("a", coding, "2026-12-08T09:00", "2026-12-08T11:00"), // Tue: 120
+            activity("b", coding, "2026-12-11T09:00", "2026-12-11T10:00"), // Fri: 60
+            reward("r", youtube, "2026-12-12T10:00", "2026-12-12T10:20"), // Sat: -60
+            activity("c", coding, "2026-12-14T09:00", "2026-12-14T09:30"), // next Mon: 30
         )
-        assertEquals(100 * P, snap.points)
-        assertEquals(100 * P, snap.settlements[0].earnedPoints)
-        assertEquals(30 * P, snap.settlements[2].earnedPoints)
+        assertEquals(180 * P, e.snapshot(sessions.take(2), at("2026-12-11T12:00")).points) // saved up
+        assertEquals(120 * P, e.snapshot(sessions.take(3), at("2026-12-13T23:59")).points)
+        assertEquals(0, e.snapshot(sessions.take(3), at("2026-12-14T00:01")).points)
+        assertEquals(30 * P, e.snapshot(sessions, at("2026-12-14T10:00")).points)
     }
 
     private val work = Activity("work", "Work", PointRate(500), work = true)

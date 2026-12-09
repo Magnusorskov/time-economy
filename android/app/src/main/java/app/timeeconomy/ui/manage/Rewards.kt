@@ -30,7 +30,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.timeeconomy.core.PointRate
 import app.timeeconomy.core.Reward
+import app.timeeconomy.formatRate
+import app.timeeconomy.parseRate
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import app.timeeconomy.core.RewardMatcher
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
@@ -55,6 +60,8 @@ data class RewardsForm(
     val domains: String = "",
     val hardBlock: Boolean = true,
     val archived: Boolean = false,
+    /** Points per minute, e.g. "3". */
+    val cost: String = "1",
 )
 
 private fun String.toEntries(): Set<String> =
@@ -70,7 +77,8 @@ data class RewardsScreenState(
     val domainError: String?
         get() = form?.domains?.toEntries()?.firstOrNull { RewardMatcher.hostOf(it) != it.removePrefix("www.") }
             ?.let { "\"$it\" isn't a plain domain like youtube.com" }
-    val isFormValid: Boolean get() = form != null && nameError == null && domainError == null
+    val costError: String? get() = form?.let { if (parseRate(it.cost) == null) "Enter points per minute, e.g. 3" else null }
+    val isFormValid: Boolean get() = form != null && nameError == null && domainError == null && costError == null
 }
 
 sealed class RewardsEvent {
@@ -97,7 +105,7 @@ class RewardsViewModel @Inject constructor(private val repo: ConfigRepository) :
         when (event) {
             RewardsEvent.Add -> form.value = RewardsForm()
             is RewardsEvent.Edit -> form.value = event.reward.let {
-                RewardsForm(it.id, it.name, it.packages.joinToString("\n"), it.domains.joinToString("\n"), it.hardBlock, it.archived)
+                RewardsForm(it.id, it.name, it.packages.joinToString("\n"), it.domains.joinToString("\n"), it.hardBlock, it.archived, formatRate(it.cost.milliPerMinute))
             }
             is RewardsEvent.FormChanged -> form.value = event.form
             RewardsEvent.Dismiss -> form.value = null
@@ -113,6 +121,7 @@ class RewardsViewModel @Inject constructor(private val repo: ConfigRepository) :
                             domains = f.domains.toEntries().map { it.removePrefix("www.") }.toSet(),
                             hardBlock = f.hardBlock,
                             archived = f.archived,
+                            cost = PointRate(parseRate(f.cost)!!),
                         ),
                     )
                     form.value = null
@@ -144,6 +153,7 @@ fun RewardsScreenContent(
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
                 items(data.rewards, key = { it.id }) { r ->
                     val detail = buildList {
+                        add("${formatRate(r.cost.milliPerMinute)} pt/min")
                         if (r.packages.isNotEmpty()) add("${r.packages.size} app(s)")
                         if (r.domains.isNotEmpty()) add(r.domains.joinToString())
                         add(if (r.hardBlock) "blocked when out of time" else "not blocked")
@@ -171,6 +181,12 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                 OutlinedTextField(
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
                     label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
+                )
+                OutlinedTextField(
+                    value = form.cost, onValueChange = { change(form.copy(cost = it)) },
+                    label = { Text("Costs points per minute") }, isError = state.costError != null, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    supportingText = { Text(state.costError ?: "Daily grant minutes are used first, for free") },
                 )
                 OutlinedTextField(
                     value = form.packages, onValueChange = { change(form.copy(packages = it)) },

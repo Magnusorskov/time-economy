@@ -36,6 +36,10 @@ import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatClock
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatPoints
+import app.timeeconomy.formatRate
+import app.timeeconomy.core.UnlockStatus
+import androidx.compose.material.icons.filled.Lock
 import app.timeeconomy.service.SessionController
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
@@ -61,7 +65,10 @@ data class DashboardScreenState(
     val message: String? = null,
 ) {
     data class Data(
-        val poolMillis: Long,
+        /** Balance in milli-points. */
+        val points: Long,
+        val weeklyReset: Boolean,
+        val unlock: UnlockStatus,
         val active: ActiveSession?,
         val blackoutEndsAt: LocalTime?,
         val focus: List<FocusInfo>,
@@ -75,7 +82,8 @@ data class DashboardScreenState(
         val elapsedMillis: Long,
         /** Rewards: time until the session must stop. */
         val leftMillis: Long?,
-        val earnedMillis: Long,
+        /** Milli-points earned so far (activities). */
+        val earnedPoints: Long,
     )
 
     data class RewardItem(val reward: Reward, val grantMillis: Long, val spendableMillis: Long) {
@@ -121,13 +129,15 @@ class DashboardViewModel @Inject constructor(
                 kind = s.kind,
                 elapsedMillis = Duration.between(s.start, snap.now).toMillis(),
                 leftMillis = a.mustStopAt?.let { Duration.between(snap.now, it).toMillis().coerceAtLeast(0) },
-                earnedMillis = a.soFar.earnedMillis,
+                earnedPoints = a.soFar.earnedPoints,
             )
         }
         DashboardScreenState(
             data = Resource.success(
                 DashboardScreenState.Data(
-                    poolMillis = snap.poolMillis,
+                    points = snap.points,
+                    weeklyReset = e.config.rules.weeklyReset,
+                    unlock = snap.unlock,
                     active = active,
                     blackoutEndsAt = snap.blackout?.end?.atZone(zone)?.toLocalTime(),
                     focus = snap.focus.map {
@@ -151,7 +161,7 @@ class DashboardViewModel @Inject constructor(
         when (event) {
             is DashboardEvent.StartActivity -> viewModelScope.launch { controller.startActivity(event.id) }
             is DashboardEvent.StartReward -> viewModelScope.launch {
-                if (!controller.startReward(event.id)) message.value = "No time available for this reward right now."
+                if (!controller.startReward(event.id)) message.value = "This reward can't start right now."
             }
             DashboardEvent.Stop -> viewModelScope.launch { controller.stop() }
             DashboardEvent.DismissMessage -> message.value = null
@@ -180,7 +190,10 @@ fun DashboardScreenContent(
 ) {
     ScreenResourceNotNull(resource = state.data) { data ->
         LazyColumn(Modifier.fillMaxWidth()) {
-            item { BalanceHeader(data.poolMillis) }
+            item { BalanceHeader(data.points, data.weeklyReset) }
+            unlockText(data.unlock, inFocus = data.focus.isNotEmpty())?.let { text ->
+                item { StatusRow(Icons.Default.Lock, text) }
+            }
             data.blackoutEndsAt?.let { end ->
                 item {
                     StatusRow(Icons.Default.Bedtime, "Bedtime: rewards are locked until ${end.format(TIME)}")
@@ -211,7 +224,9 @@ fun DashboardScreenContent(
             items(data.activities, key = { "a-" + it.id }) { a ->
                 ListItem(
                     headlineContent = { Text(a.name) },
-                    supportingContent = { Text("${a.rate.activityMinutes} min earns ${a.rate.rewardMinutes} min") },
+                    supportingContent = {
+                        Text("${formatRate(a.earn.milliPerMinute)} pt/min" + if (a.work) " · work" else "")
+                    },
                     trailingContent = {
                         FilledTonalIconButton(onClick = { onEvent(DashboardEvent.StartActivity(a.id)) }) {
                             Icon(Icons.Default.PlayArrow, contentDescription = "Start ${a.name}")
@@ -223,6 +238,7 @@ fun DashboardScreenContent(
             item { SectionTitle("Spend") }
             items(data.rewards, key = { "r-" + it.reward.id }) { r ->
                 val details = buildList {
+                    add("${formatRate(r.reward.cost.milliPerMinute)} pt/min")
                     if (r.grantMillis > 0) add("${formatMinutes(r.grantMillis)} free today")
                     add("${formatMinutes(r.spendableMillis)} available")
                     if (!r.reward.hardBlock) add("not blocked")
@@ -244,11 +260,22 @@ fun DashboardScreenContent(
 }
 
 @Composable
-private fun BalanceHeader(poolMillis: Long) {
+private fun BalanceHeader(points: Long, weeklyReset: Boolean) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Earned balance", style = MaterialTheme.typography.labelLarge)
-        Text(formatMinutes(poolMillis), style = MaterialTheme.typography.displayMedium)
+        Text("Points", style = MaterialTheme.typography.labelLarge)
+        Text(formatPoints(points), style = MaterialTheme.typography.displayMedium)
+        if (weeklyReset) Text("Expire Monday 00:00", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** What's left before rewards unlock today, or null when they're unlocked. */
+private fun unlockText(u: UnlockStatus, inFocus: Boolean): String? {
+    if (u.unlocked) return null
+    val todo = buildList {
+        if (!u.workMet) add("${formatMinutes(u.workLeftMillis)} more work")
+        if (!u.productiveMet) add("${formatMinutes(u.productiveLeftMillis)} more productive time")
+    }.joinToString(" and ")
+    return "Rewards unlock after $todo" + if (inFocus) " (the work break is open now)" else ""
 }
 
 @Composable
@@ -276,7 +303,7 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () ->
                     Text("${formatClock(active.leftMillis)} left", style = MaterialTheme.typography.headlineSmall)
                 } else {
                     Text(formatClock(active.elapsedMillis), style = MaterialTheme.typography.headlineSmall)
-                    Text("+${formatMinutes(active.earnedMillis)} earned", style = MaterialTheme.typography.bodyMedium)
+                    Text("+${formatPoints(active.earnedPoints)} earned", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             FilledTonalIconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = "Stop") }

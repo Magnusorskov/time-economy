@@ -20,6 +20,7 @@ import app.timeeconomy.core.SessionKind
 import app.timeeconomy.core.StopReason
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatPoints
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import app.timeeconomy.ui.common.SectionTitle
@@ -38,7 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 data class HistoryScreenState(val data: Resource<Data> = Resource.loading()) {
     data class Data(val days: List<Day>)
 
-    data class Day(val date: LocalDate, val earnedMillis: Long, val spentMillis: Long, val entries: List<Entry>)
+    data class Day(val date: LocalDate, val earnedPoints: Long, val spentPoints: Long, val entries: List<Entry>)
 
     data class Entry(
         val id: String,
@@ -47,8 +48,8 @@ data class HistoryScreenState(val data: Resource<Data> = Resource.loading()) {
         val start: LocalTime,
         val end: LocalTime,
         val durationMillis: Long,
-        /** Earned (activity) or spent (reward). */
-        val amountMillis: Long,
+        /** Milli-points earned (activity) or spent (reward). */
+        val amountPoints: Long,
         val note: String?,
     )
 }
@@ -70,8 +71,8 @@ class HistoryViewModel @Inject constructor(economyRepository: EconomyRepository)
                 .map { (day, list) ->
                     HistoryScreenState.Day(
                         date = day,
-                        earnedMillis = list.sumOf { it.earnedMillis },
-                        spentMillis = list.sumOf { it.spentMillis },
+                        earnedPoints = list.sumOf { it.earnedPoints },
+                        spentPoints = list.sumOf { it.spentPoints },
                         entries = list.sortedByDescending { it.session.start }.map { s ->
                             val isActivity = s.session.kind == SessionKind.ACTIVITY
                             HistoryScreenState.Entry(
@@ -82,11 +83,12 @@ class HistoryViewModel @Inject constructor(economyRepository: EconomyRepository)
                                 start = s.session.start.atZone(zone).toLocalTime(),
                                 end = s.effectiveEnd.atZone(zone).toLocalTime(),
                                 durationMillis = s.durationMillis,
-                                amountMillis = if (isActivity) s.earnedMillis else s.spentMillis,
+                                amountPoints = if (isActivity) s.earnedPoints else s.spentPoints,
                                 note = when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
                                     StopReason.FOCUS_CAP_REACHED -> "stopped: focus cap"
                                     StopReason.BLACKOUT -> "stopped: bedtime"
+                                    StopReason.LOCKED -> "stopped: work break ended"
                                     null -> null
                                 },
                             )
@@ -120,7 +122,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
             LazyColumn(Modifier.fillMaxSize()) {
                 data.days.forEach { day ->
                     item(key = day.date.toString()) {
-                        SectionTitle("${day.date.format(DAY)} · +${formatMinutes(day.earnedMillis)} / -${formatMinutes(day.spentMillis)}")
+                        SectionTitle("${day.date.format(DAY)} · +${formatPoints(day.earnedPoints)} / -${formatPoints(day.spentPoints)}")
                     }
                     items(day.entries, key = { it.id }) { entry ->
                         val sign = if (entry.kind == SessionKind.ACTIVITY) "+" else "-"
@@ -135,7 +137,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                                 )
                             },
                             trailingContent = {
-                                Text("$sign${formatMinutes(entry.amountMillis)}", style = MaterialTheme.typography.titleMedium)
+                                Text("$sign${formatPoints(entry.amountPoints)}", style = MaterialTheme.typography.titleMedium)
                             },
                         )
                     }

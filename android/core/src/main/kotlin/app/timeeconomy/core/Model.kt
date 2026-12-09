@@ -82,7 +82,7 @@ data class BlackoutWindow(val id: String, val window: TimeWindow)
 data class FocusWindow(val id: String, val window: TimeWindow, val capMinutes: Int)
 
 /**
- * What must be done each day before rewards unlock, and the balance cap.
+ * What must be done each day before rewards unlock, and when points expire.
  * The defaults require nothing, so a config without rules behaves like plain earn-and-spend.
  */
 data class Rules(
@@ -93,8 +93,11 @@ data class Rules(
     val workDays: Set<DayOfWeek> = DayOfWeek.entries.filter { it.value <= 5 }.toSet(),
     /** Productive (non-work, point-earning) minutes needed each day before rewards unlock. */
     val productiveMinutesPerDay: Int = 0,
-    /** The balance can't grow past this many points; earning above it is lost. Null = no cap. */
-    val maxBalancePoints: Int? = null,
+    /**
+     * Points expire when a new week starts (Monday 00:00 local time), so they can be saved up
+     * during the week and spent on the weekend, but never stack up forever.
+     */
+    val weeklyReset: Boolean = false,
 )
 
 data class Config(

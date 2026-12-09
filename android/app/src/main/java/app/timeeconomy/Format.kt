@@ -20,3 +20,22 @@ fun formatMinutes(millis: Long): String {
         else -> "${m}m"
     }
 }
+
+/** Milli-points -> "12 pts", "12.5 pts" (rounded down to a tenth). */
+fun formatPoints(milliPoints: Long): String {
+    val tenths = milliPoints.coerceAtLeast(0) / 100
+    val whole = tenths / 10
+    val frac = tenths % 10
+    return if (frac == 0L) "$whole pts" else "$whole.$frac pts"
+}
+
+/** 1500 -> "1.5", 1000 -> "1", 250 -> "0.25". */
+fun formatRate(milliPerMinute: Int): String =
+    java.math.BigDecimal(milliPerMinute).movePointLeft(3).stripTrailingZeros().toPlainString()
+
+/** "1.5" or "1,5" -> 1500. Null when it isn't a number from 0 to 100 with at most 3 decimals. */
+fun parseRate(text: String): Int? {
+    val value = text.trim().replace(',', '.').toBigDecimalOrNull() ?: return null
+    if (value.signum() < 0 || value > java.math.BigDecimal(100) || value.stripTrailingZeros().scale() > 3) return null
+    return value.movePointRight(3).toInt()
+}

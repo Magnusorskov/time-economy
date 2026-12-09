@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -31,7 +32,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.timeeconomy.core.Activity
-import app.timeeconomy.core.Rate
+import app.timeeconomy.core.PointRate
+import app.timeeconomy.formatRate
+import app.timeeconomy.parseRate
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
 import app.timeeconomy.ui.common.BackTopBar
@@ -50,8 +53,9 @@ import kotlinx.coroutines.launch
 data class ActivitiesForm(
     val id: String? = null,
     val name: String = "",
-    val activityMinutes: String = "3",
-    val rewardMinutes: String = "1",
+    /** Points per minute, e.g. "1.5". */
+    val earn: String = "1",
+    val work: Boolean = false,
     val archived: Boolean = false,
 )
 
@@ -64,11 +68,7 @@ data class ActivitiesScreenState(
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val rateError: String?
-        get() = form?.let {
-            val a = it.activityMinutes.toIntOrNull()
-            val r = it.rewardMinutes.toIntOrNull()
-            if (a == null || r == null || a <= 0 || r <= 0) "Both numbers must be whole and above 0" else null
-        }
+        get() = form?.let { if (parseRate(it.earn) == null) "Enter points per minute, e.g. 1.5" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && rateError == null
 }
 
@@ -99,7 +99,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
         when (event) {
             ActivitiesEvent.Add -> form.value = ActivitiesForm()
             is ActivitiesEvent.Edit -> form.value = event.activity.let {
-                ActivitiesForm(it.id, it.name, it.rate.activityMinutes.toString(), it.rate.rewardMinutes.toString(), it.archived)
+                ActivitiesForm(it.id, it.name, formatRate(it.earn.milliPerMinute), it.work, it.archived)
             }
             is ActivitiesEvent.FormChanged -> form.update { event.form }
             ActivitiesEvent.Dismiss -> form.value = null
@@ -111,7 +111,8 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
                         Activity(
                             id = f.id ?: newId(),
                             name = f.name.trim(),
-                            rate = Rate(f.activityMinutes.toInt(), f.rewardMinutes.toInt()),
+                            earn = PointRate(parseRate(f.earn)!!),
+                            work = f.work,
                             archived = f.archived,
                         ),
                     )
@@ -149,7 +150,9 @@ fun ActivitiesScreenContent(
                     ListItem(
                         modifier = Modifier.clickable { onEvent(ActivitiesEvent.Edit(a)) },
                         headlineContent = { Text(if (a.archived) "${a.name} (archived)" else a.name) },
-                        supportingContent = { Text("${a.rate.activityMinutes} min earns ${a.rate.rewardMinutes} min") },
+                        supportingContent = {
+                            Text("${formatRate(a.earn.milliPerMinute)} pt/min" + if (a.work) " · work" else if (a.productive) " · productive" else "")
+                        },
                     )
                 }
             }
@@ -170,21 +173,22 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
                     label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
                 )
-                Text("Earn rate")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = form.activityMinutes, onValueChange = { change(form.copy(activityMinutes = it)) },
-                        label = { Text("Activity min") }, modifier = Modifier.weight(1f), singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    Text("earns")
-                    OutlinedTextField(
-                        value = form.rewardMinutes, onValueChange = { change(form.copy(rewardMinutes = it)) },
-                        label = { Text("Reward min") }, modifier = Modifier.weight(1f), singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                }
+                OutlinedTextField(
+                    value = form.earn, onValueChange = { change(form.copy(earn = it)) },
+                    label = { Text("Points per minute") }, isError = state.rateError != null, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
                 state.rateError?.let { Text(it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Work")
+                        Text(
+                            if (form.work) "Counts toward the daily work target" else "Counts as productive time if it earns points",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = form.work, onCheckedChange = { change(form.copy(work = it)) })
+                }
                 if (form.id != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Archived", Modifier.weight(1f))

@@ -17,6 +17,8 @@ data class FocusKey(val focusId: String, val occurrenceStart: Instant)
 data class LedgerState(
     /** Point balance, in milli-points. */
     val points: Long = 0,
+    /** Monday of the week [points] belong to (for the weekly reset). */
+    val pointsWeek: LocalDate? = null,
     val grantUsed: Map<GrantKey, Long> = emptyMap(),
     val focusUsed: Map<FocusKey, Long> = emptyMap(),
     /** Work time logged per day (by the day each session started). */
@@ -33,7 +35,7 @@ data class Settlement(
     val effectiveEnd: Instant,
     /** Set when the session was cut short by a rule; null when it ran to its requested end. */
     val stopReason: StopReason?,
-    /** Milli-points added to the balance (after the balance cap). */
+    /** Milli-points added to the balance. */
     val earnedPoints: Long = 0,
     /** Time paid for by each daily grant, in millis. */
     val grantSpend: Map<String, Long> = emptyMap(),
@@ -143,6 +145,7 @@ class Economy(val config: Config, val zone: ZoneId) {
         var active: ActiveStatus? = null
 
         for (s in normalized) {
+            state = rollWeek(state, dayOf(s.start))
             if (s.end == null) {
                 val (projected, _) = settle(s, now.plus(HORIZON), state)
                 val (soFar, after) = settle(s, now, state)
@@ -160,12 +163,14 @@ class Economy(val config: Config, val zone: ZoneId) {
             }
         }
 
+        val today = dayOf(now)
+        // A session running across Sunday midnight keeps spending last week's points (rule 7).
+        if (active == null) state = rollWeek(state, today)
         val focus = config.focusWindows.mapNotNull { f ->
             Windows.containing(f.window, now, zone)?.let { occ ->
                 FocusStatus(f, occ, focusRemaining(f, occ, state))
             }
         }
-        val today = dayOf(now)
         return Snapshot(now, today, state, settlements, active, blackoutAt(now), focus, unlockStatus(today, state))
     }
 
@@ -206,7 +211,7 @@ class Economy(val config: Config, val zone: ZoneId) {
     /** Work and productive progress for [day] given the replayed [state]. */
     fun unlockStatus(day: LocalDate, state: LedgerState): UnlockStatus {
         val rules = config.rules
-        val monday = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val monday = mondayOf(day)
         val weekWork = state.workByDay.filterKeys { !it.isBefore(monday) && !it.isAfter(day) }.values.sum()
         return UnlockStatus(
             workMillis = state.workByDay[day] ?: 0,
@@ -239,13 +244,9 @@ class Economy(val config: Config, val zone: ZoneId) {
     ): Pair<Settlement, LedgerState> {
         val activity = config.activity(session.targetId)
         val duration = Duration.between(session.start, end).toMillis()
-        val raw = activity?.earn?.pointsFor(duration) ?: 0
-        val cap = config.rules.maxBalancePoints?.let { it * POINT }
-        // Earning never pushes the balance past the cap, and never lowers a balance already above it.
-        val newPoints = if (cap == null) state.points + raw else maxOf(state.points, minOf(state.points + raw, cap))
-        val earned = newPoints - state.points
+        val earned = activity?.earn?.pointsFor(duration) ?: 0
 
-        var next = state.copy(points = newPoints)
+        var next = state.copy(points = state.points + earned)
         if (activity?.work == true) {
             next = next.copy(workByDay = next.workByDay.plus(day, duration))
         } else if (activity?.productive == true) {
@@ -353,6 +354,15 @@ class Economy(val config: Config, val zone: ZoneId) {
             }
         }
         return next
+    }
+
+    fun mondayOf(day: LocalDate): LocalDate = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    /** With the weekly reset on, the balance starts from zero in each new week. */
+    private fun rollWeek(state: LedgerState, day: LocalDate): LedgerState {
+        if (!config.rules.weeklyReset) return state
+        val week = mondayOf(day)
+        return if (state.pointsWeek == week) state else state.copy(points = 0, pointsWeek = week)
     }
 
     private fun Map<LocalDate, Long>.plus(day: LocalDate, millis: Long) = this + (day to ((this[day] ?: 0) + millis))

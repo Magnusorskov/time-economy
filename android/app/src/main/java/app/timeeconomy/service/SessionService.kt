@@ -14,6 +14,7 @@ import app.timeeconomy.core.StopReason
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.SessionRepository
 import app.timeeconomy.formatClock
+import app.timeeconomy.formatPoints
 import app.timeeconomy.formatMinutes
 import dagger.hilt.android.AndroidEntryPoint
 import java.time.Duration
@@ -67,7 +68,7 @@ class SessionService : LifecycleService() {
         if (session.kind == SessionKind.ACTIVITY) {
             val name = config.activity(session.targetId)?.name ?: "Activity"
             val elapsed = Duration.between(session.start, snap.now).toMillis()
-            update(name, "${formatClock(elapsed)} · earned ${formatMinutes(active.soFar.earnedMillis)} · pool ${formatMinutes(snap.poolMillis)}")
+            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)}")
             return
         }
 
@@ -92,7 +93,8 @@ class SessionService : LifecycleService() {
     private fun stopMessage(reason: StopReason?) = when (reason) {
         StopReason.BLACKOUT -> "Bedtime has started. Rewards are locked until the blackout ends."
         StopReason.FOCUS_CAP_REACHED -> "You've used this focus window's reward cap."
-        else -> "You're out of time. Start an activity to earn more."
+        StopReason.LOCKED -> "The work break is over. Rewards unlock once today's work and productive time are done."
+        else -> "You're out of points. Start an activity to earn more."
     }
 
     /** Only touch the notification when its text changes, to stay under Android's update rate limit. */

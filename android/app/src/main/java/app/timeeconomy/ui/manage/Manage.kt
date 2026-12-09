@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Today
@@ -45,6 +46,7 @@ sealed class ManageNavIntent {
     data object Activities : ManageNavIntent()
     data object Rewards : ManageNavIntent()
     data object Grants : ManageNavIntent()
+    data object UnlockRules : ManageNavIntent()
     data object Schedules : ManageNavIntent()
     data object Protection : ManageNavIntent()
     data object Account : ManageNavIntent()
@@ -78,9 +80,10 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Entry(Icons.Default.Code, "Activities", "What earns time, and at which rate", locked) { onNavigate(ManageNavIntent.Activities) }
-                Entry(Icons.Default.CardGiftcard, "Rewards", "What spends time, and which apps and sites", locked) { onNavigate(ManageNavIntent.Rewards) }
+                Entry(Icons.Default.Code, "Activities", "What earns points, and how many per minute", locked) { onNavigate(ManageNavIntent.Activities) }
+                Entry(Icons.Default.CardGiftcard, "Rewards", "What costs points, and which apps and sites", locked) { onNavigate(ManageNavIntent.Rewards) }
                 Entry(Icons.Default.Today, "Daily free grants", "Free minutes each day for chosen rewards", locked) { onNavigate(ManageNavIntent.Grants) }
+                Entry(Icons.Default.LockClock, "Unlock rules", "Work and productive time first, weekly reset", locked) { onNavigate(ManageNavIntent.UnlockRules) }
                 Entry(Icons.Default.Schedule, "Schedules", "Sleep blackouts and focus window caps", locked) { onNavigate(ManageNavIntent.Schedules) }
                 Entry(Icons.Default.Shield, "Blocking & protection", "Setup, strict mode and emergency unlock", false) { onNavigate(ManageNavIntent.Protection) }
                 Entry(Icons.Default.CloudSync, "Sync account", "Keep your phone and Mac in step", false) { onNavigate(ManageNavIntent.Account) }

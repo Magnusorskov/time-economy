@@ -38,7 +38,7 @@ data class LockOverlayState(
     /** e.g. "Start YouTube (25m available)". */
     val spendLabel: String? = null,
 ) {
-    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER }
+    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED }
 }
 
 sealed class LockOverlayAction {

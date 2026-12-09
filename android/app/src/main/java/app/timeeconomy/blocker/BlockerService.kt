@@ -125,9 +125,17 @@ class BlockerService : AccessibilityService() {
                         "You've used this focus window's reward time. $name unlocks again at ${time(gate.windowEndsAt, live)}.",
                         earnLabel = earnLabel,
                     )
+                    is Gate.Locked -> LockOverlayState(
+                        LockOverlayState.Kind.LOCKED, "Not yet",
+                        "$name unlocks after " + buildList {
+                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} more work")
+                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} more productive time")
+                        }.joinToString(" and ") + " today.",
+                        earnLabel = earnLabel,
+                    )
                     Gate.ZeroBalance -> LockOverlayState(
-                        LockOverlayState.Kind.ZERO_BALANCE, "Out of time",
-                        "Your balance is 0m. Earn time to unlock $name.",
+                        LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
+                        "You don't have enough points for $name. Earn some to unlock it.",
                         earnLabel = earnLabel,
                     )
                     is Gate.NoSession -> LockOverlayState(

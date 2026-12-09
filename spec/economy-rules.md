@@ -13,7 +13,7 @@ session log. The reference implementation is `android/core` and its tests.
 4. **Hard floor.** Nothing goes below zero. A reward session stops when its spendable time is 0.
 5. **Sleep blackout.** Inside a blackout window spendable time is 0, a running reward stops when
    the window begins, and new rewards can't start, so the time on offer never runs past bedtime.
-   Unspent points are kept. Activities keep earning. Windows can run overnight; their days are the
+   Unspent points are kept (until the weekly reset). Activities keep earning. Windows can run overnight; their days are the
    days they start on.
 6. **Focus window cap.** Inside a focus window, total reward spending (grants + pool combined) is
    capped per occurrence of the window.
@@ -24,12 +24,13 @@ session log. The reference implementation is `android/core` and its tests.
 9. **No double counting.** Each session has a device-generated UUID. Duplicates collapse to one; a
    stopped copy wins over a running one, and the earliest stop wins.
 10. **Warnings.** A notification fires 5 minutes before a running reward must stop.
-12. **Balance cap.** If a max balance is set, earning never takes the balance above it; points earned
-    past the cap are lost (the time still counts for the unlock rules).
-13. **Daily unlock.** Rewards are locked each day until (a) on work days, the day's work target is
+11. **Weekly reset.** When on, the balance drops to zero at the start of each week (Monday 00:00
+    local time), so points can be saved during the week but never pile up forever. A session that
+    starts before the reset keeps using last week's balance (rule 7).
+12. **Daily unlock.** Rewards are locked each day until (a) on work days, the day's work target is
     logged in activities marked *work*, unless the week's (Mon-Sun) work target is already met, and
     (b) the day's productive minutes are logged: any point-earning activity not marked work.
     Inside a focus window (the break during work) rewards may be used before the unlock, within its
     cap; a reward started there stops when the window ends if the day is still locked.
-11. **Emergency unlock.** A trusted person's password lifts enforcement for 1 hour. Without it, a
+13. **Emergency unlock.** A trusted person's password lifts enforcement for 1 hour. Without it, a
     fallback request lifts enforcement for 1 hour after an 8-hour wait.
