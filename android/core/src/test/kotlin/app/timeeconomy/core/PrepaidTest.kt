@@ -173,4 +173,20 @@ class PrepaidTest {
         )
         assertEquals(at("2026-12-07T10:05"), snap.active!!.warnAt)
     }
+
+    @Test
+    fun `a clock with sub-millisecond precision doesn't hang the engine`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T12:00"),
+            buy("b", youtube, "2026-12-07T12:00", 30),
+            use("u", youtube, "2026-12-07T12:01", null),
+        )
+        val now = at("2026-12-07T12:05").plusNanos(123_456)
+        val snap = e.snapshot(sessions, now)
+        assertEquals(at("2026-12-07T12:31"), snap.active!!.mustStopAt)
+        val precise = Session("p", SessionKind.REWARD, youtube.id, at("2026-12-07T12:01").plusNanos(777), null)
+        e.settle(precise, now, snap.state)
+    }
 }

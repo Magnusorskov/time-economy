@@ -3,6 +3,7 @@ package app.timeeconomy.core
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
@@ -153,7 +154,10 @@ class Economy(val config: Config, val zone: ZoneId) {
     }
 
     /** Replays every session and describes the state at [now]. */
-    fun snapshot(sessions: Collection<Session>, now: Instant): Snapshot {
+    fun snapshot(sessions: Collection<Session>, nowPrecise: Instant): Snapshot {
+        // Everything is counted in whole milliseconds; a clock with finer precision would leave
+        // sub-millisecond gaps that the settlement loop can never step over.
+        val now = nowPrecise.truncatedTo(ChronoUnit.MILLIS)
         // The running session (if any) is settled last, so time bought while it runs counts for it.
         val normalized = normalize(sessions).filter { !it.start.isAfter(now) }.sortedBy { if (it.end == null) 1 else 0 }
         var state = LedgerState()
@@ -264,8 +268,12 @@ class Economy(val config: Config, val zone: ZoneId) {
     // ---- settlement -------------------------------------------------------------------------
 
     /** Applies the rules to [session] from its start to [requestedEnd]. */
-    fun settle(session: Session, requestedEnd: Instant, state: LedgerState): Pair<Settlement, LedgerState> {
-        val end = maxOf(requestedEnd, session.start)
+    fun settle(precise: Session, requestedEnd: Instant, state: LedgerState): Pair<Settlement, LedgerState> {
+        val session = precise.copy(
+            start = precise.start.truncatedTo(ChronoUnit.MILLIS),
+            end = precise.end?.truncatedTo(ChronoUnit.MILLIS),
+        )
+        val end = maxOf(requestedEnd.truncatedTo(ChronoUnit.MILLIS), session.start)
         val day = dayOf(session.start)
         return when (session.kind) {
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
@@ -355,6 +363,11 @@ class Economy(val config: Config, val zone: ZoneId) {
 
             val boundary = nextBoundary(t, requestedEnd)
             val segment = Duration.between(t, boundary).toMillis()
+            if (segment <= 0) {
+                // Less than a millisecond to the boundary: jump to it rather than loop forever.
+                t = boundary
+                continue
+            }
             val step = minOf(segment, balance, capLeft)
 
             balance -= step

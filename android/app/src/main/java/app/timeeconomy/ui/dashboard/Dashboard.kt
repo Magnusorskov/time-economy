@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.layout.PaddingValues
@@ -213,7 +215,10 @@ class DashboardViewModel @Inject constructor(
             message = msg,
             buying = buyingId,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
+    }
+        // The per-reward maths runs every second; keep it off the main thread.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
 
     fun onEvent(event: DashboardEvent) {
         when (event) {

@@ -25,6 +25,9 @@ class SessionController @Inject constructor(
     suspend fun startReward(rewardId: String): Boolean {
         val live = economy.live.value ?: return false
         if (!live.economy.canStartReward(rewardId, live.snapshot)) return false
+        // Already running (e.g. a burst of screen events before the live state caught up).
+        val running = sessions.running()
+        if (running != null && running.kind == SessionKind.REWARD && running.targetId == rewardId) return true
         val session = sessions.start(SessionKind.REWARD, rewardId)
         prefs.edit().putString(KEY_LOCAL_REWARD, session.id).apply()
         SessionService.startIfNeeded(context)

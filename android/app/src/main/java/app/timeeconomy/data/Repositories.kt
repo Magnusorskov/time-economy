@@ -215,6 +215,8 @@ class SessionRepository @Inject constructor(
 
     suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
 
+    suspend fun running(): Session? = dao.running()?.toDomain()
+
     suspend fun hasRunning(): Boolean = dao.running() != null
 }
 

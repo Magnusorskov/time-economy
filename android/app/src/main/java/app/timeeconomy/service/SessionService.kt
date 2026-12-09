@@ -40,7 +40,9 @@ class SessionService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        goForeground("Time Economy", "Starting…")
+        // Keep the current text if the service is already showing a session.
+        val (title, text) = lastNotification ?: ("Time Economy" to "Starting…")
+        goForeground(title, text)
 
         if (intent?.action == ACTION_STOP) {
             lifecycleScope.launch { sessionRepository.stopRunning() }

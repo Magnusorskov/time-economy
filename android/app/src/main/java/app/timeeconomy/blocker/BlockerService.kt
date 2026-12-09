@@ -30,6 +30,7 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -55,6 +56,9 @@ class BlockerService : AccessibilityService() {
      * redraws) is recorded once a minute at most.
      */
     private var loggedBlock: Pair<String, Long>? = null
+
+    /** The reward metering last started, and when (see [meter]). */
+    private var pendingStart: Pair<String, Long>? = null
 
     /** Records the time the previous app (or site) was in front, then starts timing [fg]. */
     private fun trackUsage(fg: Foreground?) {
@@ -109,6 +113,18 @@ class BlockerService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 windowClass = event.className?.toString()
                 foreground = read(pkg)
+                // Settings screens (App info, the accessibility list) often fill in after the window
+                // appears, or come back from recents without a content event: look again shortly.
+                if (pkg in GUARDED_PACKAGES) {
+                    scope.launch {
+                        for (wait in listOf(300L, 1_000L)) {
+                            delay(wait)
+                            if (foreground?.packageName != pkg) return@launch
+                            foreground = read(pkg)
+                            evaluate()
+                        }
+                    }
+                }
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // Only browsers (the URL changes) and guarded screens need a closer look.
@@ -137,8 +153,12 @@ class BlockerService : AccessibilityService() {
         }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
         val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true
+        val name = getString(R.string.app_name)
+        // The active window can still be the previous one during a transition, so check every
+        // window that belongs to the guarded app.
+        val roots = listOfNotNull(root) + runCatching { windows.mapNotNull { it.root }.filter { it.packageName == pkg } }.getOrDefault(emptyList())
         val tamper = pkg in GUARDED_PACKAGES && !usageAccessScreen &&
-            root?.findAccessibilityNodeInfosByText(getString(R.string.app_name))?.isNotEmpty() == true
+            roots.any { it.findAccessibilityNodeInfosByText(name)?.isNotEmpty() == true }
         return Foreground(pkg, url, tamper)
     }
 
@@ -279,7 +299,13 @@ class BlockerService : AccessibilityService() {
             }
             is MeterAction.Start -> {
                 if (overlay.isShowing) overlay.hide()
-                scope.launch { sessionController.startReward(action.rewardId) }
+                // Screen events come in bursts; start once and wait for the live state to catch up.
+                val now = System.currentTimeMillis()
+                val last = pendingStart
+                if (last == null || last.first != action.rewardId || now - last.second > 5_000) {
+                    pendingStart = action.rewardId to now
+                    scope.launch { sessionController.startReward(action.rewardId) }
+                }
                 true
             }
         }
