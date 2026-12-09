@@ -14,16 +14,20 @@ import kotlin.test.assertTrue
 
 private val ZONE: ZoneId = ZoneId.of("Europe/Copenhagen")
 private const val MIN = 60_000L
+private const val P = 1_000L // one point, in milli-points
 
 /** "2026-12-07T10:00" (a Monday) in Copenhagen time. */
 private fun at(s: String): Instant = LocalDateTime.parse(s).atZone(ZONE).toInstant()
 
-private val coding = Activity("coding", "Coding", Rate(3, 1))
-private val study = Activity("study", "Studying", Rate(2, 1))
-private val youtube = Reward("yt", "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com"))
-private val reddit = Reward("rd", "Reddit", domains = setOf("reddit.com"))
-private val reading = Reward("read", "Reading", hardBlock = false)
-private val docs = Reward("docs", "Documentaries")
+// Coding earns 1 pt/min and studying 1.5 pt/min; rewards here cost 3 pt/min,
+// so 3 minutes of coding buy 1 minute of reward (the old 3:1 rate).
+private val coding = Activity("coding", "Coding", PointRate(1000))
+private val study = Activity("study", "Studying", PointRate(1500))
+private val THREE = PointRate(3000)
+private val youtube = Reward("yt", "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com"), cost = THREE)
+private val reddit = Reward("rd", "Reddit", domains = setOf("reddit.com"), cost = THREE)
+private val reading = Reward("read", "Reading", hardBlock = false, cost = THREE)
+private val docs = Reward("docs", "Documentaries", cost = THREE)
 
 private fun activity(id: String, act: Activity, from: String, to: String?) =
     Session(id, SessionKind.ACTIVITY, act.id, at(from), to?.let(::at))
@@ -50,7 +54,7 @@ class EconomyTest {
             ),
             at("2026-12-07T12:00"),
         )
-        assertEquals(40 * MIN, snap.poolMillis)
+        assertEquals(3 * (40 * MIN) / MIN * P, snap.points)
     }
 
     @Test
@@ -63,11 +67,12 @@ class EconomyTest {
             ),
             at("2026-12-07T12:00"),
         )
-        assertEquals(0, snap.poolMillis)
+        assertEquals(0, snap.points)
         val s = snap.settlements.last()
         assertEquals(at("2026-12-07T10:10"), s.effectiveEnd)
         assertEquals(StopReason.BALANCE_EXHAUSTED, s.stopReason)
-        assertEquals(10 * MIN, s.poolSpend)
+        assertEquals(10 * MIN, s.pointsTimeMillis)
+        assertEquals(30 * P, s.spentPoints)
     }
 
     @Test
@@ -88,8 +93,9 @@ class EconomyTest {
         )
         val s = snap.settlements.last()
         assertEquals(mapOf("readOnly" to 10 * MIN, "shared" to 20 * MIN), s.grantSpend)
-        assertEquals(10 * MIN, s.poolSpend)
-        assertEquals(10 * MIN, snap.poolMillis)
+        assertEquals(10 * MIN, s.pointsTimeMillis)
+        assertEquals(30 * P, s.spentPoints)
+        assertEquals(3 * (10 * MIN) / MIN * P, snap.points)
     }
 
     @Test
@@ -141,7 +147,7 @@ class EconomyTest {
         val night = e.snapshot(sessions, at("2026-12-08T02:00"))
         assertEquals(0, e.spendable(youtube.id, night))
         assertEquals(Gate.Blackout(at("2026-12-08T06:30")), e.gate(youtube.id, night))
-        assertEquals(30 * MIN, night.poolMillis) // only 22:00-22:30 was charged
+        assertEquals(3 * (30 * MIN) / MIN * P, night.points) // only 22:00-22:30 was charged
     }
 
     @Test
@@ -149,7 +155,7 @@ class EconomyTest {
         val config = base.copy(blackouts = listOf(BlackoutWindow("sleep", window("22:30", "06:30"))))
         val e = Economy(config, ZONE)
         val snap = e.snapshot(listOf(activity("a", coding, "2026-12-07T23:00", "2026-12-08T00:00")), at("2026-12-08T01:00"))
-        assertEquals(20 * MIN, snap.poolMillis)
+        assertEquals(3 * (20 * MIN) / MIN * P, snap.points)
     }
 
     @Test
@@ -179,7 +185,7 @@ class EconomyTest {
         val r2 = snap.settlements.last()
         assertEquals(at("2026-12-07T10:15"), r2.effectiveEnd)
         assertEquals(StopReason.FOCUS_CAP_REACHED, r2.stopReason)
-        assertEquals(15 * MIN, snap.poolMillis)
+        assertEquals(3 * (15 * MIN) / MIN * P, snap.points)
         assertEquals(Gate.FocusCapReached(at("2026-12-07T16:00")), e.gate(youtube.id, snap))
 
         // After the window ends, the remaining balance is spendable again.
@@ -209,7 +215,7 @@ class EconomyTest {
         )
         val snap = e.snapshot(sessions, at("2026-12-07T10:00"))
         assertEquals(at("2026-12-07T09:30"), snap.settlements.first().effectiveEnd)
-        assertEquals(10 * MIN + 10 * MIN, snap.poolMillis)
+        assertEquals(3 * (10 * MIN + 10 * MIN) / MIN * P, snap.points)
         assertNull(snap.active)
     }
 
@@ -222,7 +228,7 @@ class EconomyTest {
             activity("a", coding, "2026-12-07T09:00", "2026-12-07T09:30"),
         )
         val snap = e.snapshot(sessions, at("2026-12-07T12:00"))
-        assertEquals(10 * MIN, snap.poolMillis)
+        assertEquals(3 * (10 * MIN) / MIN * P, snap.points)
         assertEquals(1, snap.settlements.size)
     }
 
@@ -253,7 +259,113 @@ class EconomyTest {
             ),
             at("2026-12-07T13:00"),
         )
-        assertEquals(0, snap.poolMillis)
-        assertTrue(snap.settlements.all { it.spentMillis == 0L })
+        assertEquals(0, snap.points)
+        assertTrue(snap.settlements.all { it.spentPoints == 0L && it.grantSpend.isEmpty() })
+    }
+
+    // ---- points, unlock rules, balance cap ---------------------------------------------------
+
+    @Test
+    fun `rewards cost their own price per minute`() {
+        val cheapReading = reading.copy(cost = PointRate(500)) // 0.5 pt/min
+        val e = Economy(base.copy(rewards = listOf(youtube, cheapReading)), ZONE)
+        val sessions = listOf(activity("a", coding, "2026-12-07T09:00", "2026-12-07T09:30")) // 30 pts
+        val snap = e.snapshot(sessions, at("2026-12-07T10:00"))
+        assertEquals(10 * MIN, e.spendable(youtube.id, snap)) // 30 / 3
+        assertEquals(60 * MIN, e.spendable(cheapReading.id, snap)) // 30 / 0.5
+    }
+
+    @Test
+    fun `spendable time stops at the next bedtime`() {
+        val config = base.copy(blackouts = listOf(BlackoutWindow("sleep", window("22:30", "06:30"))))
+        val e = Economy(config, ZONE)
+        val sessions = listOf(activity("a", coding, "2026-12-07T09:00", "2026-12-07T15:00")) // 360 pts = 120 min
+        val snap = e.snapshot(sessions, at("2026-12-07T21:30"))
+        assertEquals(60 * MIN, e.spendable(youtube.id, snap))
+        assertEquals(360 * P, snap.points) // unspent points are kept
+    }
+
+    @Test
+    fun `the balance cap stops points stacking up`() {
+        val e = Economy(base.copy(rules = Rules(maxBalancePoints = 100)), ZONE)
+        val snap = e.snapshot(
+            listOf(
+                activity("a", coding, "2026-12-07T09:00", "2026-12-07T11:00"), // 120 pts, capped to 100
+                reward("r", youtube, "2026-12-07T11:00", "2026-12-07T11:10"), // -30
+                activity("b", coding, "2026-12-07T12:00", "2026-12-07T13:00"), // +60, capped to 100
+            ),
+            at("2026-12-07T14:00"),
+        )
+        assertEquals(100 * P, snap.points)
+        assertEquals(100 * P, snap.settlements[0].earnedPoints)
+        assertEquals(30 * P, snap.settlements[2].earnedPoints)
+    }
+
+    private val work = Activity("work", "Work", PointRate(500), work = true)
+    private val rules = Rules(workMinutesPerDay = 450, workMinutesPerWeek = 2220, productiveMinutesPerDay = 30)
+    private val gated = base.copy(
+        rules = rules,
+        activities = listOf(coding, study, work),
+        focusWindows = listOf(FocusWindow("break", window("08:00", "16:00"), capMinutes = 30)),
+    )
+
+    @Test
+    fun `rewards stay locked until the day's work and productive time are done`() {
+        val e = Economy(gated, ZONE)
+        val workDay = listOf(activity("w", work, "2026-12-07T08:00", "2026-12-07T15:30")) // 7.5 h, 225 pts
+        val afterWork = e.snapshot(workDay, at("2026-12-07T17:00"))
+        assertTrue(afterWork.unlock.workMet)
+        assertEquals(30 * MIN, afterWork.unlock.productiveLeftMillis)
+        assertIs<Gate.Locked>(e.gate(youtube.id, afterWork))
+        assertEquals(0, e.spendable(youtube.id, afterWork))
+
+        val done = workDay + activity("c", coding, "2026-12-07T17:00", "2026-12-07T17:30")
+        val unlocked = e.snapshot(done, at("2026-12-07T17:30"))
+        assertTrue(unlocked.unlock.unlocked)
+        assertIs<Gate.NoSession>(e.gate(youtube.id, unlocked))
+    }
+
+    @Test
+    fun `work activities don't count as productive time`() {
+        val e = Economy(gated.copy(rules = rules.copy(workMinutesPerDay = 0)), ZONE)
+        val snap = e.snapshot(listOf(activity("w", work, "2026-12-07T17:00", "2026-12-07T18:00")), at("2026-12-07T18:00"))
+        assertEquals(0, snap.unlock.productiveMillis)
+        assertIs<Gate.Locked>(e.gate(youtube.id, snap))
+    }
+
+    @Test
+    fun `the focus-window break works before the day is unlocked, and ends with the window`() {
+        val e = Economy(gated, ZONE)
+        val sessions = listOf(
+            activity("w", work, "2026-12-07T08:00", "2026-12-07T12:00"), // 120 pts
+            reward("r", youtube, "2026-12-07T15:50", null),
+        )
+        val active = e.snapshot(sessions, at("2026-12-07T15:55")).active!!
+        assertEquals(at("2026-12-07T16:00"), active.mustStopAt)
+        assertEquals(StopReason.LOCKED, active.mustStopReason)
+    }
+
+    @Test
+    fun `a week's work target skips the daily work need`() {
+        val e = Economy(gated, ZONE)
+        // Mon-Thu: 9.25 h a day = 37 h by Thursday evening.
+        val week = (7..10).map { d ->
+            activity("w$d", work, "2026-12-%02dT07:00".format(d), "2026-12-%02dT16:15".format(d))
+        }
+        val friday = week + activity("c", coding, "2026-12-11T09:00", "2026-12-11T09:30")
+        val snap = e.snapshot(friday, at("2026-12-11T17:00"))
+        assertTrue(snap.unlock.weekMet)
+        assertTrue(snap.unlock.unlocked)
+
+        // Next Monday the week starts over.
+        val monday = e.snapshot(friday, at("2026-12-14T17:00"))
+        assertTrue(!monday.unlock.workMet)
+    }
+
+    @Test
+    fun `weekends only need the productive minutes`() {
+        val e = Economy(gated, ZONE)
+        val snap = e.snapshot(listOf(activity("c", coding, "2026-12-12T10:00", "2026-12-12T10:30")), at("2026-12-12T11:00"))
+        assertTrue(snap.unlock.unlocked)
     }
 }

@@ -4,21 +4,40 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 
-/** Earn rate: [activityMinutes] of activity earns [rewardMinutes] of reward time (e.g. 3:1). */
-data class Rate(val activityMinutes: Int, val rewardMinutes: Int) {
+/**
+ * A rate in points per minute, kept in thousandths of a point so 1.5 pt/min is exact (1500).
+ * Activities earn at their rate; rewards cost their rate while they run.
+ * All point amounts in the ledger are milli-points (1 point = 1000).
+ */
+data class PointRate(val milliPerMinute: Int) {
     init {
-        require(activityMinutes > 0 && rewardMinutes > 0) { "Rate parts must be positive" }
+        require(milliPerMinute >= 0) { "Rate can't be negative" }
     }
 
-    fun earnedMillis(activityMillis: Long): Long = activityMillis * rewardMinutes / activityMinutes
+    /** Milli-points earned or spent over [millis] of time (rounded down). */
+    fun pointsFor(millis: Long): Long = millis * milliPerMinute / 60_000
+
+    /** How much time [milliPoints] buys at this rate (rounded down). Free rates never run out. */
+    fun millisFor(milliPoints: Long): Long =
+        if (milliPerMinute == 0) Long.MAX_VALUE else milliPoints.coerceAtLeast(0) * 60_000 / milliPerMinute
+
+    companion object {
+        fun perMinute(points: Double) = PointRate(Math.round(points * 1000).toInt())
+        val ONE = PointRate(1000)
+    }
 }
 
 data class Activity(
     val id: String,
     val name: String,
-    val rate: Rate,
+    val earn: PointRate,
+    /** Work counts toward the daily/weekly work requirement instead of the productive one. */
+    val work: Boolean = false,
     val archived: Boolean = false,
-)
+) {
+    /** Productive time is anything that earns points and isn't work. */
+    val productive: Boolean get() = !work && earn.milliPerMinute > 0
+}
 
 data class Reward(
     val id: String,
@@ -30,9 +49,14 @@ data class Reward(
     /** Whether the reward's apps/domains are locked when no valid session is running. */
     val hardBlock: Boolean = true,
     val archived: Boolean = false,
+    /** Points per minute while a session for this reward runs (after any daily grant is used up). */
+    val cost: PointRate = PointRate.ONE,
 )
 
-/** A free allowance that resets at local midnight and can only be spent by [rewardIds]. */
+/**
+ * Free minutes that unlock [rewardIds] directly each day, without costing points.
+ * They reset at local midnight and never turn into points.
+ */
 data class DailyGrant(
     val id: String,
     val name: String,
@@ -57,7 +81,24 @@ data class BlackoutWindow(val id: String, val window: TimeWindow)
 /** Caps total reward spending (daily grants + pool combined) inside each occurrence of [window]. */
 data class FocusWindow(val id: String, val window: TimeWindow, val capMinutes: Int)
 
+/**
+ * What must be done each day before rewards unlock, and the balance cap.
+ * The defaults require nothing, so a config without rules behaves like plain earn-and-spend.
+ */
+data class Rules(
+    /** Work needed on [workDays] before rewards unlock (0 = none). */
+    val workMinutesPerDay: Int = 0,
+    /** Once this much work is logged in the week (Mon-Sun), the daily work need is skipped (0 = off). */
+    val workMinutesPerWeek: Int = 0,
+    val workDays: Set<DayOfWeek> = DayOfWeek.entries.filter { it.value <= 5 }.toSet(),
+    /** Productive (non-work, point-earning) minutes needed each day before rewards unlock. */
+    val productiveMinutesPerDay: Int = 0,
+    /** The balance can't grow past this many points; earning above it is lost. Null = no cap. */
+    val maxBalancePoints: Int? = null,
+)
+
 data class Config(
+    val rules: Rules = Rules(),
     val activities: List<Activity> = emptyList(),
     val rewards: List<Reward> = emptyList(),
     val grants: List<DailyGrant> = emptyList(),
