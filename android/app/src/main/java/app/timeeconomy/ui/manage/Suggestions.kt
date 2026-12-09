@@ -34,6 +34,17 @@ import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
 import app.timeeconomy.formatMinutes
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Insights
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.IconBadge
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.ProgressLine
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.night
+import app.timeeconomy.ui.common.spend
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import app.timeeconomy.usage.AppUsage
@@ -130,41 +141,53 @@ fun SuggestionsScreenContent(
 ) {
     Scaffold(topBar = { BackTopBar("Block suggestions") { onNavigate(SuggestionsNavIntent.GoBack) } }) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
+            val colors = MaterialTheme.colorScheme
             if (!data.hasAccess) {
-                Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("See which apps take most of your time, and turn them into rewards.")
-                    Text(
-                        "This needs Usage access: find Time Economy in the list and switch it on. Nothing leaves your phone.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(onClick = { onNavigate(SuggestionsNavIntent.OpenUsageAccess) }) { Text("Open Usage access") }
+                Column(Modifier.padding(padding).padding(top = 8.dp)) {
+                    AppCard(ScreenPadding) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Default.Insights, colors.night)
+                            Text("See which apps take most of your time, and turn them into rewards.", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "This needs Usage access: find Time Economy in the list and switch it on. Nothing leaves your phone.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Button(onClick = { onNavigate(SuggestionsNavIntent.OpenUsageAccess) }) { Text("Open Usage access") }
+                        }
+                    }
                 }
                 return@ScreenResourceNotNull
             }
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                item {
-                    Text(
-                        "Your most-used apps in the last 7 days that aren't rewards yet.",
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+            val max = data.suggestions.maxOfOrNull { it.foregroundMillis }?.coerceAtLeast(1) ?: 1
+            LazyColumn(
+                Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { ListHint("Your most-used apps in the last 7 days that aren't rewards yet.") }
                 if (data.suggestions.isEmpty()) {
-                    item { Text("Nothing to suggest: every app you use a lot is already a reward.", Modifier.padding(16.dp)) }
+                    item {
+                        AppCard(ScreenPadding) {
+                            CardRow("Nothing to suggest", "Every app you use a lot is already a reward", Icons.Default.Insights, colors.night)
+                        }
+                    }
                 }
                 items(data.suggestions, key = { it.packageName }) { app ->
-                    ListItem(
-                        headlineContent = { Text(app.label) },
-                        supportingContent = {
-                            Column {
-                                Text("${formatMinutes(app.foregroundMillis)} in 7 days · ${formatMinutes(app.foregroundMillis / 7)} a day")
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                                    Button(onClick = { onEvent(SuggestionsEvent.CreateReward(app)) }) { Text("Make reward") }
-                                    AddToRewardButton(data.rewards) { onEvent(SuggestionsEvent.AddToReward(app, it)) }
-                                }
+                    AppCard(ScreenPadding) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ProgressLine(
+                                app.label,
+                                "${formatMinutes(app.foregroundMillis / 7)} a day",
+                                app.foregroundMillis.toFloat() / max,
+                                colors.spend,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onEvent(SuggestionsEvent.CreateReward(app)) }) { Text("Make reward") }
+                                AddToRewardButton(data.rewards) { onEvent(SuggestionsEvent.AddToReward(app, it)) }
                             }
-                        },
-                    )
+                        }
+                    }
                 }
             }
         }

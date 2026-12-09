@@ -27,6 +27,19 @@ import app.timeeconomy.data.sync.SupabaseApi
 import app.timeeconomy.data.sync.SyncManager
 import app.timeeconomy.data.sync.SyncStatus
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Info
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.IconBadge
+import app.timeeconomy.ui.common.Notice
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.night
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -129,33 +142,55 @@ fun AccountScreenContent(
 ) {
     Scaffold(topBar = { BackTopBar("Sync account") { onNavigate(AccountNavIntent.GoBack) } }) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
-            Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            val colors = MaterialTheme.colorScheme
+            Column(Modifier.padding(padding).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                state.message?.let { Notice(Icons.Default.Info, it, colors.earn, ScreenPadding) }
                 val account = data.account
-                if (account == null) {
-                    Text("Sign in to keep your balance, rules and sessions in sync with your Mac. Everything works offline without an account.")
-                    OutlinedTextField(
-                        state.form.email, { onEvent(AccountEvent.FormChanged(state.form.copy(email = it))) },
-                        label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    )
-                    OutlinedTextField(
-                        state.form.password, { onEvent(AccountEvent.FormChanged(state.form.copy(password = it))) },
-                        label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
-                    Button(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignIn) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Sign in")
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (account == null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IconBadge(Icons.Default.CloudSync, colors.night)
+                                Text(
+                                    "Sign in to keep your balance, rules and sessions in sync with your Mac. Everything works offline without an account.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            OutlinedTextField(
+                                state.form.email, { onEvent(AccountEvent.FormChanged(state.form.copy(email = it))) },
+                                label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            )
+                            OutlinedTextField(
+                                state.form.password, { onEvent(AccountEvent.FormChanged(state.form.copy(password = it))) },
+                                label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                visualTransformation = PasswordVisualTransformation(),
+                            )
+                            Button(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignIn) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Sign in")
+                            }
+                            TextButton(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignUp) }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
+                        } else {
+                            val last = data.sync.lastSyncedAt?.atZone(ZoneId.systemDefault())?.format(STAMP) ?: "never"
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IconBadge(if (data.sync.error == null) Icons.Default.CloudDone else Icons.Default.CloudOff, if (data.sync.error == null) colors.earn else colors.error)
+                                Column(Modifier.weight(1f)) {
+                                    Text(account.email, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        (if (data.pending == 0) "Everything is synced" else "${data.pending} change(s) waiting") + " · last $last",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            data.sync.error?.let { Text("Last error: $it", color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = !data.sync.running, onClick = { onEvent(AccountEvent.SyncNow) }) { Text("Sync now") }
+                                OutlinedButton(onClick = { onEvent(AccountEvent.SignOut) }) { Text("Sign out") }
+                            }
+                        }
                     }
-                    TextButton(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignUp) }) { Text("Create account") }
-                } else {
-                    Text("Signed in as ${account.email}", style = MaterialTheme.typography.titleMedium)
-                    val last = data.sync.lastSyncedAt?.atZone(ZoneId.systemDefault())?.format(STAMP) ?: "never"
-                    Text("Last synced: $last")
-                    Text(if (data.pending == 0) "Everything is synced." else "${data.pending} change(s) waiting to sync.")
-                    data.sync.error?.let { Text("Last error: $it", color = MaterialTheme.colorScheme.error) }
-                    Button(enabled = !data.sync.running, onClick = { onEvent(AccountEvent.SyncNow) }) { Text("Sync now") }
-                    OutlinedButton(onClick = { onEvent(AccountEvent.SignOut) }) { Text("Sign out") }
                 }
             }
         }

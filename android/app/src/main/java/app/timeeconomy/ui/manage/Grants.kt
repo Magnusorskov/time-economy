@@ -19,6 +19,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,6 +39,16 @@ import app.timeeconomy.core.Reward
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Today
+import app.timeeconomy.ui.common.AddFab
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.Pill
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.spend
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -132,19 +143,28 @@ fun GrantsScreenContent(
     Scaffold(
         topBar = { BackTopBar("Daily free grants") { onNavigate(GrantsNavIntent.GoBack) } },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(GrantsEvent.Add) }) { Icon(Icons.Default.Add, "Add grant") }
+            AddFab("Add grant") { onEvent(GrantsEvent.Add) }
         },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val names = data.rewards.associate { it.id to it.name }
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                items(data.grants, key = { it.id }) { g ->
-                    ListItem(
-                        modifier = Modifier.clickable { onEvent(GrantsEvent.Edit(g)) },
-                        headlineContent = { Text("${g.name} · ${g.minutesPerDay} min/day") },
-                        supportingContent = { Text("For " + g.rewardIds.mapNotNull { names[it] }.joinToString()) },
-                    )
+            val colors = MaterialTheme.colorScheme
+            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+                if (data.grants.isNotEmpty()) item {
+                    AppCard(ScreenPadding) {
+                        data.grants.forEachIndexed { i, g ->
+                            if (i > 0) RowDivider()
+                            CardRow(
+                                title = g.name,
+                                subtitle = "For " + g.rewardIds.mapNotNull { names[it] }.joinToString(),
+                                icon = Icons.Default.Today,
+                                tint = colors.spend,
+                                onClick = { onEvent(GrantsEvent.Edit(g)) },
+                            ) { Pill("${g.minutesPerDay} min/day", colors.spend) }
+                        }
+                    }
                 }
+                item { ListHint("Free minutes for chosen rewards, every day. They never turn into points and expire at midnight.") }
             }
             state.form?.let { GrantDialog(state, it, data.rewards, onEvent) }
         }

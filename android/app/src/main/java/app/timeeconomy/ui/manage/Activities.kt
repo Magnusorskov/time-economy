@@ -38,6 +38,16 @@ import app.timeeconomy.parseRate
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.foundation.layout.PaddingValues
+import app.timeeconomy.ui.common.AddFab
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.RateChip
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.iconForName
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -141,20 +151,28 @@ fun ActivitiesScreenContent(
     Scaffold(
         topBar = { BackTopBar("Activities") { onNavigate(ActivitiesNavIntent.GoBack) } },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(ActivitiesEvent.Add) }) { Icon(Icons.Default.Add, "Add activity") }
+            AddFab("Add activity") { onEvent(ActivitiesEvent.Add) }
         },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                items(data.activities, key = { it.id }) { a ->
-                    ListItem(
-                        modifier = Modifier.clickable { onEvent(ActivitiesEvent.Edit(a)) },
-                        headlineContent = { Text(if (a.archived) "${a.name} (archived)" else a.name) },
-                        supportingContent = {
-                            Text("${formatRate(a.earn.milliPerMinute)} pt/min" + if (a.work) " · work" else if (a.productive) " · productive" else "")
-                        },
-                    )
+            val colors = MaterialTheme.colorScheme
+            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+                item {
+                    AppCard(ScreenPadding) {
+                        data.activities.forEachIndexed { i, a ->
+                            if (i > 0) RowDivider()
+                            CardRow(
+                                title = if (a.archived) "${a.name} (archived)" else a.name,
+                                subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Earns nothing",
+                                icon = iconForName(a.name, isReward = false, work = a.work),
+                                tint = colors.earn,
+                                enabled = !a.archived,
+                                onClick = { onEvent(ActivitiesEvent.Edit(a)) },
+                            ) { RateChip(a.earn.milliPerMinute, earning = true) }
+                        }
+                    }
                 }
+                item { ListHint("Work activities count toward the daily work target. Anything else that earns points counts as productive time.") }
             }
         }
     }

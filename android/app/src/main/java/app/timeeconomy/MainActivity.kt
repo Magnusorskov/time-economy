@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -15,6 +17,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,9 +50,15 @@ import app.timeeconomy.ui.manage.RewardsScreen
 import app.timeeconomy.ui.protection.ProtectionScreen
 import app.timeeconomy.ui.schedules.SchedulesScreen
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.timeeconomy.data.AppearanceRepository
+import app.timeeconomy.ui.appearance.AppearanceScreen
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var appearanceRepository: AppearanceRepository
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -57,7 +67,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { TimeEconomyTheme { AppNavigation() } }
+        setContent {
+            val appearance by appearanceRepository.appearance.collectAsStateWithLifecycle()
+            TimeEconomyTheme(appearance) { AppNavigation() }
+        }
     }
 }
 
@@ -73,6 +86,7 @@ private object Routes {
     const val SCHEDULES = "manage/schedules"
     const val PROTECTION = "manage/protection"
     const val ACCOUNT = "manage/account"
+    const val APPEARANCE = "manage/appearance"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -97,19 +111,27 @@ private fun AppNavigation() {
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = current == tab.route || (tab.route == Routes.MANAGE && current?.startsWith("manage/") == true),
                         onClick = { selectTab(tab.route) },
                         icon = { Icon(tab.icon, contentDescription = null) },
                         label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                     )
                 }
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier.padding(padding)) {
+        // Only the bottom bar is padded here: each screen handles the status bar itself.
+        NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier
+                .padding(bottom = padding.calculateBottomPadding())
+                .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
+        ) {
             composable(Routes.DASHBOARD) {
                 DashboardScreen(onNavigate = { intent ->
                     when (intent) {
@@ -130,6 +152,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Schedules -> Routes.SCHEDULES
                             ManageNavIntent.Protection -> Routes.PROTECTION
                             ManageNavIntent.Account -> Routes.ACCOUNT
+                            ManageNavIntent.Appearance -> Routes.APPEARANCE
                         },
                     )
                 })
@@ -155,6 +178,7 @@ private fun AppNavigation() {
             composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { nav.popBackStack() }) }
         }
     }
 }

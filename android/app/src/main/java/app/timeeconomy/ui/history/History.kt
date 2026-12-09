@@ -3,12 +3,27 @@ package app.timeeconomy.ui.history
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.PageHeader
+import app.timeeconomy.ui.common.Pill
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.iconForName
+import app.timeeconomy.ui.common.spend
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -23,7 +38,6 @@ import app.timeeconomy.formatMinutes
 import app.timeeconomy.formatPoints
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
-import app.timeeconomy.ui.common.SectionTitle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.LocalTime
@@ -109,37 +123,59 @@ fun HistoryScreen(viewModel: HistoryViewModel = hiltViewModel(), onNavigate: (Hi
 private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM")
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavIntent) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Column {
-        TopAppBar(title = { Text("History") })
         ScreenResourceNotNull(state.data) { data ->
-            if (data.days.isEmpty()) {
-                Text("No finished sessions yet.", Modifier.fillMaxSize())
-                return@ScreenResourceNotNull
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize().statusBarsPadding(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item { PageHeader("History", overline = "Finished sessions") }
+                if (data.days.isEmpty()) {
+                    item {
+                        AppCard(ScreenPadding) {
+                            CardRow("Nothing yet", "Finished sessions show up here", Icons.Default.History, colors.onSurfaceVariant)
+                        }
+                    }
+                }
                 data.days.forEach { day ->
                     item(key = day.date.toString()) {
-                        SectionTitle("${day.date.format(DAY)} · +${formatPoints(day.earnedPoints)} / -${formatPoints(day.spentPoints)}")
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(day.date.format(DAY), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Pill("+${formatPoints(day.earnedPoints)}", colors.earn)
+                            Pill("-${formatPoints(day.spentPoints)}", colors.spend)
+                        }
                     }
-                    items(day.entries, key = { it.id }) { entry ->
-                        val sign = if (entry.kind == SessionKind.ACTIVITY) "+" else "-"
-                        ListItem(
-                            headlineContent = { Text(entry.name) },
-                            supportingContent = {
-                                Text(
-                                    listOfNotNull(
-                                        "${entry.start.format(TIME)}–${entry.end.format(TIME)} (${formatMinutes(entry.durationMillis)})",
+                    item(key = day.date.toString() + "-list") {
+                        AppCard(ScreenPadding) {
+                            day.entries.forEachIndexed { i, entry ->
+                                if (i > 0) RowDivider()
+                                val isActivity = entry.kind == SessionKind.ACTIVITY
+                                val tint = if (isActivity) colors.earn else colors.spend
+                                CardRow(
+                                    title = entry.name,
+                                    subtitle = listOfNotNull(
+                                        "${entry.start.format(TIME)}–${entry.end.format(TIME)} · ${formatMinutes(entry.durationMillis)}",
                                         entry.note,
                                     ).joinToString(" · "),
-                                )
-                            },
-                            trailingContent = {
-                                Text("$sign${formatPoints(entry.amountPoints)}", style = MaterialTheme.typography.titleMedium)
-                            },
-                        )
+                                    icon = iconForName(entry.name, isReward = !isActivity),
+                                    tint = tint,
+                                ) {
+                                    Text(
+                                        (if (isActivity) "+" else "-") + formatPoints(entry.amountPoints).removeSuffix(" pts"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = tint,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

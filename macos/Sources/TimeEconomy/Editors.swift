@@ -51,6 +51,7 @@ private enum Editing: Identifiable {
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.theme) private var theme
     @State private var editing: Editing?
 
     var body: some View {
@@ -58,7 +59,8 @@ struct SettingsView: View {
         List {
             Section {
                 ForEach(c.activities) { a in
-                    row(a.name + (a.archived ? " (archived)" : ""), "\(formatRate(a.earn)) pt/min\(a.work ? " · work" : "")") {
+                    row(a.name + (a.archived ? " (archived)" : ""), a.work ? "Work" : "Productive",
+                        symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
                 }
@@ -67,8 +69,9 @@ struct SettingsView: View {
 
             Section {
                 ForEach(c.rewards) { r in
-                    let sites = r.domains.isEmpty ? "" : " · " + r.domains.sorted().joined(separator: ", ")
-                    row(r.name + (r.archived ? " (archived)" : ""), "\(formatRate(r.cost)) pt/min\(sites)") { editing = .reward(r) }
+                    let sites = r.domains.isEmpty ? (r.id == browsingRewardId ? "Unlocks all blocked sites" : "Apps only") : r.domains.sorted().joined(separator: ", ")
+                    row(r.name + (r.archived ? " (archived)" : ""), sites,
+                        symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
                 Button("Add reward") { editing = .reward(nil) }
             } header: { Text("Rewards: what costs points") }
@@ -76,7 +79,7 @@ struct SettingsView: View {
             Section {
                 ForEach(c.grants) { g in
                     let names = g.rewardIds.compactMap { c.reward($0)?.name }.sorted().joined(separator: ", ")
-                    row(g.name, "\(g.minutesPerDay) min/day for \(names.isEmpty ? "no rewards" : names)") { editing = .grant(g) }
+                    row(g.name, "\(g.minutesPerDay) min/day for \(names.isEmpty ? "no rewards" : names)", symbol: "gift.fill", tint: theme.spend) { editing = .grant(g) }
                 }
                 Button("Add grant") { editing = .grant(nil) }
             } header: { Text("Daily free grants") }
@@ -84,8 +87,9 @@ struct SettingsView: View {
             Section {
                 ForEach(c.windows) { w in
                     let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    row(w.type == .BLACKOUT ? "Sleep blackout" : "Focus window",
-                        w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards") { editing = .window(w) }
+                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Focus window",
+                        w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
+                        symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
                 Button("Add schedule") { editing = .window(nil) }
             } header: { Text("Schedules") }
@@ -104,13 +108,16 @@ struct SettingsView: View {
         }
     }
 
-    private func row(_ title: String, _ subtitle: String, edit: @escaping () -> Void) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
+    private func row(_ title: String, _ subtitle: String, symbol: String, tint: Color, rate: (Int, Bool)? = nil,
+                     edit: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            IconBadge(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if let rate { RateChip(rate: rate.0, earning: rate.1) }
             Button("Edit", action: edit)
         }
     }

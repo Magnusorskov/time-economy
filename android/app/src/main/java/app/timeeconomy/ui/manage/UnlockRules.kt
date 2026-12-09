@@ -28,6 +28,17 @@ import androidx.lifecycle.viewModelScope
 import app.timeeconomy.core.Rules
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.Work
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.IconBadge
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.night
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -137,53 +148,69 @@ fun UnlockRulesScreenContent(
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { _ ->
             val form = state.shown ?: return@ScreenResourceNotNull
             val change = { f: UnlockRulesForm -> onEvent(UnlockRulesEvent.FormChanged(f)) }
+            val colors = MaterialTheme.colorScheme
             Column(
-                Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
+                ListHint(
                     "Rewards stay locked each day until the work and productive time below are logged. " +
                         "The work break (focus windows) is always allowed.",
-                    style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedTextField(
-                    value = form.workHoursPerDay, onValueChange = { change(form.copy(workHoursPerDay = it)) },
-                    label = { Text("Work hours per work day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    supportingText = { Text("Logged with activities marked as work. 0 = no work needed") },
-                )
-                OutlinedTextField(
-                    value = form.workHoursPerWeek, onValueChange = { change(form.copy(workHoursPerWeek = it)) },
-                    label = { Text("Work hours per week") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    supportingText = { Text("Once reached (Mon–Sun), the daily work need is skipped. 0 = off") },
-                )
-                Text("Work days", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DayOfWeek.entries.forEach { d ->
-                        FilterChip(
-                            selected = d in form.workDays,
-                            onClick = { change(form.copy(workDays = if (d in form.workDays) form.workDays - d else form.workDays + d)) },
-                            label = { Text(d.getDisplayName(TextStyle.NARROW, Locale.getDefault())) },
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Default.Work, colors.earn)
+                            Text("Work", style = MaterialTheme.typography.titleMedium)
+                        }
+                        OutlinedTextField(
+                            value = form.workHoursPerDay, onValueChange = { change(form.copy(workHoursPerDay = it)) },
+                            label = { Text("Hours per work day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            supportingText = { Text("Logged with activities marked as work. 0 = no work needed") },
+                        )
+                        OutlinedTextField(
+                            value = form.workHoursPerWeek, onValueChange = { change(form.copy(workHoursPerWeek = it)) },
+                            label = { Text("Hours per week") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            supportingText = { Text("Once reached (Mon–Sun), the daily need is skipped. 0 = off") },
+                        )
+                        Text("Work days", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            DayOfWeek.entries.forEach { d ->
+                                FilterChip(
+                                    selected = d in form.workDays,
+                                    onClick = { change(form.copy(workDays = if (d in form.workDays) form.workDays - d else form.workDays + d)) },
+                                    label = { Text(d.getDisplayName(TextStyle.NARROW, Locale.getDefault())) },
+                                )
+                            }
+                        }
+                    }
+                }
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Default.Bolt, colors.earn)
+                            Text("Productive time", style = MaterialTheme.typography.titleMedium)
+                        }
+                        OutlinedTextField(
+                            value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
+                            label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            supportingText = { Text("Any activity that earns points and isn't work") },
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
-                    label = { Text("Productive minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    supportingText = { Text("Any activity that earns points and isn't work") },
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Points expire every Monday")
-                        Text("Save up during the week, spend on the weekend", style = MaterialTheme.typography.bodySmall)
+                AppCard(ScreenPadding) {
+                    CardRow("Points expire every Monday", "Save up during the week, spend on the weekend", Icons.Default.EventRepeat, colors.night) {
+                        Switch(checked = form.weeklyReset, onCheckedChange = { change(form.copy(weeklyReset = it)) })
                     }
-                    Switch(checked = form.weeklyReset, onCheckedChange = { change(form.copy(weeklyReset = it)) })
                 }
+                Column(ScreenPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.form != null && state.parsed == null) Text("Check the numbers above", color = MaterialTheme.colorScheme.error)
                 Button(enabled = state.canSave, onClick = { onEvent(UnlockRulesEvent.Save) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Save")
+                }
                 }
             }
         }

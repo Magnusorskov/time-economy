@@ -28,38 +28,54 @@ class MainView extends WatchUi.View {
         WatchUi.requestUpdate();
     }
 
+    // Mint theme accents, matching the phone and Mac (dark variants).
+    const EARN = 0x3DDC97;
+    const EARN_SOFT = 0x15302A;
+    const SPEND = 0xFFB454;
+    const NIGHT = 0xA5A2FF;
+    const MUTED = 0x9DA6B0;
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var w = dc.getWidth();
         var h = dc.getHeight();
+        var center = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
 
+        // Soft tinted header holding the points, like the phone's hero.
+        dc.setColor(EARN_SOFT, Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(0, 0, w, h * 0.48);
+
         var snap = Snapshot.get();
         var bed = snap == null ? null : snap["bed"];
-        dc.drawText(w / 2, h * 0.22, Graphics.FONT_XTINY, bed != null ? "Bedtime" : "Points", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(w / 2, h * 0.36, Graphics.FONT_NUMBER_MEDIUM, Snapshot.points().format("%d"), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.setColor(bed != null ? NIGHT : EARN, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 0.17, Graphics.FONT_XTINY, bed != null ? "BEDTIME" : "POINTS", center);
+        dc.setColor(EARN, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 0.33, Graphics.FONT_NUMBER_MEDIUM, Snapshot.points().format("%d"), center);
 
         var act = Snapshot.active();
         if (act != null) {
             var reward = "REWARD".equals(act["kind"] as Object?);
-            dc.setColor(reward ? Graphics.COLOR_ORANGE : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h * 0.56, Graphics.FONT_SMALL, act["name"] as String, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            var tint = reward ? SPEND : EARN;
+            dc.setColor(tint, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(w * 0.22, h * 0.57, 5);
+            dc.drawText(w / 2, h * 0.57, Graphics.FONT_XTINY, act["name"] as String, center);
             var t = act["stop"] != null
                 ? Snapshot.clock((act["stop"] as Number) - Snapshot.now()) + " left"
                 : Snapshot.clock(Snapshot.now() - (act["start"] as Number));
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h * 0.68, Graphics.FONT_MEDIUM, t, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.drawText(w / 2, h * 0.68, Graphics.FONT_MEDIUM, t, center);
         } else {
-            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h * 0.6, Graphics.FONT_SMALL, "Nothing running", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.setColor(MUTED, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, h * 0.58, Graphics.FONT_XTINY, "Nothing running", center);
             var lock = Snapshot.lock();
             if (lock != null) {
-                dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(w / 2, h * 0.71, Graphics.FONT_XTINY, "Unlock: " + lock, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+                dc.setColor(SPEND, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(w / 2, h * 0.69, Graphics.FONT_XTINY, "Unlock: " + lock, center);
             }
         }
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 0.84, Graphics.FONT_XTINY, PhoneLink.outbox().size() > 0 ? "Waiting for phone…" : "Tap for actions", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(w / 2, h * 0.84, Graphics.FONT_XTINY, PhoneLink.outbox().size() > 0 ? "Waiting for phone…" : "Tap for actions", center);
     }
 }
 
