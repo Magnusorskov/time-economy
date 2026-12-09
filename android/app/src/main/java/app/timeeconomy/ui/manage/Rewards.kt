@@ -176,7 +176,7 @@ class RewardsViewModel @Inject constructor(
             is RewardsEvent.Edit -> form.value = event.reward.let {
                 RewardsForm(
                     it.id, it.name, it.packages, it.domains.sorted().joinToString("\n"), it.hardBlock,
-                    (it.cost.milliPerMinute / 1000).coerceAtLeast(1).toString(), it.style.icon, it.style.color, it.style.position,
+                    ((it.cost.milliPerMinute + 500) / 1000).coerceAtLeast(1).toString(), it.style.icon, it.style.color, it.style.position,
                 )
             }
             is RewardsEvent.FormChanged -> form.value = event.form

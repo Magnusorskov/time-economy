@@ -205,7 +205,13 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun read(pkg: String): Foreground {
-        val root = rootInActiveWindow
+        // The active window can be this app's lock overlay (after it's tapped), which would hide
+        // the browser's address bar: read the app's own window then.
+        val root = rootInActiveWindow?.takeIf { it.packageName == pkg }
+            ?: runCatching {
+                windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName == pkg }?.root
+            }.getOrNull()
+            ?: rootInActiveWindow
         // While the address bar is being typed in, its text is a draft, not the page: treat the
         // page as unknown (keep things as they are) instead of locking on half-typed addresses.
         val typing = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
