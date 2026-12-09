@@ -1,0 +1,217 @@
+package app.timeeconomy.data.sync
+
+import android.content.Context
+import android.util.Log
+import androidx.core.content.edit
+import app.timeeconomy.data.ActivityEntity
+import app.timeeconomy.data.ConfigDao
+import app.timeeconomy.data.GrantEntity
+import app.timeeconomy.data.RewardEntity
+import app.timeeconomy.data.SessionDao
+import app.timeeconomy.data.SessionEntity
+import app.timeeconomy.data.WindowEntity
+import app.timeeconomy.data.WindowType
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Instant
+import java.time.OffsetDateTime
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SyncStatus(
+    val lastSyncedAt: Instant? = null,
+    val running: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Two-way sync with Supabase. Local changes are pushed first (an offline outbox: every unsynced
+ * row is retried until the server accepts it), then everything changed on the server is pulled.
+ * Session ids are UUIDs and merges keep the earliest stop, so retries never double-count.
+ */
+@Singleton
+class SyncManager @Inject constructor(
+    @ApplicationContext context: Context,
+    private val api: SupabaseApi,
+    private val configDao: ConfigDao,
+    private val sessionDao: SessionDao,
+    private val appScope: CoroutineScope,
+) {
+    private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+    private val nudges = Channel<Unit>(Channel.CONFLATED)
+    private var loop: Job? = null
+
+    private val _status = MutableStateFlow(SyncStatus(lastSyncedAt = prefs.getLong("last", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)))
+    val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    val pendingCount = sessionDao.pendingCount()
+
+    /** Starts syncing: right away, after local changes, and every 30 seconds. Safe to call twice. */
+    fun start() {
+        if (loop != null) return
+        loop = appScope.launch {
+            // Push soon after any local change.
+            launch {
+                sessionDao.pendingCount().distinctUntilChanged().filter { it > 0 }.collect { nudges.trySend(Unit) }
+            }
+            while (true) {
+                if (api.account.value != null) syncNow()
+                withTimeoutOrNull(PERIOD_MS) { nudges.receive() }
+                delay(1_000) // let bursts of edits settle
+            }
+        }
+    }
+
+    fun requestSync() {
+        nudges.trySend(Unit)
+    }
+
+    /** Forget pull cursors, e.g. after signing in to a different account. */
+    fun resetCursors() = prefs.edit { clear() }
+
+    suspend fun syncNow(): Boolean = mutex.withLock {
+        if (api.account.value == null) return false
+        _status.value = _status.value.copy(running = true)
+        return try {
+            push()
+            pull()
+            val now = Instant.now()
+            prefs.edit { putLong("last", now.toEpochMilli()) }
+            _status.value = SyncStatus(lastSyncedAt = now)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Sync failed", e)
+            _status.value = _status.value.copy(running = false, error = e.message ?: e.javaClass.simpleName)
+            false
+        }
+    }
+
+    // ---- push -------------------------------------------------------------------------------------
+
+    private suspend fun push() {
+        val activities = configDao.dirtyActivities()
+        api.upsert("activities", JSONArray(activities.map { it.toJson() }))
+        activities.forEach { configDao.markActivityClean(it.id, it.updatedAt) }
+
+        val rewards = configDao.dirtyRewards()
+        api.upsert("rewards", JSONArray(rewards.map { it.toJson() }))
+        rewards.forEach { configDao.markRewardClean(it.id, it.updatedAt) }
+
+        val grants = configDao.dirtyGrants()
+        api.upsert("grants", JSONArray(grants.map { it.toJson() }))
+        grants.forEach { configDao.markGrantClean(it.id, it.updatedAt) }
+
+        val windows = configDao.dirtyWindows()
+        api.upsert("windows", JSONArray(windows.map { it.toJson() }))
+        windows.forEach { configDao.markWindowClean(it.id, it.updatedAt) }
+
+        val sessions = sessionDao.unsynced()
+        api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
+        val now = System.currentTimeMillis()
+        sessions.forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
+    }
+
+    // ---- pull -------------------------------------------------------------------------------------
+
+    private suspend fun pull() {
+        pullTable("activities") { configDao.applyRemote(activityFrom(it)) }
+        pullTable("rewards") { configDao.applyRemote(rewardFrom(it)) }
+        pullTable("grants") { configDao.applyRemote(grantFrom(it)) }
+        pullTable("windows") { configDao.applyRemote(windowFrom(it)) }
+        val now = System.currentTimeMillis()
+        pullTable("sessions") { sessionDao.applyRemote(sessionFrom(it), now) }
+    }
+
+    private suspend fun pullTable(table: String, apply: suspend (JSONObject) -> Unit) {
+        val rows = api.changedSince(table, prefs.getString("cursor_$table", null))
+        var cursor: String? = null
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            apply(row)
+            cursor = row.getString("updated_at")
+        }
+        if (cursor != null) prefs.edit { putString("cursor_$table", cursor) }
+    }
+
+    companion object {
+        private const val TAG = "SyncManager"
+        private const val PERIOD_MS = 30_000L
+    }
+}
+
+// ---- JSON mapping (column names match supabase/migrations) -------------------------------------
+
+private fun iso(millis: Long) = Instant.ofEpochMilli(millis).toString()
+private fun parseMillis(value: String) = OffsetDateTime.parse(value).toInstant().toEpochMilli()
+
+private fun JSONArray.strings(): Set<String> = (0 until length()).map { get(it).toString() }.toSet()
+
+private fun ActivityEntity.toJson() = JSONObject()
+    .put("id", id).put("name", name)
+    .put("activity_minutes", activityMinutes).put("reward_minutes", rewardMinutes)
+    .put("archived", archived)
+
+private fun RewardEntity.toJson() = JSONObject()
+    .put("id", id).put("name", name)
+    .put("packages", JSONArray(packages.toList())).put("domains", JSONArray(domains.toList()))
+    .put("hard_block", hardBlock).put("archived", archived)
+
+private fun GrantEntity.toJson() = JSONObject()
+    .put("id", id).put("name", name).put("minutes_per_day", minutesPerDay)
+    .put("reward_ids", JSONArray(rewardIds.toList())).put("deleted", deleted)
+
+private fun WindowEntity.toJson() = JSONObject()
+    .put("id", id).put("type", type.name)
+    .put("start_minute", startMinute).put("end_minute", endMinute)
+    .put("days", JSONArray(days.mapNotNull { it.toIntOrNull() })).put("cap_minutes", capMinutes)
+    .put("deleted", deleted)
+
+private fun SessionEntity.toJson() = JSONObject()
+    .put("id", id).put("kind", kind).put("target_id", targetId)
+    .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
+    .put("device", android.os.Build.MODEL)
+
+private fun activityFrom(o: JSONObject) = ActivityEntity(
+    id = o.getString("id"), name = o.getString("name"),
+    activityMinutes = o.getInt("activity_minutes"), rewardMinutes = o.getInt("reward_minutes"),
+    archived = o.optBoolean("archived"), dirty = false, updatedAt = 0,
+)
+
+private fun rewardFrom(o: JSONObject) = RewardEntity(
+    id = o.getString("id"), name = o.getString("name"),
+    packages = o.getJSONArray("packages").strings(), domains = o.getJSONArray("domains").strings(),
+    hardBlock = o.optBoolean("hard_block", true), archived = o.optBoolean("archived"), dirty = false, updatedAt = 0,
+)
+
+private fun grantFrom(o: JSONObject) = GrantEntity(
+    id = o.getString("id"), name = o.getString("name"), minutesPerDay = o.getInt("minutes_per_day"),
+    rewardIds = o.getJSONArray("reward_ids").strings(), deleted = o.optBoolean("deleted"), dirty = false, updatedAt = 0,
+)
+
+private fun windowFrom(o: JSONObject) = WindowEntity(
+    id = o.getString("id"), type = WindowType.valueOf(o.getString("type")),
+    startMinute = o.getInt("start_minute"), endMinute = o.getInt("end_minute"),
+    days = o.getJSONArray("days").strings(), capMinutes = o.optInt("cap_minutes"),
+    deleted = o.optBoolean("deleted"), dirty = false, updatedAt = 0,
+)
+
+private fun sessionFrom(o: JSONObject) = SessionEntity(
+    id = o.getString("id"), kind = o.getString("kind"), targetId = o.getString("target_id"),
+    startMillis = parseMillis(o.getString("start_at")),
+    endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
+)

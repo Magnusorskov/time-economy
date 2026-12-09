@@ -16,6 +16,10 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+
+        // Publishable values (safe to ship in the app); row-level security protects the data.
+        buildConfigField("String", "SUPABASE_URL", "\"https://xcfxtqlylotgoehlaglg.supabase.co\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_4QnZTJ6jC_k1fdUMH5iJIQ_4wtIVRkm\"")
     }
 
     buildTypes {
@@ -32,7 +36,10 @@ android {
 
     kotlinOptions { jvmTarget = "17" }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 ksp {
@@ -59,6 +66,8 @@ dependencies {
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
     ksp("androidx.room:room-compiler:2.7.1")
+
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation("com.google.dagger:hilt-android:2.56.2")
     ksp("com.google.dagger:hilt-compiler:2.56.2")

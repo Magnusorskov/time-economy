@@ -1,0 +1,163 @@
+package app.timeeconomy.ui.account
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import app.timeeconomy.data.sync.Account
+import app.timeeconomy.data.sync.SupabaseApi
+import app.timeeconomy.data.sync.SyncManager
+import app.timeeconomy.data.sync.SyncStatus
+import app.timeeconomy.ui.common.BackTopBar
+import app.timeeconomy.ui.common.Resource
+import app.timeeconomy.ui.common.ScreenResourceNotNull
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class AccountForm(val email: String = "", val password: String = "")
+
+data class AccountScreenState(
+    val data: Resource<Data> = Resource.loading(),
+    val form: AccountForm = AccountForm(),
+    val busy: Boolean = false,
+    val message: String? = null,
+) {
+    data class Data(val account: Account?, val sync: SyncStatus, val pending: Int)
+
+    val canSubmit: Boolean get() = !busy && form.email.contains('@') && form.password.length >= 6
+}
+
+sealed class AccountEvent {
+    data class FormChanged(val form: AccountForm) : AccountEvent()
+    data object SignIn : AccountEvent()
+    data object SignUp : AccountEvent()
+    data object SignOut : AccountEvent()
+    data object SyncNow : AccountEvent()
+}
+
+sealed class AccountNavIntent {
+    data object GoBack : AccountNavIntent()
+}
+
+@HiltViewModel
+class AccountViewModel @Inject constructor(
+    private val api: SupabaseApi,
+    private val sync: SyncManager,
+) : ViewModel() {
+    private val form = MutableStateFlow(AccountForm())
+    private val busy = MutableStateFlow(false)
+    private val message = MutableStateFlow<String?>(null)
+
+    val state: StateFlow<AccountScreenState> = combine(
+        combine(api.account, sync.status, sync.pendingCount) { a, s, p -> AccountScreenState.Data(a, s, p) },
+        form, busy, message,
+    ) { data, f, b, m -> AccountScreenState(Resource.success(data), f, b, m) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccountScreenState())
+
+    fun onEvent(event: AccountEvent) {
+        when (event) {
+            is AccountEvent.FormChanged -> form.value = event.form
+            AccountEvent.SignIn -> authenticate { api.signIn(it.email.trim(), it.password) }
+            AccountEvent.SignUp -> authenticate { api.signUp(it.email.trim(), it.password) }
+            AccountEvent.SignOut -> {
+                api.signOut()
+                sync.resetCursors()
+                message.value = "Signed out. Data on this phone is kept."
+            }
+            AccountEvent.SyncNow -> viewModelScope.launch { sync.syncNow() }
+        }
+    }
+
+    private fun authenticate(call: suspend (AccountForm) -> Unit) {
+        viewModelScope.launch {
+            busy.value = true
+            message.value = null
+            try {
+                call(form.value)
+                sync.resetCursors()
+                form.update { it.copy(password = "") }
+                message.value = if (sync.syncNow()) "Signed in and synced." else "Signed in. Sync will retry shortly."
+            } catch (e: Exception) {
+                message.value = e.message ?: "Couldn't sign in."
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+}
+
+@Composable
+fun AccountScreen(viewModel: AccountViewModel = hiltViewModel(), onNavigate: (AccountNavIntent) -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    AccountScreenContent(state, viewModel::onEvent, onNavigate)
+}
+
+private val STAMP = DateTimeFormatter.ofPattern("d MMM HH:mm:ss")
+
+@Composable
+fun AccountScreenContent(
+    state: AccountScreenState,
+    onEvent: (AccountEvent) -> Unit,
+    onNavigate: (AccountNavIntent) -> Unit,
+) {
+    Scaffold(topBar = { BackTopBar("Sync account") { onNavigate(AccountNavIntent.GoBack) } }) { padding ->
+        ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
+            Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                val account = data.account
+                if (account == null) {
+                    Text("Sign in to keep your balance, rules and sessions in sync with your Mac. Everything works offline without an account.")
+                    OutlinedTextField(
+                        state.form.email, { onEvent(AccountEvent.FormChanged(state.form.copy(email = it))) },
+                        label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    )
+                    OutlinedTextField(
+                        state.form.password, { onEvent(AccountEvent.FormChanged(state.form.copy(password = it))) },
+                        label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    Button(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignIn) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Sign in")
+                    }
+                    TextButton(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignUp) }) { Text("Create account") }
+                } else {
+                    Text("Signed in as ${account.email}", style = MaterialTheme.typography.titleMedium)
+                    val last = data.sync.lastSyncedAt?.atZone(ZoneId.systemDefault())?.format(STAMP) ?: "never"
+                    Text("Last synced: $last")
+                    Text(if (data.pending == 0) "Everything is synced." else "${data.pending} change(s) waiting to sync.")
+                    data.sync.error?.let { Text("Last error: $it", color = MaterialTheme.colorScheme.error) }
+                    Button(enabled = !data.sync.running, onClick = { onEvent(AccountEvent.SyncNow) }) { Text("Sync now") }
+                    OutlinedButton(onClick = { onEvent(AccountEvent.SignOut) }) { Text("Sign out") }
+                }
+            }
+        }
+    }
+}
