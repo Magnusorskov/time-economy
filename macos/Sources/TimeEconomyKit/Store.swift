@@ -11,6 +11,12 @@ public struct StoredData: Codable, Sendable {
     /// Pull cursor (last `updated_at` seen) per table.
     public var cursors: [String: String] = [:]
     public var lastSyncedAt: Millis?
+    // Added for editing on the Mac; optional so older data files still load.
+    /// Grants and windows deleted here, kept until the deletion is pushed.
+    public var deletedGrants: [DailyGrant]?
+    public var deletedWindows: [ScheduleWindow]?
+    /// Rules changed here and not yet pushed.
+    public var rulesDirty: Bool?
 
     public init() {}
 }
@@ -94,6 +100,46 @@ public final class Store: ObservableObject {
         }
     }
 
+    // ---- editing (pushed by the next sync) ------------------------------------------------------
+
+    public func save(activity: Activity) {
+        update { Self.upsert(&$0.config.activities, activity); $0.dirtyConfigIds.insert(activity.id) }
+    }
+
+    public func save(reward: Reward) {
+        update { Self.upsert(&$0.config.rewards, reward); $0.dirtyConfigIds.insert(reward.id) }
+    }
+
+    public func save(grant: DailyGrant) {
+        update { Self.upsert(&$0.config.grants, grant); $0.dirtyConfigIds.insert(grant.id) }
+    }
+
+    public func save(window: ScheduleWindow) {
+        update { Self.upsert(&$0.config.windows, window); $0.dirtyConfigIds.insert(window.id) }
+    }
+
+    public func save(rules: Rules) {
+        update { $0.config.rules = rules; $0.rulesDirty = true }
+    }
+
+    public func deleteGrant(_ id: String) {
+        update { d in
+            guard let g = d.config.grants.first(where: { $0.id == id }) else { return }
+            d.config.grants.removeAll { $0.id == id }
+            d.dirtyConfigIds.remove(id)
+            d.deletedGrants = (d.deletedGrants ?? []) + [g]
+        }
+    }
+
+    public func deleteWindow(_ id: String) {
+        update { d in
+            guard let w = d.config.windows.first(where: { $0.id == id }) else { return }
+            d.config.windows.removeAll { $0.id == id }
+            d.dirtyConfigIds.remove(id)
+            d.deletedWindows = (d.deletedWindows ?? []) + [w]
+        }
+    }
+
     // ---- sync bookkeeping (used by SyncEngine) -------------------------------------------------
 
     /// Merge a server session: earliest stop wins; a running copy never reopens a stopped one.
@@ -112,32 +158,34 @@ public final class Store: ObservableObject {
 
     func applyRemote(activity: Activity) {
         guard !data.dirtyConfigIds.contains(activity.id) else { return }
-        upsert(&data.config.activities, activity)
+        Self.upsert(&data.config.activities, activity)
     }
 
     func applyRemote(reward: Reward) {
         guard !data.dirtyConfigIds.contains(reward.id) else { return }
-        upsert(&data.config.rewards, reward)
+        Self.upsert(&data.config.rewards, reward)
     }
 
     func applyRemote(grant: DailyGrant, deleted: Bool) {
-        guard !data.dirtyConfigIds.contains(grant.id) else { return }
+        guard !data.dirtyConfigIds.contains(grant.id), !(data.deletedGrants ?? []).contains(where: { $0.id == grant.id }) else { return }
         data.config.grants.removeAll { $0.id == grant.id }
         if !deleted { data.config.grants.append(grant) }
     }
 
     func applyRemote(window: ScheduleWindow, deleted: Bool) {
-        guard !data.dirtyConfigIds.contains(window.id) else { return }
+        guard !data.dirtyConfigIds.contains(window.id), !(data.deletedWindows ?? []).contains(where: { $0.id == window.id }) else { return }
         data.config.windows.removeAll { $0.id == window.id }
         if !deleted { data.config.windows.append(window) }
     }
 
-    /// Rules are edited on the phone only, so the server copy always wins here.
-    func applyRemote(rules: Rules) { data.config.rules = rules }
+    func applyRemote(rules: Rules) {
+        guard data.rulesDirty != true else { return }
+        data.config.rules = rules
+    }
 
     func commitRemote() { save() }
 
-    private func upsert<T: Identifiable>(_ list: inout [T], _ item: T) where T.ID == String {
+    private static func upsert<T: Identifiable>(_ list: inout [T], _ item: T) where T.ID == String {
         if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
     }
 }
