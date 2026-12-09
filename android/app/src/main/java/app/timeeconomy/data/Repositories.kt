@@ -6,8 +6,9 @@ import app.timeeconomy.core.Config
 import app.timeeconomy.core.DailyGrant
 import app.timeeconomy.core.Economy
 import app.timeeconomy.core.FocusWindow
-import app.timeeconomy.core.Rate
+import app.timeeconomy.core.PointRate
 import app.timeeconomy.core.Reward
+import app.timeeconomy.core.Rules
 import app.timeeconomy.core.Session
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.core.Snapshot
@@ -41,11 +42,27 @@ class SystemClock @Inject constructor() : Clock {
 
 // ---- mapping ------------------------------------------------------------------------------
 
-fun ActivityEntity.toDomain() = Activity(id, name, Rate(activityMinutes, rewardMinutes), archived)
-fun Activity.toEntity() = ActivityEntity(id, name, rate.activityMinutes, rate.rewardMinutes, archived)
+fun ActivityEntity.toDomain() = Activity(id, name, PointRate(earnMilli), work, archived)
+fun Activity.toEntity() = ActivityEntity(id, name, earn.milliPerMinute, work, archived)
 
-fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived)
-fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived)
+fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli))
+fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived, cost.milliPerMinute)
+
+fun RulesEntity?.toDomain(): Rules = if (this == null) Rules() else Rules(
+    workMinutesPerDay = workMinutesPerDay,
+    workMinutesPerWeek = workMinutesPerWeek,
+    workDays = workDays.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet(),
+    productiveMinutesPerDay = productiveMinutesPerDay,
+    weeklyReset = weeklyReset,
+)
+
+fun Rules.toEntity() = RulesEntity(
+    workMinutesPerDay = workMinutesPerDay,
+    workMinutesPerWeek = workMinutesPerWeek,
+    workDays = workDays.map { it.value.toString() }.toSet(),
+    productiveMinutesPerDay = productiveMinutesPerDay,
+    weeklyReset = weeklyReset,
+)
 
 fun GrantEntity.toDomain() = DailyGrant(id, name, minutesPerDay, rewardIds)
 fun DailyGrant.toEntity() = GrantEntity(id, name, minutesPerDay, rewardIds)
@@ -70,8 +87,11 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
 
     val windows: Flow<List<WindowEntity>> = dao.windows()
 
-    val config: Flow<Config> = combine(dao.activities(), dao.rewards(), dao.grants(), dao.windows()) { a, r, g, w ->
+    val rules: Flow<Rules> = dao.rules().map { it.toDomain() }
+
+    val config: Flow<Config> = combine(dao.activities(), dao.rewards(), dao.grants(), dao.windows(), rules) { a, r, g, w, rules ->
         Config(
+            rules = rules,
             activities = a.map { it.toDomain() },
             rewards = r.map { it.toDomain() },
             grants = g.map { it.toDomain() },
@@ -84,21 +104,36 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
+    suspend fun save(rules: Rules) = dao.upsert(rules.toEntity())
     suspend fun save(window: WindowEntity) = dao.upsert(window.copy(dirty = true, updatedAt = System.currentTimeMillis()))
     suspend fun deleteGrant(id: String) = dao.deleteGrant(id, System.currentTimeMillis())
     suspend fun deleteWindow(id: String) = dao.deleteWindow(id, System.currentTimeMillis())
 
     /** First-run examples so the dashboard isn't empty. */
     suspend fun seedIfEmpty() {
-        if (dao.activityCount() > 0) return
+        seedRulesIfMissing()
+        if (dao.activityCount() > 1) return
         // Fixed ids, so the examples created on each device merge into one set when synced.
-        save(Activity(seedId("coding"), "Coding", Rate(3, 1)))
-        save(Activity(seedId("studying"), "Studying", Rate(2, 1)))
-        val yt = Reward(seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"))
-        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"))
-        val reading = Reward(seedId("reading"), "Reading", hardBlock = false)
+        save(Activity(seedId("coding"), "Coding", PointRate(1000)))
+        save(Activity(seedId("studying"), "Studying", PointRate(1500)))
+        val yt = Reward(
+            seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"),
+            cost = PointRate(3000),
+        )
+        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"), cost = PointRate(3000))
+        val reading = Reward(seedId("reading"), "Reading", hardBlock = false, cost = PointRate(1000))
         listOf(yt, reddit, reading).forEach { save(it) }
         save(DailyGrant(seedId("reading-grant"), "Reading time", 30, setOf(reading.id)))
+    }
+
+    /**
+     * Magnus's rules (7.5 h work a weekday unless 37 h are done this week, then 30 productive
+     * minutes; points expire each Monday), plus a Work activity to log work with.
+     */
+    private suspend fun seedRulesIfMissing() {
+        if (dao.rulesNow() != null) return
+        save(Rules(workMinutesPerDay = 450, workMinutesPerWeek = 2220, productiveMinutesPerDay = 30, weeklyReset = true))
+        save(Activity(seedId("work"), "Work", PointRate(0), work = true))
     }
 }
 
@@ -114,6 +149,27 @@ class SessionRepository @Inject constructor(
         val session = Session(newId(), kind, targetId, clock.now())
         dao.startExclusive(session.toEntity())
         return session
+    }
+
+    /**
+     * Starts a session that another device (the watch) already started, keeping its id and start
+     * time. Returns false if that id is known already, so a resent event is only counted once.
+     */
+    suspend fun startRemote(id: String, kind: SessionKind, targetId: String, at: Instant): Boolean {
+        if (dao.byId(id) != null) return false
+        val now = clock.now()
+        // Never start in the future, and never before a session that is already running.
+        val runningStart = dao.running()?.startMillis?.let(Instant::ofEpochMilli)
+        val start = listOfNotNull(minOf(at, now), runningStart).max()
+        dao.startExclusive(Session(id, kind, targetId, start).toEntity())
+        return true
+    }
+
+    /** Stops the running session at [at], but never before it started or after now. */
+    suspend fun stopRunningAt(at: Instant) {
+        val running = dao.running() ?: return
+        val end = maxOf(minOf(at, clock.now()), Instant.ofEpochMilli(running.startMillis))
+        dao.stopRunning(end.toEpochMilli())
     }
 
     suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())

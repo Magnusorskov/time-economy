@@ -3,15 +3,20 @@ import Foundation
 // A port of android/core (Economy.kt, Windows.kt, Enforcer gates). Both must agree on every
 // balance; see spec/economy-rules.md. Keep changes in step with the Kotlin version.
 
-public enum StopReason: String, Codable, Sendable { case BALANCE_EXHAUSTED, FOCUS_CAP_REACHED, BLACKOUT }
+public enum StopReason: String, Codable, Sendable { case BALANCE_EXHAUSTED, FOCUS_CAP_REACHED, BLACKOUT, LOCKED }
 
 public struct GrantKey: Hashable, Sendable { public var grantId: String; public var day: Day }
 public struct FocusKey: Hashable, Sendable { public var focusId: String; public var occurrenceStart: Millis }
 
 public struct LedgerState: Hashable, Sendable {
-    public var poolMillis: Millis = 0
+    /// Balance in milli-points.
+    public var points: Millis = 0
+    /// Monday of the week `points` belong to (weekly reset).
+    public var pointsWeek: Day?
     public var grantUsed: [GrantKey: Millis] = [:]
     public var focusUsed: [FocusKey: Millis] = [:]
+    public var workByDay: [Day: Millis] = [:]
+    public var productiveByDay: [Day: Millis] = [:]
     public init() {}
 }
 
@@ -20,12 +25,16 @@ public struct Settlement: Hashable, Sendable {
     public var day: Day
     public var effectiveEnd: Millis
     public var stopReason: StopReason?
-    public var earnedMillis: Millis = 0
+    /// Milli-points earned.
+    public var earnedPoints: Millis = 0
+    /// Time paid by each grant.
     public var grantSpend: [String: Millis] = [:]
-    public var poolSpend: Millis = 0
+    /// Time paid with points.
+    public var pointsTimeMillis: Millis = 0
+    /// Milli-points spent.
+    public var spentPoints: Millis = 0
 
     public var durationMillis: Millis { effectiveEnd - session.start }
-    public var spentMillis: Millis { grantSpend.values.reduce(0, +) + poolSpend }
 }
 
 public struct ActiveStatus: Sendable {
@@ -46,6 +55,23 @@ public struct FocusStatus: Sendable {
     public var remainingMillis: Millis
 }
 
+public struct UnlockStatus: Hashable, Sendable {
+    public var workMillis: Millis
+    public var workNeededMillis: Millis
+    public var weekWorkMillis: Millis
+    public var weekNeededMillis: Millis
+    public var workDay: Bool
+    public var productiveMillis: Millis
+    public var productiveNeededMillis: Millis
+
+    public var weekMet: Bool { weekNeededMillis > 0 && weekWorkMillis >= weekNeededMillis }
+    public var workMet: Bool { !workDay || workMillis >= workNeededMillis || weekMet }
+    public var productiveMet: Bool { productiveMillis >= productiveNeededMillis }
+    public var unlocked: Bool { workMet && productiveMet }
+    public var workLeftMillis: Millis { workMet ? 0 : workNeededMillis - workMillis }
+    public var productiveLeftMillis: Millis { max(0, productiveNeededMillis - productiveMillis) }
+}
+
 public struct Snapshot: Sendable {
     public var now: Millis
     public var today: Day
@@ -54,13 +80,16 @@ public struct Snapshot: Sendable {
     public var active: ActiveStatus?
     public var blackout: Interval?
     public var focus: [FocusStatus]
-    public var poolMillis: Millis { state.poolMillis }
+    public var unlock: UnlockStatus
+    /// Balance in milli-points.
+    public var points: Millis { state.points }
 }
 
 public enum Gate: Hashable, Sendable {
     case open
     case blackout(endsAt: Millis)
     case focusCapReached(windowEndsAt: Millis)
+    case locked(UnlockStatus)
     case zeroBalance
     case noSession(spendableMillis: Millis)
 }
@@ -135,8 +164,12 @@ public struct Economy: Sendable {
         config.blackouts.compactMap { containing($0.window, t) }.max { $0.end < $1.end }
     }
 
+    public func mondayOf(_ d: Day) -> Day { addDays(d, -(isoWeekday(d) - 1)) }
+
     private func nextBoundary(after t: Millis, limit: Millis) -> Millis {
         var next = limit
+        let midnight = at(addDays(dayOf(t), 1), minute: 0)
+        if midnight < next { next = midnight }
         for w in config.windows {
             for occ in occurrences(w.window, from: t, to: limit) {
                 if occ.start > t && occ.start < next { next = occ.start }
@@ -172,6 +205,7 @@ public struct Economy: Sendable {
         var active: ActiveStatus?
 
         for s in normalized {
+            state = rollWeek(state, dayOf(s.start))
             if let end = s.end {
                 let (settlement, after) = settle(s, requestedEnd: end, state: state)
                 settlements.append(settlement)
@@ -187,11 +221,14 @@ public struct Economy: Sendable {
             }
         }
 
+        let today = dayOf(now)
+        // A session running across Sunday midnight keeps spending last week's points (rule 7).
+        if active == nil { state = rollWeek(state, today) }
         let focus: [FocusStatus] = config.focusWindows.compactMap { f in
             containing(f.window, now).map { FocusStatus(focus: f, occurrence: $0, remainingMillis: focusRemaining(f, $0, state)) }
         }
-        return Snapshot(now: now, today: dayOf(now), state: state, settlements: settlements,
-                        active: active, blackout: blackoutAt(now), focus: focus)
+        return Snapshot(now: now, today: today, state: state, settlements: settlements,
+                        active: active, blackout: blackoutAt(now), focus: focus, unlock: unlockStatus(today, state))
     }
 
     public func eligibleGrants(_ rewardId: String) -> [DailyGrant] {
@@ -204,12 +241,33 @@ public struct Economy: Sendable {
         return grantRemaining(g, snap.today, snap.state)
     }
 
+    /// Time the reward could run if started now: grants, points at its price, focus cap, unlock rules, bedtime.
     public func spendable(_ rewardId: String, _ snap: Snapshot) -> Millis {
         if snap.blackout != nil { return 0 }
-        let grants = eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, snap.today, snap.state) }
-        let balance = grants + snap.state.poolMillis
-        let cap = snap.focus.map(\.remainingMillis).min() ?? .max
-        return max(0, min(balance, cap))
+        let probe = Session(id: "~probe", kind: .REWARD, targetId: rewardId, start: snap.now)
+        return settle(probe, requestedEnd: snap.now + Self.horizon, state: snap.state).0.durationMillis
+    }
+
+    public func unlockStatus(_ day: Day, _ state: LedgerState) -> UnlockStatus {
+        let r = config.rules
+        let monday = mondayOf(day)
+        let week = state.workByDay.filter { $0.key >= monday && $0.key <= day }.values.reduce(0, +)
+        return UnlockStatus(
+            workMillis: state.workByDay[day] ?? 0, workNeededMillis: Millis(r.workMinutesPerDay) * minuteMillis,
+            weekWorkMillis: week, weekNeededMillis: Millis(r.workMinutesPerWeek) * minuteMillis,
+            workDay: r.workDays.contains(isoWeekday(day)),
+            productiveMillis: state.productiveByDay[day] ?? 0,
+            productiveNeededMillis: Millis(r.productiveMinutesPerDay) * minuteMillis)
+    }
+
+    private func rollWeek(_ state: LedgerState, _ day: Day) -> LedgerState {
+        guard config.rules.weeklyReset else { return state }
+        let week = mondayOf(day)
+        guard state.pointsWeek != week else { return state }
+        var next = state
+        next.points = 0
+        next.pointsWeek = week
+        return next
     }
 
     public func canStartReward(_ rewardId: String, _ snap: Snapshot) -> Bool { spendable(rewardId, snap) > 0 }
@@ -220,6 +278,7 @@ public struct Economy: Sendable {
         if let b = snap.blackout { return .blackout(endsAt: b.end) }
         let s = spendable(rewardId, snap)
         if s > 0 { return .noSession(spendableMillis: s) }
+        if snap.focus.isEmpty && !snap.unlock.unlocked { return .locked(snap.unlock) }
         if let f = snap.focus.filter({ $0.remainingMillis <= 0 }).max(by: { $0.occurrence.end < $1.occurrence.end }) {
             return .focusCapReached(windowEndsAt: f.occurrence.end)
         }
@@ -233,18 +292,28 @@ public struct Economy: Sendable {
         let day = dayOf(session.start)
         switch session.kind {
         case .ACTIVITY:
-            let earned = config.activity(session.targetId)?.rate.earned(end - session.start) ?? 0
+            let activity = config.activity(session.targetId)
+            let duration = end - session.start
+            let earned = activity?.earn.points(for: duration) ?? 0
             var next = state
-            next.poolMillis += earned
-            return (Settlement(session: session, day: day, effectiveEnd: end, stopReason: nil, earnedMillis: earned), next)
+            next.points += earned
+            if activity?.work == true {
+                next.workByDay[day, default: 0] += duration
+            } else if activity?.productive == true {
+                next.productiveByDay[day, default: 0] += duration
+            }
+            return (Settlement(session: session, day: day, effectiveEnd: end, stopReason: nil, earnedPoints: earned), next)
         case .REWARD:
             return settleReward(session, requestedEnd: end, day: day, state: state)
         }
     }
 
     private func settleReward(_ session: Session, requestedEnd: Millis, day: Day, state: LedgerState) -> (Settlement, LedgerState) {
+        let cost = config.reward(session.targetId)?.cost ?? .one
         let grants = eligibleGrants(session.targetId)
-        var balance = grants.reduce(Millis(0)) { $0 + grantRemaining($1, day, state) } + state.poolMillis
+        let grantTime = grants.reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
+        let (sum, overflow) = grantTime.addingReportingOverflow(cost.millis(for: state.points))
+        var balance = overflow ? Millis.max : sum
         var focusUsed = state.focusUsed
         var t = session.start
         var reason: StopReason?
@@ -257,6 +326,7 @@ public struct Economy: Sendable {
             let capLeft = inFocus.map { f, occ in
                 Millis(f.capMinutes) * minuteMillis - (focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
             }.min() ?? .max
+            if inFocus.isEmpty && !unlockStatus(dayOf(t), state).unlocked { reason = .LOCKED; break }
             if capLeft <= 0 { reason = .FOCUS_CAP_REACHED; break }
 
             let boundary = nextBoundary(after: t, limit: requestedEnd)
@@ -286,12 +356,13 @@ public struct Economy: Sendable {
                 toCharge -= take
             }
         }
-        var next = LedgerState()
-        next.poolMillis = state.poolMillis - toCharge
+        let spent = min(cost.points(for: toCharge), max(0, state.points))
+        var next = state
+        next.points = state.points - spent
         next.grantUsed = grantUsed
         next.focusUsed = focusUsed
         let settlement = Settlement(session: session, day: day, effectiveEnd: t, stopReason: reason,
-                                    grantSpend: grantSpend, poolSpend: toCharge)
+                                    grantSpend: grantSpend, pointsTimeMillis: toCharge, spentPoints: spent)
         return (settlement, next)
     }
 

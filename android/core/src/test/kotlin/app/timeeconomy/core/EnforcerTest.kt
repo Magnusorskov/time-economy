@@ -12,7 +12,7 @@ class EnforcerTest {
     private val zone = ZoneId.of("Europe/Copenhagen")
     private val yt = Reward("yt", "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com"))
     private val reading = Reward("read", "Reading", setOf("com.kobo"), hardBlock = false)
-    private val coding = Activity("c", "Coding", Rate(1, 1))
+    private val coding = Activity("c", "Coding", PointRate(1000))
     private val economy = Economy(
         Config(
             activities = listOf(coding),

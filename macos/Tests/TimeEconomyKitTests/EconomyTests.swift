@@ -5,6 +5,7 @@ import XCTest
 
 private let cph = TimeZone(identifier: "Europe/Copenhagen")!
 private let MIN: Millis = 60_000
+private let P: Millis = 1_000 // one point
 
 /// "2026-12-07T10:00" (a Monday) in Copenhagen time.
 private func at(_ s: String) -> Millis {
@@ -15,12 +16,15 @@ private func at(_ s: String) -> Millis {
     return Millis((f.date(from: s)!.timeIntervalSince1970 * 1000).rounded())
 }
 
-private let coding = Activity(id: "coding", name: "Coding", rate: Rate(3, 1))
-private let study = Activity(id: "study", name: "Studying", rate: Rate(2, 1))
-private let youtube = Reward(id: "yt", name: "YouTube", domains: ["youtube.com"])
-private let reddit = Reward(id: "rd", name: "Reddit", domains: ["reddit.com"])
-private let reading = Reward(id: "read", name: "Reading", hardBlock: false)
-private let docs = Reward(id: "docs", name: "Documentaries")
+// Coding 1 pt/min, studying 1.5 pt/min, rewards 3 pt/min: the old 3:1 and 2:1 rates.
+private let three = PointRate(3000)
+private let coding = Activity(id: "coding", name: "Coding", earn: PointRate(1000))
+private let study = Activity(id: "study", name: "Studying", earn: PointRate(1500))
+private let work = Activity(id: "work", name: "Work", earn: PointRate(500), work: true)
+private let youtube = Reward(id: "yt", name: "YouTube", domains: ["youtube.com"], cost: three)
+private let reddit = Reward(id: "rd", name: "Reddit", domains: ["reddit.com"], cost: three)
+private let reading = Reward(id: "read", name: "Reading", hardBlock: false, cost: three)
+private let docs = Reward(id: "docs", name: "Documentaries", cost: three)
 
 private func act(_ id: String, _ a: Activity, _ from: String, _ to: String?) -> Session {
     Session(id: id, kind: .ACTIVITY, targetId: a.id, start: at(from), end: to.map(at))
@@ -43,7 +47,7 @@ final class EconomyTests: XCTestCase {
             act("a", coding, "2026-12-07T09:00", "2026-12-07T10:30"),
             act("b", study, "2026-12-07T11:00", "2026-12-07T11:20"),
         ], now: at("2026-12-07T12:00"))
-        XCTAssertEqual(snap.poolMillis, 40 * MIN)
+        XCTAssertEqual(snap.points, 120 * P)
     }
 
     func testRewardStopsAtZero() {
@@ -52,7 +56,7 @@ final class EconomyTests: XCTestCase {
             act("a", coding, "2026-12-07T09:00", "2026-12-07T09:30"),
             rew("r", youtube, "2026-12-07T10:00", "2026-12-07T10:30"),
         ], now: at("2026-12-07T12:00"))
-        XCTAssertEqual(snap.poolMillis, 0)
+        XCTAssertEqual(snap.points, 0)
         XCTAssertEqual(snap.settlements.last?.effectiveEnd, at("2026-12-07T10:10"))
         XCTAssertEqual(snap.settlements.last?.stopReason, .BALANCE_EXHAUSTED)
     }
@@ -69,8 +73,9 @@ final class EconomyTests: XCTestCase {
             rew("r", reading, "2026-12-07T10:00", "2026-12-07T10:40"),
         ], now: at("2026-12-07T12:00"))
         XCTAssertEqual(snap.settlements.last?.grantSpend, ["readOnly": 10 * MIN, "shared": 20 * MIN])
-        XCTAssertEqual(snap.settlements.last?.poolSpend, 10 * MIN)
-        XCTAssertEqual(snap.poolMillis, 10 * MIN)
+        XCTAssertEqual(snap.settlements.last?.pointsTimeMillis, 10 * MIN)
+        XCTAssertEqual(snap.settlements.last?.spentPoints, 30 * P)
+        XCTAssertEqual(snap.points, 30 * P)
     }
 
     func testMidnightCountsTowardStartDay() {
@@ -98,7 +103,7 @@ final class EconomyTests: XCTestCase {
 
         let night = e.snapshot(sessions, now: at("2026-12-08T02:00"))
         XCTAssertEqual(e.gate(youtube.id, night), .blackout(endsAt: at("2026-12-08T06:30")))
-        XCTAssertEqual(night.poolMillis, 30 * MIN)
+        XCTAssertEqual(night.points, 90 * P)
     }
 
     func testFocusCapCombinesGrantAndPool() {
@@ -126,7 +131,7 @@ final class EconomyTests: XCTestCase {
             act("b", study, "2026-12-07T09:15", "2026-12-07T09:35"),
         ], now: at("2026-12-07T12:00"))
         // a: 09:00-09:15 (cut by b) = 5 min, b: 20 min / 2 = 10 min
-        XCTAssertEqual(snap.poolMillis, 15 * MIN)
+        XCTAssertEqual(snap.points, 45 * P)
         XCTAssertEqual(snap.settlements.count, 2)
     }
 
@@ -150,7 +155,7 @@ final class WebBlockerTests: XCTestCase {
         let yt = Reward(id: "yt", name: "YouTube", domains: ["www.YouTube.com"])
         let rd = Reward(id: "rd", name: "Reddit", domains: ["reddit.com"])
         let soft = Reward(id: "soft", name: "News", domains: ["news.com"], hardBlock: false)
-        let e = Economy(config: Config(activities: [Activity(id: "c", name: "Coding", rate: Rate(1, 1))], rewards: [yt, rd, soft]), timeZone: tz)
+        let e = Economy(config: Config(activities: [Activity(id: "c", name: "Coding", earn: PointRate(1000))], rewards: [yt, rd, soft]), timeZone: tz)
         let now: Millis = 1_796_823_980_000
         let sessions = [
             Session(id: "a", kind: .ACTIVITY, targetId: "c", start: now - 3_600_000, end: now - 1_800_000),
@@ -158,5 +163,87 @@ final class WebBlockerTests: XCTestCase {
         ]
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot(sessions, now: now)), ["reddit.com"])
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([], now: now)), ["youtube.com", "reddit.com"])
+    }
+}
+
+extension EconomyTests {
+    // ---- points, unlock rules, weekly reset (mirrors the Kotlin tests) ----------------------
+
+    func testRewardsCostTheirOwnPrice() {
+        var cheap = reading
+        cheap.cost = PointRate(500)
+        let e = Economy(config: Config(activities: [coding], rewards: [youtube, cheap]), timeZone: cph)
+        let snap = e.snapshot([act("a", coding, "2026-12-07T09:00", "2026-12-07T09:30")], now: at("2026-12-07T10:00"))
+        XCTAssertEqual(e.spendable(youtube.id, snap), 10 * MIN)
+        XCTAssertEqual(e.spendable(cheap.id, snap), 60 * MIN)
+    }
+
+    func testSpendableStopsAtBedtime() {
+        var c = base
+        c.windows = [window("sleep", .BLACKOUT, 22 * 60 + 30, 6 * 60 + 30)]
+        let e = Economy(config: c, timeZone: cph)
+        let snap = e.snapshot([act("a", coding, "2026-12-07T09:00", "2026-12-07T15:00")], now: at("2026-12-07T21:30"))
+        XCTAssertEqual(e.spendable(youtube.id, snap), 60 * MIN)
+        XCTAssertEqual(snap.points, 360 * P)
+    }
+
+    func testWeeklyReset() {
+        var c = base
+        c.rules = Rules(weeklyReset: true)
+        let e = Economy(config: c, timeZone: cph)
+        let sessions = [
+            act("a", coding, "2026-12-08T09:00", "2026-12-08T11:00"),
+            act("b", coding, "2026-12-11T09:00", "2026-12-11T10:00"),
+            rew("r", youtube, "2026-12-12T10:00", "2026-12-12T10:20"),
+            act("c", coding, "2026-12-14T09:00", "2026-12-14T09:30"),
+        ]
+        XCTAssertEqual(e.snapshot(Array(sessions.prefix(2)), now: at("2026-12-11T12:00")).points, 180 * P)
+        XCTAssertEqual(e.snapshot(Array(sessions.prefix(3)), now: at("2026-12-13T23:59")).points, 120 * P)
+        XCTAssertEqual(e.snapshot(Array(sessions.prefix(3)), now: at("2026-12-14T00:01")).points, 0)
+        XCTAssertEqual(e.snapshot(sessions, now: at("2026-12-14T10:00")).points, 30 * P)
+    }
+
+    private var gated: Config {
+        Config(rules: Rules(workMinutesPerDay: 450, workMinutesPerWeek: 2220, productiveMinutesPerDay: 30),
+               activities: [coding, study, work], rewards: base.rewards,
+               windows: [window("break", .FOCUS, 8 * 60, 16 * 60, cap: 30)])
+    }
+
+    func testLockedUntilWorkAndProductiveTime() {
+        let e = Economy(config: gated, timeZone: cph)
+        let day = [act("w", work, "2026-12-07T08:00", "2026-12-07T15:30")]
+        let afterWork = e.snapshot(day, now: at("2026-12-07T17:00"))
+        XCTAssertTrue(afterWork.unlock.workMet)
+        XCTAssertEqual(afterWork.unlock.productiveLeftMillis, 30 * MIN)
+        XCTAssertEqual(e.spendable(youtube.id, afterWork), 0)
+        if case .locked = e.gate(youtube.id, afterWork) {} else { XCTFail("expected locked") }
+
+        let done = e.snapshot(day + [act("c", coding, "2026-12-07T17:00", "2026-12-07T17:30")], now: at("2026-12-07T17:30"))
+        XCTAssertTrue(done.unlock.unlocked)
+        if case .noSession = e.gate(youtube.id, done) {} else { XCTFail("expected open to start") }
+    }
+
+    func testWorkBreakEndsWithTheWindow() {
+        let e = Economy(config: gated, timeZone: cph)
+        let sessions = [act("w", work, "2026-12-07T08:00", "2026-12-07T12:00"), rew("r", youtube, "2026-12-07T15:50", nil)]
+        let active = e.snapshot(sessions, now: at("2026-12-07T15:55")).active!
+        XCTAssertEqual(active.mustStopAt, at("2026-12-07T16:00"))
+        XCTAssertEqual(active.mustStopReason, .LOCKED)
+    }
+
+    func testWeekTargetSkipsDailyWork() {
+        let e = Economy(config: gated, timeZone: cph)
+        let week = (7...10).map { d in act("w\(d)", work, "2026-12-\(String(format: "%02d", d))T07:00", "2026-12-\(String(format: "%02d", d))T16:15") }
+        let friday = week + [act("c", coding, "2026-12-11T09:00", "2026-12-11T09:30")]
+        let snap = e.snapshot(friday, now: at("2026-12-11T17:00"))
+        XCTAssertTrue(snap.unlock.weekMet)
+        XCTAssertTrue(snap.unlock.unlocked)
+        XCTAssertFalse(e.snapshot(friday, now: at("2026-12-14T17:00")).unlock.workMet)
+    }
+
+    func testWeekendsOnlyNeedProductiveTime() {
+        let e = Economy(config: gated, timeZone: cph)
+        let snap = e.snapshot([act("c", coding, "2026-12-12T10:00", "2026-12-12T10:30")], now: at("2026-12-12T11:00"))
+        XCTAssertTrue(snap.unlock.unlocked)
     }
 }

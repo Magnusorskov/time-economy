@@ -7,6 +7,7 @@ import app.timeeconomy.data.ActivityEntity
 import app.timeeconomy.data.ConfigDao
 import app.timeeconomy.data.GrantEntity
 import app.timeeconomy.data.RewardEntity
+import app.timeeconomy.data.RulesEntity
 import app.timeeconomy.data.SessionDao
 import app.timeeconomy.data.SessionEntity
 import app.timeeconomy.data.WindowEntity
@@ -120,6 +121,13 @@ class SyncManager @Inject constructor(
         api.upsert("windows", JSONArray(windows.map { it.toJson() }))
         windows.forEach { configDao.markWindowClean(it.id, it.updatedAt) }
 
+        val rules = configDao.dirtyRules()
+        val userId = api.account.value?.userId
+        if (userId != null) {
+            api.upsert("rules", JSONArray(rules.map { it.toJson(userId) }))
+            rules.forEach { configDao.markRulesClean(it.id, it.updatedAt) }
+        }
+
         val sessions = sessionDao.unsynced()
         api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
         val now = System.currentTimeMillis()
@@ -133,6 +141,7 @@ class SyncManager @Inject constructor(
         pullTable("rewards") { configDao.applyRemote(rewardFrom(it)) }
         pullTable("grants") { configDao.applyRemote(grantFrom(it)) }
         pullTable("windows") { configDao.applyRemote(windowFrom(it)) }
+        pullTable("rules") { configDao.applyRemote(rulesFrom(it)) }
         val now = System.currentTimeMillis()
         pullTable("sessions") { sessionDao.applyRemote(sessionFrom(it), now) }
     }
@@ -163,13 +172,13 @@ private fun JSONArray.strings(): Set<String> = (0 until length()).map { get(it).
 
 private fun ActivityEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
-    .put("activity_minutes", activityMinutes).put("reward_minutes", rewardMinutes)
+    .put("earn_milli", earnMilli).put("work", work)
     .put("archived", archived)
 
 private fun RewardEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
     .put("packages", JSONArray(packages.toList())).put("domains", JSONArray(domains.toList()))
-    .put("hard_block", hardBlock).put("archived", archived)
+    .put("hard_block", hardBlock).put("archived", archived).put("cost_milli", costMilli)
 
 private fun GrantEntity.toJson() = JSONObject()
     .put("id", id).put("name", name).put("minutes_per_day", minutesPerDay)
@@ -181,6 +190,18 @@ private fun WindowEntity.toJson() = JSONObject()
     .put("days", JSONArray(days.mapNotNull { it.toIntOrNull() })).put("cap_minutes", capMinutes)
     .put("deleted", deleted)
 
+private fun RulesEntity.toJson(userId: String) = JSONObject()
+    .put("user_id", userId)
+    .put("work_minutes_per_day", workMinutesPerDay).put("work_minutes_per_week", workMinutesPerWeek)
+    .put("work_days", JSONArray(workDays.mapNotNull { it.toIntOrNull() }))
+    .put("productive_minutes_per_day", productiveMinutesPerDay).put("weekly_reset", weeklyReset)
+
+private fun rulesFrom(o: JSONObject) = RulesEntity(
+    workMinutesPerDay = o.optInt("work_minutes_per_day"), workMinutesPerWeek = o.optInt("work_minutes_per_week"),
+    workDays = o.getJSONArray("work_days").strings(), productiveMinutesPerDay = o.optInt("productive_minutes_per_day"),
+    weeklyReset = o.optBoolean("weekly_reset"), dirty = false, updatedAt = 0,
+)
+
 private fun SessionEntity.toJson() = JSONObject()
     .put("id", id).put("kind", kind).put("target_id", targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
@@ -188,14 +209,15 @@ private fun SessionEntity.toJson() = JSONObject()
 
 private fun activityFrom(o: JSONObject) = ActivityEntity(
     id = o.getString("id"), name = o.getString("name"),
-    activityMinutes = o.getInt("activity_minutes"), rewardMinutes = o.getInt("reward_minutes"),
+    earnMilli = o.optInt("earn_milli", 1000), work = o.optBoolean("work"),
     archived = o.optBoolean("archived"), dirty = false, updatedAt = 0,
 )
 
 private fun rewardFrom(o: JSONObject) = RewardEntity(
     id = o.getString("id"), name = o.getString("name"),
     packages = o.getJSONArray("packages").strings(), domains = o.getJSONArray("domains").strings(),
-    hardBlock = o.optBoolean("hard_block", true), archived = o.optBoolean("archived"), dirty = false, updatedAt = 0,
+    hardBlock = o.optBoolean("hard_block", true), archived = o.optBoolean("archived"),
+    costMilli = o.optInt("cost_milli", 1000), dirty = false, updatedAt = 0,
 )
 
 private fun grantFrom(o: JSONObject) = GrantEntity(

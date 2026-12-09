@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Today
@@ -25,36 +26,29 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
-data class ManageScreenState(val data: Resource<Data> = Resource.loading()) {
-    /** [editingLocked]: strict mode is on and no emergency unlock is active. */
-    data class Data(val editingLocked: Boolean)
-}
+/** The settings menu. Strict mode only guards the blockers, so settings are always editable. */
+data class ManageScreenState(val data: Resource<Unit> = Resource.success(Unit))
 
 sealed class ManageNavIntent {
     data object Activities : ManageNavIntent()
     data object Rewards : ManageNavIntent()
     data object Grants : ManageNavIntent()
+    data object UnlockRules : ManageNavIntent()
     data object Schedules : ManageNavIntent()
     data object Protection : ManageNavIntent()
     data object Account : ManageNavIntent()
 }
 
 @HiltViewModel
-class ManageViewModel @Inject constructor(protectionRepository: ProtectionRepository) : ViewModel() {
-    val state: StateFlow<ManageScreenState> = protectionRepository.protection
-        .map { ManageScreenState(Resource.success(ManageScreenState.Data(it.strict && !it.emergencyUnlocked))) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ManageScreenState())
+class ManageViewModel @Inject constructor() : ViewModel() {
+    val state: StateFlow<ManageScreenState> = MutableStateFlow(ManageScreenState())
 }
 
 @Composable
@@ -68,19 +62,13 @@ fun ManageScreen(viewModel: ManageViewModel = hiltViewModel(), onNavigate: (Mana
 fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) -> Unit) {
     Column {
         TopAppBar(title = { Text("Manage") })
-        ScreenResourceNotNull(state.data) { data ->
+        ScreenResourceNotNull(state.data) { _ ->
             Column {
-                val locked = data.editingLocked
-                if (locked) {
-                    Text(
-                        "Strict mode is on, so rules can't be changed. Use the emergency unlock to edit them.",
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                Entry(Icons.Default.Code, "Activities", "What earns time, and at which rate", locked) { onNavigate(ManageNavIntent.Activities) }
-                Entry(Icons.Default.CardGiftcard, "Rewards", "What spends time, and which apps and sites", locked) { onNavigate(ManageNavIntent.Rewards) }
+                val locked = false
+                Entry(Icons.Default.Code, "Activities", "What earns points, and how many per minute", locked) { onNavigate(ManageNavIntent.Activities) }
+                Entry(Icons.Default.CardGiftcard, "Rewards", "What costs points, and which apps and sites", locked) { onNavigate(ManageNavIntent.Rewards) }
                 Entry(Icons.Default.Today, "Daily free grants", "Free minutes each day for chosen rewards", locked) { onNavigate(ManageNavIntent.Grants) }
+                Entry(Icons.Default.LockClock, "Unlock rules", "Work and productive time first, weekly reset", locked) { onNavigate(ManageNavIntent.UnlockRules) }
                 Entry(Icons.Default.Schedule, "Schedules", "Sleep blackouts and focus window caps", locked) { onNavigate(ManageNavIntent.Schedules) }
                 Entry(Icons.Default.Shield, "Blocking & protection", "Setup, strict mode and emergency unlock", false) { onNavigate(ManageNavIntent.Protection) }
                 Entry(Icons.Default.CloudSync, "Sync account", "Keep your phone and Mac in step", false) { onNavigate(ManageNavIntent.Account) }

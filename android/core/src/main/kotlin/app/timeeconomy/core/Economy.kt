@@ -1,21 +1,30 @@
 package app.timeeconomy.core
 
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 /** Why a session ended before (or instead of) the time it was asked to stop. */
-enum class StopReason { BALANCE_EXHAUSTED, FOCUS_CAP_REACHED, BLACKOUT }
+enum class StopReason { BALANCE_EXHAUSTED, FOCUS_CAP_REACHED, BLACKOUT, LOCKED }
 
 data class GrantKey(val grantId: String, val day: LocalDate)
 data class FocusKey(val focusId: String, val occurrenceStart: Instant)
 
 /** Running totals produced by replaying sessions in order. */
 data class LedgerState(
-    val poolMillis: Long = 0,
+    /** Point balance, in milli-points. */
+    val points: Long = 0,
+    /** Monday of the week [points] belong to (for the weekly reset). */
+    val pointsWeek: LocalDate? = null,
     val grantUsed: Map<GrantKey, Long> = emptyMap(),
     val focusUsed: Map<FocusKey, Long> = emptyMap(),
+    /** Work time logged per day (by the day each session started). */
+    val workByDay: Map<LocalDate, Long> = emptyMap(),
+    /** Productive (non-work, point-earning) time logged per day. */
+    val productiveByDay: Map<LocalDate, Long> = emptyMap(),
 )
 
 /** What one session actually earned or spent once every rule was applied. */
@@ -26,12 +35,16 @@ data class Settlement(
     val effectiveEnd: Instant,
     /** Set when the session was cut short by a rule; null when it ran to its requested end. */
     val stopReason: StopReason?,
-    val earnedMillis: Long = 0,
+    /** Milli-points added to the balance. */
+    val earnedPoints: Long = 0,
+    /** Time paid for by each daily grant, in millis. */
     val grantSpend: Map<String, Long> = emptyMap(),
-    val poolSpend: Long = 0,
+    /** Time paid for with points, in millis. */
+    val pointsTimeMillis: Long = 0,
+    /** Milli-points spent. */
+    val spentPoints: Long = 0,
 ) {
     val durationMillis: Long get() = Duration.between(session.start, effectiveEnd).toMillis()
-    val spentMillis: Long get() = grantSpend.values.sum() + poolSpend
 }
 
 data class ActiveStatus(
@@ -55,6 +68,25 @@ data class ActiveStatus(
 
 data class FocusStatus(val focus: FocusWindow, val occurrence: Interval, val remainingMillis: Long)
 
+/** Progress toward today's unlock: work first (on work days), then productive time. */
+data class UnlockStatus(
+    val workMillis: Long,
+    val workNeededMillis: Long,
+    val weekWorkMillis: Long,
+    val weekNeededMillis: Long,
+    val workDay: Boolean,
+    val productiveMillis: Long,
+    val productiveNeededMillis: Long,
+) {
+    /** True when the week's work target is already met, so today needs no work. */
+    val weekMet: Boolean get() = weekNeededMillis > 0 && weekWorkMillis >= weekNeededMillis
+    val workMet: Boolean get() = !workDay || workMillis >= workNeededMillis || weekMet
+    val productiveMet: Boolean get() = productiveMillis >= productiveNeededMillis
+    val unlocked: Boolean get() = workMet && productiveMet
+    val workLeftMillis: Long get() = if (workMet) 0 else workNeededMillis - workMillis
+    val productiveLeftMillis: Long get() = (productiveNeededMillis - productiveMillis).coerceAtLeast(0)
+}
+
 data class Snapshot(
     val now: Instant,
     val today: LocalDate,
@@ -63,8 +95,10 @@ data class Snapshot(
     val active: ActiveStatus?,
     val blackout: Interval?,
     val focus: List<FocusStatus>,
+    val unlock: UnlockStatus,
 ) {
-    val poolMillis: Long get() = state.poolMillis
+    /** Balance in milli-points. */
+    val points: Long get() = state.points
 }
 
 /** Why a reward's apps and sites are, or aren't, reachable right now. */
@@ -72,6 +106,8 @@ sealed interface Gate {
     data object Open : Gate
     data class Blackout(val endsAt: Instant) : Gate
     data class FocusCapReached(val windowEndsAt: Instant) : Gate
+    /** Today's work or productive time isn't done yet. */
+    data class Locked(val unlock: UnlockStatus) : Gate
     data object ZeroBalance : Gate
     /** Time is available, but no session for this reward is running. */
     data class NoSession(val spendableMillis: Long) : Gate
@@ -109,6 +145,7 @@ class Economy(val config: Config, val zone: ZoneId) {
         var active: ActiveStatus? = null
 
         for (s in normalized) {
+            state = rollWeek(state, dayOf(s.start))
             if (s.end == null) {
                 val (projected, _) = settle(s, now.plus(HORIZON), state)
                 val (soFar, after) = settle(s, now, state)
@@ -126,12 +163,15 @@ class Economy(val config: Config, val zone: ZoneId) {
             }
         }
 
+        val today = dayOf(now)
+        // A session running across Sunday midnight keeps spending last week's points (rule 7).
+        if (active == null) state = rollWeek(state, today)
         val focus = config.focusWindows.mapNotNull { f ->
             Windows.containing(f.window, now, zone)?.let { occ ->
                 FocusStatus(f, occ, focusRemaining(f, occ, state))
             }
         }
-        return Snapshot(now, dayOf(now), state, settlements, active, blackoutAt(now), focus)
+        return Snapshot(now, today, state, settlements, active, blackoutAt(now), focus, unlockStatus(today, state))
     }
 
     /** Daily grant minutes left today for [grantId]. */
@@ -140,13 +180,14 @@ class Economy(val config: Config, val zone: ZoneId) {
         return grantRemaining(g, snapshot.today, snapshot.state)
     }
 
-    /** Millis the given reward could spend if a session started at [Snapshot.now]. */
+    /**
+     * Millis the given reward could run if a session started at [Snapshot.now]: limited by its
+     * grants and the balance at its price, the focus cap, the unlock rules and the next bedtime.
+     */
     fun spendable(rewardId: String, snapshot: Snapshot): Long {
         if (snapshot.blackout != null) return 0
-        val grants = eligibleGrants(rewardId).sumOf { grantRemaining(it, snapshot.today, snapshot.state) }
-        val balance = grants + snapshot.state.poolMillis
-        val cap = snapshot.focus.minOfOrNull { it.remainingMillis } ?: Long.MAX_VALUE
-        return minOf(balance, cap).coerceAtLeast(0)
+        val probe = Session(PROBE_ID, SessionKind.REWARD, rewardId, snapshot.now)
+        return settle(probe, snapshot.now.plus(HORIZON), snapshot.state).first.durationMillis
     }
 
     fun canStartReward(rewardId: String, snapshot: Snapshot): Boolean = spendable(rewardId, snapshot) > 0
@@ -162,8 +203,25 @@ class Economy(val config: Config, val zone: ZoneId) {
         snapshot.blackout?.let { return Gate.Blackout(it.end) }
         val spendable = spendable(rewardId, snapshot)
         if (spendable > 0) return Gate.NoSession(spendable)
+        if (snapshot.focus.isEmpty() && !snapshot.unlock.unlocked) return Gate.Locked(snapshot.unlock)
         val exhaustedFocus = snapshot.focus.filter { it.remainingMillis <= 0 }.maxByOrNull { it.occurrence.end }
         return if (exhaustedFocus != null) Gate.FocusCapReached(exhaustedFocus.occurrence.end) else Gate.ZeroBalance
+    }
+
+    /** Work and productive progress for [day] given the replayed [state]. */
+    fun unlockStatus(day: LocalDate, state: LedgerState): UnlockStatus {
+        val rules = config.rules
+        val monday = mondayOf(day)
+        val weekWork = state.workByDay.filterKeys { !it.isBefore(monday) && !it.isAfter(day) }.values.sum()
+        return UnlockStatus(
+            workMillis = state.workByDay[day] ?: 0,
+            workNeededMillis = rules.workMinutesPerDay * MINUTE,
+            weekWorkMillis = weekWork,
+            weekNeededMillis = rules.workMinutesPerWeek * MINUTE,
+            workDay = day.dayOfWeek in rules.workDays,
+            productiveMillis = state.productiveByDay[day] ?: 0,
+            productiveNeededMillis = rules.productiveMinutesPerDay * MINUTE,
+        )
     }
 
     // ---- settlement -------------------------------------------------------------------------
@@ -173,14 +231,28 @@ class Economy(val config: Config, val zone: ZoneId) {
         val end = maxOf(requestedEnd, session.start)
         val day = dayOf(session.start)
         return when (session.kind) {
-            SessionKind.ACTIVITY -> {
-                val rate = config.activity(session.targetId)?.rate
-                val earned = rate?.earnedMillis(Duration.between(session.start, end).toMillis()) ?: 0
-                Settlement(session, day, end, null, earnedMillis = earned) to
-                    state.copy(poolMillis = state.poolMillis + earned)
-            }
+            SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
             SessionKind.REWARD -> settleReward(session, end, day, state)
         }
+    }
+
+    private fun settleActivity(
+        session: Session,
+        end: Instant,
+        day: LocalDate,
+        state: LedgerState,
+    ): Pair<Settlement, LedgerState> {
+        val activity = config.activity(session.targetId)
+        val duration = Duration.between(session.start, end).toMillis()
+        val earned = activity?.earn?.pointsFor(duration) ?: 0
+
+        var next = state.copy(points = state.points + earned)
+        if (activity?.work == true) {
+            next = next.copy(workByDay = next.workByDay.plus(day, duration))
+        } else if (activity?.productive == true) {
+            next = next.copy(productiveByDay = next.productiveByDay.plus(day, duration))
+        }
+        return Settlement(session, day, end, null, earnedPoints = earned) to next
     }
 
     private fun settleReward(
@@ -189,8 +261,10 @@ class Economy(val config: Config, val zone: ZoneId) {
         day: LocalDate,
         state: LedgerState,
     ): Pair<Settlement, LedgerState> {
+        val cost = config.reward(session.targetId)?.cost ?: PointRate.ONE
         val grants = eligibleGrants(session.targetId)
-        var balance = grants.sumOf { grantRemaining(it, day, state) } + state.poolMillis
+        // Time left to run: free grant minutes first, then what the balance buys at this reward's price.
+        var balance = saturatingAdd(grants.sumOf { grantRemaining(it, day, state) }, cost.millisFor(state.points))
         val focusUsed = state.focusUsed.toMutableMap()
         var t = session.start
         var reason: StopReason? = null
@@ -202,6 +276,8 @@ class Economy(val config: Config, val zone: ZoneId) {
             val inFocus = config.focusWindows.mapNotNull { f ->
                 Windows.containing(f.window, t, zone)?.let { f to it }
             }
+            // The focus-window break is the one time rewards are allowed before the day is unlocked.
+            if (inFocus.isEmpty() && !unlockStatus(dayOf(t), state).unlocked) { reason = StopReason.LOCKED; break }
             val capLeft = inFocus.minOfOrNull { (f, occ) ->
                 f.capMinutes * MINUTE - (focusUsed[FocusKey(f.id, occ.start)] ?: 0)
             } ?: Long.MAX_VALUE
@@ -223,7 +299,7 @@ class Economy(val config: Config, val zone: ZoneId) {
             }
         }
 
-        // Charge the time used: eligible grants first (narrowest first), then the pool.
+        // Charge the time used: eligible grants first (narrowest first), then points.
         var toCharge = Duration.between(session.start, t).toMillis()
         val grantUsed = state.grantUsed.toMutableMap()
         val grantSpend = linkedMapOf<String, Long>()
@@ -237,9 +313,12 @@ class Economy(val config: Config, val zone: ZoneId) {
                 toCharge -= take
             }
         }
-        val poolSpend = toCharge
-        val settlement = Settlement(session, day, t, reason, grantSpend = grantSpend, poolSpend = poolSpend)
-        return settlement to LedgerState(state.poolMillis - poolSpend, grantUsed, focusUsed)
+        val spent = cost.pointsFor(toCharge).coerceAtMost(state.points.coerceAtLeast(0))
+        val settlement = Settlement(
+            session, day, t, reason,
+            grantSpend = grantSpend, pointsTimeMillis = toCharge, spentPoints = spent,
+        )
+        return settlement to state.copy(points = state.points - spent, grantUsed = grantUsed, focusUsed = focusUsed)
     }
 
     // ---- helpers ----------------------------------------------------------------------------
@@ -259,9 +338,14 @@ class Economy(val config: Config, val zone: ZoneId) {
     fun blackoutAt(t: Instant): Interval? =
         config.blackouts.mapNotNull { Windows.containing(it.window, t, zone) }.maxByOrNull { it.end }
 
-    /** Next instant after [t] (and no later than [limit]) where a blackout or focus window starts or ends. */
+    /**
+     * Next instant after [t] (and no later than [limit]) where a blackout or focus window starts
+     * or ends, or a new day begins (the unlock rules are per day).
+     */
     private fun nextBoundary(t: Instant, limit: Instant): Instant {
         var next = limit
+        val midnight = dayOf(t).plusDays(1).atStartOfDay(zone).toInstant()
+        if (midnight.isBefore(next)) next = midnight
         val windows = config.blackouts.map { it.window } + config.focusWindows.map { it.window }
         for (w in windows) {
             for (occ in Windows.occurrences(w, t, limit, zone)) {
@@ -272,9 +356,25 @@ class Economy(val config: Config, val zone: ZoneId) {
         return next
     }
 
+    fun mondayOf(day: LocalDate): LocalDate = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    /** With the weekly reset on, the balance starts from zero in each new week. */
+    private fun rollWeek(state: LedgerState, day: LocalDate): LedgerState {
+        if (!config.rules.weeklyReset) return state
+        val week = mondayOf(day)
+        return if (state.pointsWeek == week) state else state.copy(points = 0, pointsWeek = week)
+    }
+
+    private fun Map<LocalDate, Long>.plus(day: LocalDate, millis: Long) = this + (day to ((this[day] ?: 0) + millis))
+
+    private fun saturatingAdd(a: Long, b: Long): Long = if (b > Long.MAX_VALUE - a) Long.MAX_VALUE else a + b
+
     companion object {
         const val MINUTE = 60_000L
+        /** One point in ledger units. */
+        const val POINT = 1_000L
         /** How far ahead to project a running reward session to find when it must stop. */
         val HORIZON: Duration = Duration.ofHours(48)
+        private const val PROBE_ID = "~probe"
     }
 }

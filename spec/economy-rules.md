@@ -3,16 +3,19 @@
 Every client (Android, macOS, Garmin via the phone) must produce the same balances from the same
 session log. The reference implementation is `android/core` and its tests.
 
-1. **Earning.** An activity earns `duration × rewardMinutes / activityMinutes` into one shared pool.
-   Earned time never expires.
-2. **Spending order.** A reward spends from the daily grants it is eligible for first, narrowest
-   grant (fewest eligible rewards) first, then from the pool.
-3. **Daily grants** reset at local midnight. Unused grant time expires.
+1. **Points.** Each activity earns its own points per minute; each reward costs its own points per
+   minute while it runs. Rates are stored in milli-points per minute and the balance in milli-points,
+   always rounded down, so every client gets identical numbers.
+2. **Spending order.** A reward first uses the daily grants it is eligible for (free minutes,
+   narrowest grant first), then spends points at its price.
+3. **Daily grants** are minutes that unlock specific rewards directly. They never become points,
+   reset at local midnight, and unused grant minutes expire.
 4. **Hard floor.** Nothing goes below zero. A reward session stops when its spendable time is 0.
 5. **Sleep blackout.** Inside a blackout window spendable time is 0, a running reward stops when
-   the window begins, and new rewards can't start. Activities keep earning. Windows can run overnight;
-   their days are the days they start on.
-6. **Focus window cap.** Inside a focus window, total reward spending (grants + pool combined) is
+   the window begins, and new rewards can't start, so the time on offer never runs past bedtime.
+   Unspent points are kept (until the weekly reset). Activities keep earning. Windows can run overnight; their days are the
+   days they start on.
+6. **Focus window cap.** Inside a focus window, total reward time (grant minutes + time paid with points) is
    capped per occurrence of the window.
 7. **Midnight.** A session counts fully toward the day it started, for history and for which day's
    grants it uses. A blackout still stops a reward when it begins.
@@ -21,5 +24,13 @@ session log. The reference implementation is `android/core` and its tests.
 9. **No double counting.** Each session has a device-generated UUID. Duplicates collapse to one; a
    stopped copy wins over a running one, and the earliest stop wins.
 10. **Warnings.** A notification fires 5 minutes before a running reward must stop.
-11. **Emergency unlock.** A trusted person's password lifts enforcement for 1 hour. Without it, a
+11. **Weekly reset.** When on, the balance drops to zero at the start of each week (Monday 00:00
+    local time), so points can be saved during the week but never pile up forever. A session that
+    starts before the reset keeps using last week's balance (rule 7).
+12. **Daily unlock.** Rewards are locked each day until (a) on work days, the day's work target is
+    logged in activities marked *work*, unless the week's (Mon-Sun) work target is already met, and
+    (b) the day's productive minutes are logged: any point-earning activity not marked work.
+    Inside a focus window (the break during work) rewards may be used before the unlock, within its
+    cap; a reward started there stops when the window ends if the day is still locked.
+13. **Emergency unlock.** A trusted person's password lifts enforcement for 1 hour. Without it, a
     fallback request lifts enforcement for 1 hour after an 8-hour wait.

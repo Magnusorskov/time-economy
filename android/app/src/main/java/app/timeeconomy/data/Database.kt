@@ -24,8 +24,9 @@ import kotlinx.coroutines.flow.Flow
 data class ActivityEntity(
     @PrimaryKey val id: String,
     val name: String,
-    val activityMinutes: Int,
-    val rewardMinutes: Int,
+    /** Points per minute, in thousandths (1500 = 1.5 pt/min). */
+    val earnMilli: Int,
+    val work: Boolean = false,
     val archived: Boolean = false,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
@@ -39,6 +40,8 @@ data class RewardEntity(
     val domains: Set<String>,
     val hardBlock: Boolean,
     val archived: Boolean = false,
+    /** Points per minute while running, in thousandths. */
+    @ColumnInfo(defaultValue = "1000") val costMilli: Int = 1000,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
@@ -72,6 +75,25 @@ data class WindowEntity(
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/** Unlock rules and the weekly reset. A single row with id [ID]. */
+@Entity(tableName = "rules")
+data class RulesEntity(
+    @PrimaryKey val id: String = ID,
+    val workMinutesPerDay: Int,
+    val workMinutesPerWeek: Int,
+    /** ISO day numbers 1 (Mon) .. 7 (Sun). */
+    val workDays: Set<String>,
+    val productiveMinutesPerDay: Int,
+    /** Points expire every Monday 00:00. */
+    val weeklyReset: Boolean,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
+) {
+    companion object {
+        const val ID = "rules"
+    }
+}
+
 @Entity(tableName = "sessions")
 data class SessionEntity(
     @PrimaryKey val id: String,
@@ -104,6 +126,22 @@ interface ConfigDao {
 
     @Query("SELECT * FROM windows WHERE deleted = 0 ORDER BY type, startMinute")
     fun windows(): Flow<List<WindowEntity>>
+
+    @Query("SELECT * FROM rules WHERE id = 'rules'")
+    fun rules(): Flow<RulesEntity?>
+
+    @Query("SELECT * FROM rules WHERE id = 'rules'")
+    suspend fun rulesNow(): RulesEntity?
+
+    @Upsert suspend fun upsert(rules: RulesEntity)
+
+    @Query("SELECT * FROM rules WHERE dirty = 1") suspend fun dirtyRules(): List<RulesEntity>
+
+    @Query("UPDATE rules SET dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markRulesClean(id: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun applyRemote(rules: RulesEntity) { if (rulesNow()?.dirty != true) upsert(rules) }
 
     @Upsert suspend fun upsert(activity: ActivityEntity)
     @Upsert suspend fun upsert(reward: RewardEntity)
@@ -213,14 +251,18 @@ interface SessionDao {
     @Query(
         "SELECT (SELECT COUNT(*) FROM activities WHERE dirty = 1) + (SELECT COUNT(*) FROM rewards WHERE dirty = 1) + " +
             "(SELECT COUNT(*) FROM grants WHERE dirty = 1) + (SELECT COUNT(*) FROM windows WHERE dirty = 1) + " +
+            "(SELECT COUNT(*) FROM rules WHERE dirty = 1) + " +
             "(SELECT COUNT(*) FROM sessions WHERE syncedAt IS NULL)",
     )
     fun pendingCount(): Flow<Int>
 }
 
 @Database(
-    entities = [ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class, SessionEntity::class],
-    version = 2,
+    entities = [
+        ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
+        SessionEntity::class, RulesEntity::class,
+    ],
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -239,6 +281,37 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE grants ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE windows ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE sessions SET syncedAt = NULL")
+            }
+        }
+
+        /**
+         * v3: points. Activities earn points per minute, rewards cost points per minute, plus the
+         * rules table. Existing rewards cost 3 pt/min and activities are converted so every
+         * balance means the same as before (a 3:1 activity earns 1 pt/min).
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE activities_new (id TEXT NOT NULL, name TEXT NOT NULL, earnMilli INTEGER NOT NULL, " +
+                        "work INTEGER NOT NULL, archived INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 1, " +
+                        "updatedAt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "INSERT INTO activities_new (id, name, earnMilli, work, archived, dirty, updatedAt) " +
+                        "SELECT id, name, (rewardMinutes * 3000) / activityMinutes, 0, archived, 1, updatedAt FROM activities",
+                )
+                db.execSQL("DROP TABLE activities")
+                db.execSQL("ALTER TABLE activities_new RENAME TO activities")
+
+                db.execSQL("ALTER TABLE rewards ADD COLUMN costMilli INTEGER NOT NULL DEFAULT 1000")
+                db.execSQL("UPDATE rewards SET costMilli = 3000, dirty = 1")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS rules (id TEXT NOT NULL, workMinutesPerDay INTEGER NOT NULL, " +
+                        "workMinutesPerWeek INTEGER NOT NULL, workDays TEXT NOT NULL, productiveMinutesPerDay INTEGER NOT NULL, " +
+                        "weeklyReset INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 1, updatedAt INTEGER NOT NULL DEFAULT 0, " +
+                        "PRIMARY KEY(id))",
+                )
             }
         }
     }

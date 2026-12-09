@@ -12,8 +12,14 @@ struct MenuContent: View {
         let economy = model.economy
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Earned balance").font(.caption).foregroundStyle(.secondary)
-                Text(formatMinutes(snap.poolMillis)).font(.system(size: 30, weight: .semibold, design: .rounded))
+                Text("Points").font(.caption).foregroundStyle(.secondary)
+                Text(formatPoints(snap.points)).font(.system(size: 30, weight: .semibold, design: .rounded))
+                if model.config.rules.weeklyReset {
+                    Text("Expire Monday 00:00").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if snap.focus.isEmpty, let text = unlockText(snap.unlock) {
+                Label(text, systemImage: "lock").font(.callout)
             }
             if let blackout = snap.blackout {
                 Label("Bedtime: rewards are locked until \(formatTime(blackout.end))", systemImage: "moon.zzz")
@@ -38,7 +44,7 @@ struct MenuContent: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(a.name)
-                        Text("\(a.rate.activityMinutes) min earns \(a.rate.rewardMinutes) min").font(.caption).foregroundStyle(.secondary)
+                        Text("\(formatRate(a.earn)) pt/min\(a.work ? " · work" : "")").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button { model.startActivity(a.id) } label: { Image(systemName: "play.fill") }
@@ -55,7 +61,7 @@ struct MenuContent: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(r.name)
-                        Text([grant > 0 ? "\(formatMinutes(grant)) free today" : nil, "\(formatMinutes(spendable)) available"]
+                        Text(["\(formatRate(r.cost)) pt/min", grant > 0 ? "\(formatMinutes(grant)) free today" : nil, "\(formatMinutes(spendable)) available"]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -96,7 +102,7 @@ struct ActiveRow: View {
                 if let stop = active.mustStopAt {
                     Text("\(formatClock(stop - now)) left").monospacedDigit()
                 } else {
-                    Text("\(formatClock(now - active.session.start)) · +\(formatMinutes(active.soFar.earnedMillis))").monospacedDigit()
+                    Text("\(formatClock(now - active.session.start)) · +\(formatPoints(active.soFar.earnedPoints))").monospacedDigit()
                 }
             }
             Spacer()
@@ -127,7 +133,7 @@ struct HistoryView: View {
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
-                Section("\(day.description) · +\(formatMinutes(list.reduce(0) { $0 + $1.earnedMillis })) / -\(formatMinutes(list.reduce(0) { $0 + $1.spentMillis }))") {
+                Section("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))") {
                     ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
                         let isActivity = s.session.kind == .ACTIVITY
                         let name = isActivity ? model.config.activity(s.session.targetId)?.name : model.config.reward(s.session.targetId)?.name
@@ -138,7 +144,7 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(isActivity ? "+\(formatMinutes(s.earnedMillis))" : "-\(formatMinutes(s.spentMillis))").monospacedDigit()
+                            Text(isActivity ? "+\(formatPoints(s.earnedPoints))" : "-\(formatPoints(s.spentPoints))").monospacedDigit()
                         }
                     }
                 }
@@ -155,11 +161,16 @@ struct RulesView: View {
         let c = model.config
         List {
             Section("Activities") {
-                ForEach(c.activities) { a in Text("\(a.name): \(a.rate.activityMinutes) min earns \(a.rate.rewardMinutes) min") }
+                ForEach(c.activities) { a in Text("\(a.name): \(formatRate(a.earn)) pt/min\(a.work ? " (work)" : "")") }
+            }
+            Section("Unlock") {
+                Text("Work: \(formatMinutes(Millis(c.rules.workMinutesPerDay) * minuteMillis)) per work day, or \(formatMinutes(Millis(c.rules.workMinutesPerWeek) * minuteMillis)) per week")
+                Text("Productive time: \(c.rules.productiveMinutesPerDay) min per day")
+                Text(c.rules.weeklyReset ? "Points expire every Monday" : "Points never expire")
             }
             Section("Rewards") {
                 ForEach(c.rewards) { r in
-                    Text("\(r.name)\(r.domains.isEmpty ? "" : ": " + r.domains.sorted().joined(separator: ", "))")
+                    Text("\(r.name) (\(formatRate(r.cost)) pt/min)\(r.domains.isEmpty ? "" : ": " + r.domains.sorted().joined(separator: ", "))")
                 }
             }
             Section("Daily free grants") {
