@@ -164,7 +164,9 @@ final class WebBlockerTests: XCTestCase {
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot(sessions, now: now)), ["reddit.com"])
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([], now: now)), ["youtube.com", "reddit.com"])
     }
+}
 
+extension EconomyTests {
     // ---- points, unlock rules, weekly reset (mirrors the Kotlin tests) ----------------------
 
     func testRewardsCostTheirOwnPrice() {

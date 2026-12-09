@@ -263,7 +263,7 @@ fun ProtectionScreenContent(
                 ListItem(
                     headlineContent = { Text("Guard the blocker") },
                     supportingContent = {
-                        Text("Covers the settings that could switch blocking off, and locks editing in Manage. Turning it off needs the emergency unlock.")
+                        Text("Covers the settings that could switch blocking off. Turning it off needs the emergency unlock.")
                     },
                     trailingContent = {
                         Switch(checked = data.strict, onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) })
