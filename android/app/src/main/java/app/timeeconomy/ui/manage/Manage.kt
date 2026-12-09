@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
@@ -46,6 +47,7 @@ sealed class ManageNavIntent {
     data object Grants : ManageNavIntent()
     data object Schedules : ManageNavIntent()
     data object Protection : ManageNavIntent()
+    data object Account : ManageNavIntent()
 }
 
 @HiltViewModel
@@ -81,6 +83,7 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                 Entry(Icons.Default.Today, "Daily free grants", "Free minutes each day for chosen rewards", locked) { onNavigate(ManageNavIntent.Grants) }
                 Entry(Icons.Default.Schedule, "Schedules", "Sleep blackouts and focus window caps", locked) { onNavigate(ManageNavIntent.Schedules) }
                 Entry(Icons.Default.Shield, "Blocking & protection", "Setup, strict mode and emergency unlock", false) { onNavigate(ManageNavIntent.Protection) }
+                Entry(Icons.Default.CloudSync, "Sync account", "Keep your phone and Mac in step", false) { onNavigate(ManageNavIntent.Account) }
             }
         }
     }

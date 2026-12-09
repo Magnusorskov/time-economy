@@ -84,20 +84,21 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
     suspend fun save(activity: Activity) = dao.upsert(activity.toEntity())
     suspend fun save(reward: Reward) = dao.upsert(reward.toEntity())
     suspend fun save(grant: DailyGrant) = dao.upsert(grant.toEntity())
-    suspend fun save(window: WindowEntity) = dao.upsert(window)
-    suspend fun deleteGrant(id: String) = dao.deleteGrant(id)
-    suspend fun deleteWindow(id: String) = dao.deleteWindow(id)
+    suspend fun save(window: WindowEntity) = dao.upsert(window.copy(dirty = true, updatedAt = System.currentTimeMillis()))
+    suspend fun deleteGrant(id: String) = dao.deleteGrant(id, System.currentTimeMillis())
+    suspend fun deleteWindow(id: String) = dao.deleteWindow(id, System.currentTimeMillis())
 
     /** First-run examples so the dashboard isn't empty. */
     suspend fun seedIfEmpty() {
         if (dao.activityCount() > 0) return
-        save(Activity(newId(), "Coding", Rate(3, 1)))
-        save(Activity(newId(), "Studying", Rate(2, 1)))
-        val yt = Reward(newId(), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"))
-        val reddit = Reward(newId(), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"))
-        val reading = Reward(newId(), "Reading", hardBlock = false)
+        // Fixed ids, so the examples created on each device merge into one set when synced.
+        save(Activity(seedId("coding"), "Coding", Rate(3, 1)))
+        save(Activity(seedId("studying"), "Studying", Rate(2, 1)))
+        val yt = Reward(seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), setOf("youtube.com", "youtu.be"))
+        val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), setOf("reddit.com"))
+        val reading = Reward(seedId("reading"), "Reading", hardBlock = false)
         listOf(yt, reddit, reading).forEach { save(it) }
-        save(DailyGrant(newId(), "Reading time", 30, setOf(reading.id)))
+        save(DailyGrant(seedId("reading-grant"), "Reading time", 30, setOf(reading.id)))
     }
 }
 
@@ -149,3 +150,5 @@ class EconomyRepository @Inject constructor(
 }
 
 fun newId(): String = UUID.randomUUID().toString()
+
+private fun seedId(name: String): String = UUID.nameUUIDFromBytes("time-economy-seed:$name".toByteArray()).toString()
