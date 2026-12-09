@@ -82,8 +82,8 @@ struct SettingsView: View {
                     let names = g.rewardIds.compactMap { c.reward($0)?.name }.sorted().joined(separator: ", ")
                     row(g.name, "\(g.minutesPerDay) min/day for \(names.isEmpty ? "no rewards" : names)", symbol: "gift.fill", tint: theme.spend) { editing = .grant(g) }
                 }
-                Button("Add grant") { editing = .grant(nil) }
-            } header: { Text("Daily free grants") }
+                Button("Add allowance") { editing = .grant(nil) }
+            } header: { Text("Daily allowances") }
 
             Section {
                 ForEach(c.windows) { w in
@@ -307,7 +307,7 @@ private struct GrantEditor: View {
     @State private var rewardIds: Set<String> = []
 
     var body: some View {
-        EditorFrame(title: original == nil ? "New daily grant" : "Edit daily grant",
+        EditorFrame(title: original == nil ? "New daily allowance" : "Edit daily allowance",
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (Int(minutes) ?? 0) > 0 && !rewardIds.isEmpty,
                     onSave: save, onDelete: original.map { g in { model.store.deleteGrant(g.id); model.configChanged() } }) {
             TextField("Name", text: $name)

@@ -81,7 +81,7 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                     RowDivider()
                     CardRow("Rewards", icon = Icons.Default.CardGiftcard, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Rewards) }) { Chevron() }
                     RowDivider()
-                    CardRow("Daily free grants", icon = Icons.Default.Today, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
+                    CardRow("Daily allowances", icon = Icons.Default.Today, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
                     RowDivider()
                     CardRow("Unlock rules", icon = Icons.Default.LockClock, tint = colors.night, onClick = { onNavigate(ManageNavIntent.UnlockRules) }) { Chevron() }
                 }

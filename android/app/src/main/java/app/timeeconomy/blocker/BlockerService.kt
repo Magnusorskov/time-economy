@@ -20,6 +20,7 @@ import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.EventLog
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
+import app.timeeconomy.formatClock
 import app.timeeconomy.formatPoints
 import app.timeeconomy.formatRate
 import app.timeeconomy.core.RewardMatcher
@@ -81,6 +82,7 @@ class BlockerService : AccessibilityService() {
 
     private val scope = MainScope()
     private lateinit var overlay: OverlayController
+    private lateinit var bubble: TimerBubble
     private var ignored: Set<String> = emptySet()
     private var foreground: Foreground? = null
     private var lockedRewardId: String? = null
@@ -92,6 +94,7 @@ class BlockerService : AccessibilityService() {
     override fun onServiceConnected() {
         overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
+        bubble = TimerBubble(this)
         val imes = getSystemService(InputMethodManager::class.java)?.enabledInputMethodList?.map { it.packageName }.orEmpty()
         ignored = setOf(packageName, "com.android.systemui") + imes
         scope.launch {
@@ -174,6 +177,7 @@ class BlockerService : AccessibilityService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenOff) }
         if (::overlay.isInitialized) overlay.hide()
+        if (::bubble.isInitialized) bubble.hide()
         scope.cancel()
         super.onDestroy()
     }
@@ -220,6 +224,7 @@ class BlockerService : AccessibilityService() {
         if (!::overlay.isInitialized) return
         val live = economyRepository.live.value ?: return
         val fg = foreground
+        updateBubble(live, fg)
         if (meter(live, fg)) return
         // A browser page that can't be read right now (address bar being typed in) keeps an
         // existing lock up rather than dropping it.
@@ -300,7 +305,23 @@ class BlockerService : AccessibilityService() {
                 eventLog.log(EventLog.Type.TAMPER_BLOCKED, front.packageName, mapOf("screen" to windowClass))
             }
         }
+        bubble.hide()
         overlay.show(state)
+    }
+
+    /** The little time-left pill over a reward app while its time ticks (not over this app). */
+    private fun updateBubble(live: EconomyRepository.Live, fg: Foreground?) {
+        val active = live.snapshot.active
+        val stopAt = active?.mustStopAt
+        if (active == null || active.session.kind != SessionKind.REWARD || stopAt == null ||
+            fg == null || fg.packageName == packageName || overlay.isShowing
+        ) {
+            bubble.hide()
+            return
+        }
+        val left = (stopAt.toEpochMilli() - live.snapshot.now.toEpochMilli()).coerceAtLeast(0)
+        val name = live.economy.config.reward(active.session.targetId)?.name ?: "Reward"
+        bubble.show("$name · ${formatClock(left)} left", lastMinute = left <= 60_000)
     }
 
     private fun onOverlayAction(action: LockOverlayAction) {

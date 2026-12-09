@@ -37,6 +37,7 @@ class SessionService : LifecycleService() {
     private var observing = false
     private var lastNotification: Pair<String, String>? = null
     private var warnedSessionId: String? = null
+    private var lastMinuteWarnedId: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -89,6 +90,11 @@ class SessionService : LifecycleService() {
             warnedSessionId = session.id
             val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime soon" else ""
             Notifications.alert(this, "${formatMinutes(left)} left on $name", why)
+        }
+        if (left in 1..60_000 && lastMinuteWarnedId != session.id) {
+            lastMinuteWarnedId = session.id
+            warnedSessionId = session.id // don't send the 5-minute one after this
+            Notifications.alert(this, "1 minute left on $name", "")
         }
     }
 

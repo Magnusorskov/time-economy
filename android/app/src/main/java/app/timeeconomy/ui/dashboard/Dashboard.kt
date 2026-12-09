@@ -443,9 +443,9 @@ private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScre
     !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
     !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
     // The badge shows the minutes; keep this short so it fits the tile.
-    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + free"
+    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + daily"
     r.creditMillis > 0 -> "Bought"
-    r.grantMillis > 0 -> "Free today"
+    r.grantMillis > 0 -> "Daily allowance"
     r.canBuy -> "Tap to buy"
     else -> "Not enough points"
 }
