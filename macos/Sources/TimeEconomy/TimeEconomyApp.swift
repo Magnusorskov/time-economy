@@ -1,0 +1,49 @@
+import SwiftUI
+import TimeEconomyKit
+
+@main
+struct TimeEconomyApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuContent()
+                .environmentObject(model)
+                .environmentObject(model.sync)
+        } label: {
+            MenuBarLabel(snapshot: model.snapshot)
+        }
+        .menuBarExtraStyle(.window)
+
+        Window("Time Economy", id: "main") {
+            MainWindow()
+                .environmentObject(model)
+                .environmentObject(model.sync)
+                .frame(minWidth: 480, minHeight: 420)
+        }
+    }
+}
+
+/// Menu bar text: time left on a reward, elapsed on an activity, otherwise the balance.
+struct MenuBarLabel: View {
+    let snapshot: Snapshot
+
+    /// Menu bar labels show a single Text best, so the symbol is interpolated into it.
+    private func item(_ symbol: String, _ text: String) -> Text {
+        Text("\(Image(systemName: symbol)) \(text)")
+    }
+
+    var body: some View {
+        if let active = snapshot.active {
+            if let stop = active.mustStopAt {
+                item("play.tv", formatClock(stop - snapshot.now))
+            } else {
+                item("hammer", formatClock(snapshot.now - active.session.start))
+            }
+        } else if snapshot.blackout != nil {
+            item("moon.zzz", "Bedtime")
+        } else {
+            item("hourglass", formatMinutes(snapshot.poolMillis))
+        }
+    }
+}
