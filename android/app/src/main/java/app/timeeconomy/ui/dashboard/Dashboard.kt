@@ -227,7 +227,7 @@ class DashboardViewModel @Inject constructor(
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
-        val device = deviceStatus.read()
+        val (blockerOn, blockerRunning) = deviceStatus.blocker()
         val active = snap.active?.let { a ->
             val s = a.session
             val name = if (s.kind == SessionKind.ACTIVITY) e.config.activity(s.targetId)?.name else e.config.reward(s.targetId)?.name
@@ -268,8 +268,8 @@ class DashboardViewModel @Inject constructor(
                             buyableMillis = e.buyable(r.id, snap),
                         )
                     },
-                    blockerStuck = device.blockerStuck,
-                    blockerOff = !device.accessibilityOn && !device.blockerStuck,
+                    blockerStuck = blockerOn && !blockerRunning,
+                    blockerOff = !blockerOn,
                 ),
             ),
             message = msg,

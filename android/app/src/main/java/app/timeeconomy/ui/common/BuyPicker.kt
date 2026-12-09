@@ -43,7 +43,9 @@ fun BuyPicker(
     modifier: Modifier = Modifier,
 ) {
     if (maxMinutes <= 0) return
-    var minutes by rememberSaveable(maxMinutes) { mutableIntStateOf(minOf(15, maxMinutes)) }
+    // Not keyed on the maximum: it shrinks every minute towards sleep, which mustn't reset the pick.
+    var picked by rememberSaveable { mutableIntStateOf(minOf(15, maxMinutes)) }
+    val minutes = picked.coerceIn(1, maxMinutes)
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -63,7 +65,7 @@ fun BuyPicker(
         if (maxMinutes > 1) {
             Slider(
                 value = minutes.toFloat(),
-                onValueChange = { minutes = it.roundToInt().coerceIn(1, maxMinutes) },
+                onValueChange = { picked = it.roundToInt().coerceIn(1, maxMinutes) },
                 valueRange = 1f..maxMinutes.toFloat(),
                 steps = (maxMinutes - 2).coerceAtLeast(0),
                 colors = SliderDefaults.colors(
@@ -81,7 +83,7 @@ fun BuyPicker(
                 quick.forEach { m ->
                     FilterChip(
                         selected = minutes == m,
-                        onClick = { minutes = m },
+                        onClick = { picked = m },
                         label = { Text(if (m == maxMinutes) "Max" else "$m m") },
                     )
                 }

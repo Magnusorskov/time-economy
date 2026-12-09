@@ -23,6 +23,14 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
 
     val adminComponent = ComponentName(context, AdminReceiver::class.java)
 
+    /** Just the blocker's state, cheap enough to check every second: (switched on, running). */
+    fun blocker(): Pair<Boolean, Boolean> {
+        val service = ComponentName(context, BlockerService::class.java).flattenToString()
+        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val on = enabled.split(':').any { it.equals(service, ignoreCase = true) }
+        return on to BlockerService.running
+    }
+
     fun read(): DeviceProtectionStatus {
         val service = ComponentName(context, BlockerService::class.java).flattenToString()
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
