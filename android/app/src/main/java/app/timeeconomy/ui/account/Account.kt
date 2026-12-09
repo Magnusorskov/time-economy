@@ -132,7 +132,7 @@ fun AccountScreen(viewModel: AccountViewModel = hiltViewModel(), onNavigate: (Ac
     AccountScreenContent(state, viewModel::onEvent, onNavigate)
 }
 
-private val STAMP = DateTimeFormatter.ofPattern("d MMM HH:mm:ss")
+private val STAMP = DateTimeFormatter.ofPattern("d MMM HH:mm:ss", java.util.Locale.ENGLISH)
 
 @Composable
 fun AccountScreenContent(

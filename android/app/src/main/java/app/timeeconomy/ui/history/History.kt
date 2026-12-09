@@ -124,7 +124,7 @@ fun HistoryScreen(viewModel: HistoryViewModel = hiltViewModel(), onNavigate: (Hi
     HistoryScreenContent(state, onNavigate)
 }
 
-private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM")
+private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.ENGLISH)
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable

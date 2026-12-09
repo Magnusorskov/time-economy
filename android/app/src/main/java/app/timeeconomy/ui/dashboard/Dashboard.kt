@@ -251,7 +251,7 @@ fun DashboardScreen(
 }
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
-private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE")
+private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE", java.util.Locale.ENGLISH)
 
 @Composable
 fun DashboardScreenContent(
