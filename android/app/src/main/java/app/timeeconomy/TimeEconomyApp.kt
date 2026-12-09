@@ -6,6 +6,7 @@ import app.timeeconomy.data.SessionRepository
 import app.timeeconomy.data.sync.SyncManager
 import app.timeeconomy.service.Notifications
 import app.timeeconomy.service.SessionService
+import app.timeeconomy.watch.GarminBridge
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ class TimeEconomyApp : Application() {
     @Inject lateinit var sessionRepository: SessionRepository
     @Inject lateinit var syncManager: SyncManager
     @Inject lateinit var appScope: CoroutineScope
+    @Inject lateinit var garminBridge: GarminBridge
 
     override fun onCreate() {
         super.onCreate()
@@ -27,5 +29,6 @@ class TimeEconomyApp : Application() {
             if (sessionRepository.hasRunning()) SessionService.startIfNeeded(this@TimeEconomyApp)
         }
         syncManager.start()
+        garminBridge.start()
     }
 }
