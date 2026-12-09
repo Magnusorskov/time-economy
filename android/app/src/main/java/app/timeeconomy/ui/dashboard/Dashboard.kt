@@ -439,7 +439,16 @@ fun DashboardScreenContent(
                     val running = data.active?.kind == SessionKind.ACTIVITY && data.active.name == a.name
                     Tile(
                         name = a.name,
-                        detail = if (running) "Running" else if (a.work) "Work" else "Productive",
+                        detail = when {
+                            running -> "Running"
+                            // The name already says Work: show what's left of today's hours instead.
+                            a.work -> when {
+                                !data.unlock.workDay -> "Day off"
+                                data.unlock.workMet -> "Done today"
+                                else -> "${formatMinutes(data.unlock.workLeftMillis)} left"
+                            }
+                            else -> "Productive"
+                        },
                         rate = a.earn.milliPerMinute,
                         earning = true,
                         icon = iconFor(a.style, a.name, isReward = false, work = a.work),

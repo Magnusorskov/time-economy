@@ -53,7 +53,7 @@ struct MenuContent: View {
                 let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
                 ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
                     Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
-                        subtitle: a.work ? "Work" : "Productive", rate: a.earn.milliPerMinute, earning: true,
+                        subtitle: a.work ? workLeft(snap.unlock) : "Productive", rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
                 }
                 if model.config.activities.isEmpty {
@@ -370,4 +370,11 @@ struct BlockingView: View {
         }
         .formStyle(.grouped)
     }
+}
+
+/// Subtitle for the Work row: what's left of today's hours (the name already says Work).
+func workLeft(_ u: UnlockStatus) -> String {
+    if !u.workDay { return "Day off" }
+    if u.workMet { return "Done today" }
+    return "\(formatMinutes(u.workLeftMillis)) left"
 }
