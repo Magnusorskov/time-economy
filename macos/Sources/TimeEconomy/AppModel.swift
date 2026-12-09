@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
     private var ticker: Timer?
     private var lastSyncAt: Millis = 0
     private var warnedSessionId: String?
+    private var seenSessionId: String?
     private var lastMinuteWarnedId: String?
     private var lastBlocklist: Set<String>?
     @Published private(set) var helperInstalled = WebBlocker.helperInstalled
@@ -274,6 +275,12 @@ final class AppModel: ObservableObject {
         // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts short.
         let left = mustStop - now
         let why = active.mustStopReason == .BLACKOUT ? "Sleep soon" : ""
+        // A session that starts with 5 minutes or less never crossed the mark: no warning for it.
+        if active.session.id != seenSessionId {
+            seenSessionId = active.session.id
+            if left <= 300_000 { warnedSessionId = active.session.id }
+            if left <= 60_000 { lastMinuteWarnedId = active.session.id }
+        }
         if left > 240_000, left <= 300_000, warnedSessionId != active.session.id {
             warnedSessionId = active.session.id
             notify("5 minutes left on \(name)", why)

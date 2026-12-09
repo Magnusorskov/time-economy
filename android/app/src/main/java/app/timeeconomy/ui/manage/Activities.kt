@@ -137,7 +137,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
             ActivitiesEvent.Add -> form.value = ActivitiesForm(position = state.value.data.data?.activities?.size ?: 0)
             is ActivitiesEvent.Edit -> form.value = event.activity.let {
                 ActivitiesForm(
-                    it.id, it.name, (it.earn.milliPerMinute / 1000).toString(), it.work, it.countsProductive,
+                    it.id, it.name, ((it.earn.milliPerMinute + 500) / 1000).toString(), it.work, it.countsProductive,
                     it.style.icon, it.style.color, it.style.position,
                 )
             }
@@ -249,7 +249,7 @@ private fun ActivityDialog(state: ActivitiesScreenState, form: ActivitiesForm, o
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = form.name, onValueChange = { change(form.copy(name = it)) },
-                    label = { Text("Name") }, isError = state.nameError != null, singleLine = true,
+                    label = { Text("Name") }, singleLine = true,
                 )
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),

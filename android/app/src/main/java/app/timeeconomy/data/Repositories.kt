@@ -175,7 +175,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
         if (dao.activityCount() > 1) return
         // Fixed ids, so the examples created on each device merge into one set when synced.
         save(Activity(seedId("coding"), "Coding", PointRate(1000)))
-        save(Activity(seedId("studying"), "Studying", PointRate(1500)))
+        save(Activity(seedId("studying"), "Studying", PointRate(2000)))
         val yt = Reward(seedId("youtube"), "YouTube", setOf("com.google.android.youtube"), cost = PointRate(3000))
         val reddit = Reward(seedId("reddit"), "Reddit", setOf("com.reddit.frontpage"), cost = PointRate(3000))
         val reading = Reward(seedId("reading"), "Reading", hardBlock = false, cost = PointRate(1000))

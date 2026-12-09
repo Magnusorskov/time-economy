@@ -205,7 +205,13 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun read(pkg: String): Foreground {
-        val root = rootInActiveWindow
+        // The active window can be this app's lock overlay (after it's tapped), which would hide
+        // the browser's address bar: read the app's own window then.
+        val root = rootInActiveWindow?.takeIf { it.packageName == pkg }
+            ?: runCatching {
+                windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName == pkg }?.root
+            }.getOrNull()
+            ?: rootInActiveWindow
         // While the address bar is being typed in, its text is a draft, not the page: treat the
         // page as unknown (keep things as they are) instead of locking on half-typed addresses.
         val typing = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
@@ -275,7 +281,11 @@ class BlockerService : AccessibilityService() {
             is Block.LockedReward -> {
                 lockedRewardId = block.reward.id
                 // Blocked websites are all unlocked by one Browsing session.
-                val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
+                val name = if (block.reward.id == BROWSING_REWARD_ID) {
+                    fg?.url?.let(RewardMatcher::hostOf)?.removePrefix("www.") ?: "This website"
+                } else {
+                    block.reward.name
+                }
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
                         LockOverlayState.Kind.BEDTIME, "Sleep", "Until ${time(gate.endsAt, live)}",

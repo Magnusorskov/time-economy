@@ -227,7 +227,7 @@ class DashboardViewModel @Inject constructor(
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
-        val device = deviceStatus.read()
+        val (blockerOn, blockerRunning) = deviceStatus.blocker()
         val active = snap.active?.let { a ->
             val s = a.session
             val name = if (s.kind == SessionKind.ACTIVITY) e.config.activity(s.targetId)?.name else e.config.reward(s.targetId)?.name
@@ -250,7 +250,8 @@ class DashboardViewModel @Inject constructor(
                     focus = snap.focus.map {
                         DashboardScreenState.FocusInfo(it.occurrence.end.atZone(zone).toLocalTime(), it.remainingMillis)
                     },
-                    breakEndsAt = snap.onBreak?.end?.atZone(zone)?.toLocalTime(),
+                    // Sleep overrides a break, so "rewards are open" would be wrong then.
+                    breakEndsAt = snap.onBreak?.takeIf { snap.blackout == null }?.end?.atZone(zone)?.toLocalTime(),
                     breakOffer = e.config.rules.breakMinutes.takeIf {
                         it > 0 && snap.onBreak == null && !snap.breakTakenToday && snap.blackout == null &&
                             snap.unlock.workDay && !snap.unlock.unlocked
@@ -268,8 +269,8 @@ class DashboardViewModel @Inject constructor(
                             buyableMillis = e.buyable(r.id, snap),
                         )
                     },
-                    blockerStuck = device.blockerStuck,
-                    blockerOff = !device.accessibilityOn && !device.blockerStuck,
+                    blockerStuck = blockerOn && !blockerRunning,
+                    blockerOff = !blockerOn,
                 ),
             ),
             message = msg,

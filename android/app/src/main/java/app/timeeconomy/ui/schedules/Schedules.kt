@@ -292,7 +292,7 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(SchedulesEvent.Save) }) { Text("Save") } },
         dismissButton = {
             Row {
-                if (form.id != null) TextButton(onClick = { onEvent(SchedulesEvent.Delete) }) { Text("Delete") }
+                if (form.id != null) TextButton(onClick = { onEvent(SchedulesEvent.Delete) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { onEvent(SchedulesEvent.Dismiss) }) { Text("Cancel") }
             }
         },
