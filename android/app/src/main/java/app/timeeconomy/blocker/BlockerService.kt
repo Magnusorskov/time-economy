@@ -48,8 +48,11 @@ class BlockerService : AccessibilityService() {
 
     /** What's in front since when, for app usage stats: package, website host, start. */
     private var usage: Triple<String, String?, Long>? = null
-    /** The last block logged, so a lock that stays up is only recorded once. */
-    private var loggedBlock: String? = null
+    /**
+     * The last block logged and when, so a lock that stays up (or flickers while a browser
+     * redraws) is recorded once a minute at most.
+     */
+    private var loggedBlock: Pair<String, Long>? = null
 
     /** Records the time the previous app (or site) was in front, then starts timing [fg]. */
     private fun trackUsage(fg: Foreground?) {
@@ -144,7 +147,6 @@ class BlockerService : AccessibilityService() {
         if (meter(live, fg)) return
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
         if (block == null) {
-            loggedBlock = null
             if (overlay.isShowing) overlay.hide()
             return
         }
@@ -213,8 +215,10 @@ class BlockerService : AccessibilityService() {
         val front = fg ?: return
         val host = front.url?.let(RewardMatcher::hostOf)
         val key = "${front.packageName}|$host|${state.kind}"
-        if (key != loggedBlock) {
-            loggedBlock = key
+        val nowMillis = System.currentTimeMillis()
+        val last = loggedBlock
+        if (last == null || last.first != key || nowMillis - last.second > 60_000) {
+            loggedBlock = key to nowMillis
             if (block is Block.LockedReward) {
                 eventLog.log(EventLog.Type.BLOCKED, block.reward.id, mapOf("kind" to state.kind.name, "package" to front.packageName, "host" to host))
             } else {
