@@ -193,7 +193,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
             save(Reward(BROWSING_REWARD_ID, "Browsing", domains = setOf("youtube.com", "youtu.be", "reddit.com"), cost = PointRate(3000)))
         }
         if (dao.rulesNow() != null) return
-        save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true))
+        save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true, breakMinutes = 30))
         save(Activity(seedId("work"), "Work", PointRate(0), work = true))
     }
 }
