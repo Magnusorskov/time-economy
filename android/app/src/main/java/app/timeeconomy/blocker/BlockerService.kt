@@ -41,6 +41,8 @@ class BlockerService : AccessibilityService() {
     private var foreground: Foreground? = null
     private var lockedRewardId: String? = null
     private var earnActivityId: String? = null
+    /** Class of the current Settings screen, e.g. "...UsageAccessSettingsActivity". */
+    private var windowClass: String? = null
 
     override fun onServiceConnected() {
         overlay = OverlayController(this)
@@ -57,7 +59,10 @@ class BlockerService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg in ignored) return
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> foreground = read(pkg)
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                windowClass = event.className?.toString()
+                foreground = read(pkg)
+            }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // Only browsers (the URL changes) and guarded screens need a closer look.
                 if (pkg != foreground?.packageName || (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES)) return
@@ -81,7 +86,9 @@ class BlockerService : AccessibilityService() {
         val url = BROWSER_URL_IDS[pkg]?.let { ids ->
             ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString() }
         }
-        val tamper = pkg in GUARDED_PACKAGES &&
+        // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
+        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true
+        val tamper = pkg in GUARDED_PACKAGES && !usageAccessScreen &&
             root?.findAccessibilityNodeInfosByText(getString(R.string.app_name))?.isNotEmpty() == true
         return Foreground(pkg, url, tamper)
     }

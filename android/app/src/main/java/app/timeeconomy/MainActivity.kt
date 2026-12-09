@@ -35,6 +35,11 @@ import app.timeeconomy.ui.manage.ActivitiesScreen
 import app.timeeconomy.ui.manage.GrantsScreen
 import app.timeeconomy.ui.manage.ManageNavIntent
 import app.timeeconomy.ui.manage.UnlockRulesScreen
+import app.timeeconomy.ui.manage.SuggestionsNavIntent
+import app.timeeconomy.ui.manage.SuggestionsScreen
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.provider.Settings
 import app.timeeconomy.ui.manage.ManageScreen
 import app.timeeconomy.ui.manage.RewardsScreen
 import app.timeeconomy.ui.protection.ProtectionScreen
@@ -63,6 +68,7 @@ private object Routes {
     const val REWARDS = "manage/rewards"
     const val GRANTS = "manage/grants"
     const val UNLOCK_RULES = "manage/rules"
+    const val SUGGESTIONS = "manage/suggestions"
     const val SCHEDULES = "manage/schedules"
     const val PROTECTION = "manage/protection"
     const val ACCOUNT = "manage/account"
@@ -119,6 +125,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Rewards -> Routes.REWARDS
                             ManageNavIntent.Grants -> Routes.GRANTS
                             ManageNavIntent.UnlockRules -> Routes.UNLOCK_RULES
+                            ManageNavIntent.Suggestions -> Routes.SUGGESTIONS
                             ManageNavIntent.Schedules -> Routes.SCHEDULES
                             ManageNavIntent.Protection -> Routes.PROTECTION
                             ManageNavIntent.Account -> Routes.ACCOUNT
@@ -130,6 +137,16 @@ private fun AppNavigation() {
             composable(Routes.REWARDS) { RewardsScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.GRANTS) { GrantsScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.UNLOCK_RULES) { UnlockRulesScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.SUGGESTIONS) {
+                val context = LocalContext.current
+                SuggestionsScreen(onNavigate = { intent ->
+                    when (intent) {
+                        SuggestionsNavIntent.GoBack -> nav.popBackStack()
+                        SuggestionsNavIntent.OpenUsageAccess ->
+                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                })
+            }
             composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
