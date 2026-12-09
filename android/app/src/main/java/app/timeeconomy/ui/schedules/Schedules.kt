@@ -36,6 +36,17 @@ import app.timeeconomy.data.WindowEntity
 import app.timeeconomy.data.WindowType
 import app.timeeconomy.data.newId
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.WorkOutline
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.Pill
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.night
 import app.timeeconomy.ui.common.DayPicker
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
@@ -186,35 +197,46 @@ fun SchedulesScreenContent(
 ) {
     Scaffold(
         topBar = { BackTopBar("Schedules") { onNavigate(SchedulesNavIntent.GoBack) } },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) }) {
-                Icon(Icons.Default.Add, "Add blackout")
-            }
-        },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                item { SectionTitle("Sleep blackouts: no rewards at all") }
-                items(data.blackouts, key = { it.id }) { w ->
-                    ListItem(
-                        modifier = Modifier.clickable { onEvent(SchedulesEvent.Edit(w)) },
-                        headlineContent = { Text("${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}") },
-                        supportingContent = { Text("Starts ${describeDays(w.days)}") },
-                    )
-                }
+            val colors = MaterialTheme.colorScheme
+            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
+                item { SectionTitle("Bedtime blackouts") }
                 item {
-                    Row(Modifier.padding(horizontal = 8.dp)) {
-                        TextButton(onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) }) { Text("Add focus window") }
+                    AppCard(ScreenPadding) {
+                        data.blackouts.forEachIndexed { i, w ->
+                            if (i > 0) RowDivider()
+                            CardRow(
+                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                subtitle = "Starts ${describeDays(w.days)}",
+                                icon = Icons.Default.Bedtime,
+                                tint = colors.night,
+                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                            )
+                        }
+                        if (data.blackouts.isNotEmpty()) RowDivider()
+                        CardRow("Add blackout", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
-                item { SectionTitle("Focus windows: cap total reward time") }
-                items(data.focus, key = { it.id }) { w ->
-                    ListItem(
-                        modifier = Modifier.clickable { onEvent(SchedulesEvent.Edit(w)) },
-                        headlineContent = { Text("${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)} · max ${w.capMinutes} min") },
-                        supportingContent = { Text(describeDays(w.days)) },
-                    )
+                item { ListHint("No rewards at all during a blackout. Earning still works.") }
+                item { SectionTitle("Focus windows") }
+                item {
+                    AppCard(ScreenPadding) {
+                        data.focus.forEachIndexed { i, w ->
+                            if (i > 0) RowDivider()
+                            CardRow(
+                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                subtitle = describeDays(w.days).replaceFirstChar { it.uppercase() },
+                                icon = Icons.Default.WorkOutline,
+                                tint = colors.night,
+                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                            ) { Pill("max ${w.capMinutes} min", colors.night) }
+                        }
+                        if (data.focus.isNotEmpty()) RowDivider()
+                        CardRow("Add focus window", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.FOCUS)) })
+                    }
                 }
+                item { ListHint("Caps the total reward time inside the window, from grants and points together. This is the work break: it skips the unlock rules.") }
             }
         }
     }

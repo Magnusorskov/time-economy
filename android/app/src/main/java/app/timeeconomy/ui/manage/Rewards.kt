@@ -40,6 +40,16 @@ import app.timeeconomy.core.RewardMatcher
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.data.newId
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.foundation.layout.PaddingValues
+import app.timeeconomy.core.BROWSING_REWARD_ID
+import app.timeeconomy.ui.common.AddFab
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.ListHint
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.spend
+import app.timeeconomy.ui.common.iconForName
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -146,24 +156,35 @@ fun RewardsScreenContent(
     Scaffold(
         topBar = { BackTopBar("Rewards") { onNavigate(RewardsNavIntent.GoBack) } },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(RewardsEvent.Add) }) { Icon(Icons.Default.Add, "Add reward") }
+            AddFab("Add reward") { onEvent(RewardsEvent.Add) }
         },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                items(data.rewards, key = { it.id }) { r ->
-                    val detail = buildList {
-                        add("${formatRate(r.cost.milliPerMinute)} pt/min")
-                        if (r.packages.isNotEmpty()) add("${r.packages.size} app(s)")
-                        if (r.domains.isNotEmpty()) add(r.domains.joinToString())
-                        add(if (r.hardBlock) "blocked when out of time" else "not blocked")
-                    }.joinToString(" · ")
-                    ListItem(
-                        modifier = Modifier.clickable { onEvent(RewardsEvent.Edit(r)) },
-                        headlineContent = { Text(if (r.archived) "${r.name} (archived)" else r.name) },
-                        supportingContent = { Text(detail) },
-                    )
+            val colors = MaterialTheme.colorScheme
+            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+                item {
+                    AppCard(ScreenPadding) {
+                        data.rewards.forEachIndexed { i, r ->
+                            if (i > 0) RowDivider()
+                            val detail = buildList {
+                                add("${formatRate(r.cost.milliPerMinute)} pt/min")
+                                if (r.id == BROWSING_REWARD_ID) add("unlocks all blocked sites")
+                                if (r.packages.isNotEmpty()) add(if (r.packages.size == 1) "1 app" else "${r.packages.size} apps")
+                                if (r.domains.isNotEmpty()) add(r.domains.joinToString())
+                                if (!r.hardBlock) add("not blocked")
+                            }.joinToString(" · ")
+                            CardRow(
+                                title = if (r.archived) "${r.name} (archived)" else r.name,
+                                subtitle = detail,
+                                icon = iconForName(r.name, isReward = true),
+                                tint = colors.spend,
+                                enabled = !r.archived,
+                                onClick = { onEvent(RewardsEvent.Edit(r)) },
+                            )
+                        }
+                    }
                 }
+                item { ListHint("Websites are blocked one by one, but a Browsing session unlocks all of them. Daily free grant minutes are used before points.") }
             }
         }
     }

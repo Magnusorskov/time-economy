@@ -15,7 +15,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.draw.clip
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.night
+import app.timeeconomy.ui.common.spend
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,29 +56,42 @@ sealed class LockOverlayAction {
 @Composable
 fun LockOverlay(state: LockOverlayState, onAction: (LockOverlayAction) -> Unit) {
     TimeEconomyTheme {
-        val bedtime = state.kind == LockOverlayState.Kind.BEDTIME
-        val background = if (bedtime) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surface
-        val content = if (bedtime) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+        val colors = MaterialTheme.colorScheme
+        val accent = when (state.kind) {
+            LockOverlayState.Kind.BEDTIME, LockOverlayState.Kind.FOCUS_CAP, LockOverlayState.Kind.TAMPER -> colors.night
+            else -> colors.spend
+        }
         Column(
-            Modifier.fillMaxSize().background(background).padding(32.dp),
+            Modifier.fillMaxSize().background(colors.background).padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(iconFor(state.kind), contentDescription = null, tint = content, modifier = Modifier.size(64.dp))
+            Box(
+                Modifier.size(96.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(iconFor(state.kind), contentDescription = null, tint = accent, modifier = Modifier.size(44.dp)) }
             Spacer(Modifier.height(24.dp))
-            Text(state.title, style = MaterialTheme.typography.headlineMedium, color = content, textAlign = TextAlign.Center)
+            Text(state.title, style = MaterialTheme.typography.headlineMedium, color = colors.onBackground, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
-            Text(state.message, style = MaterialTheme.typography.bodyLarge, color = content, textAlign = TextAlign.Center)
+            Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(32.dp))
             state.spendLabel?.let {
-                Button(onClick = { onAction(LockOverlayAction.StartReward) }, Modifier.fillMaxWidth()) { Text(it) }
+                Button(
+                    onClick = { onAction(LockOverlayAction.StartReward) },
+                    Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.spend, contentColor = colors.onSecondary),
+                ) { Text(it) }
                 Spacer(Modifier.height(8.dp))
             }
             state.earnLabel?.let {
-                FilledTonalButton(onClick = { onAction(LockOverlayAction.StartEarning) }, Modifier.fillMaxWidth()) { Text(it) }
+                Button(
+                    onClick = { onAction(LockOverlayAction.StartEarning) },
+                    Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.earn, contentColor = colors.onPrimary),
+                ) { Text(it) }
                 Spacer(Modifier.height(8.dp))
             }
-            OutlinedButton(onClick = { onAction(LockOverlayAction.Close) }, Modifier.fillMaxWidth()) { Text("Close", color = content) }
+            OutlinedButton(onClick = { onAction(LockOverlayAction.Close) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Close") }
         }
     }
 }

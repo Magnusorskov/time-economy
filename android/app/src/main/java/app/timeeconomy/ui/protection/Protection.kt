@@ -43,6 +43,15 @@ import app.timeeconomy.data.Clock
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatClock
 import app.timeeconomy.ui.common.BackTopBar
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Shield
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.IconBadge
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.night
 import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import app.timeeconomy.ui.common.SectionTitle
@@ -210,11 +219,12 @@ fun ProtectionScreenContent(
 ) {
     Scaffold(topBar = { BackTopBar("Blocking & protection") { onNavigate(ProtectionNavIntent.GoBack) } }) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
-            Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+            val colors = MaterialTheme.colorScheme
+            Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                 state.message?.let { msg ->
-                    Card(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg, Modifier.weight(1f))
+                    AppCard(ScreenPadding.padding(top = 8.dp), color = colors.tertiaryContainer) {
+                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(msg, Modifier.weight(1f), color = colors.onTertiaryContainer)
                             TextButton(onClick = { onEvent(ProtectionEvent.DismissMessage) }) { Text("OK") }
                         }
                     }
@@ -222,78 +232,92 @@ fun ProtectionScreenContent(
 
                 SectionTitle("Setup")
                 val locked = data.strict && !data.unlocked
-                Step("Blocker (Accessibility)", "Detects reward apps and websites", data.device.accessibilityOn, enabled = !locked) {
-                    onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
-                }
-                Step("Uninstall protection (Device admin)", "App can't be removed while active", data.device.adminOn) {
-                    onNavigate(ProtectionNavIntent.EnableDeviceAdmin)
-                }
-                Step("Notifications", "Timer, 5-minute warnings and stops", data.device.notificationsOn) {
-                    onNavigate(ProtectionNavIntent.OpenNotificationSettings)
-                }
-                Step("Run in background", "Keeps the timer alive", data.device.batteryUnrestricted) {
-                    onNavigate(ProtectionNavIntent.OpenBatterySettings)
-                }
-
-                SectionTitle("Emergency password")
-                Text(
-                    if (data.passwordSet) "A password is set. Only the person who chose it can unlock instantly."
-                    else "Ask someone you trust to type a password here. You'll need to ask them for it to unlock.",
-                    Modifier.padding(horizontal = 16.dp),
-                )
-                if (data.canChangeProtection) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            state.form.newPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(newPassword = it))) },
-                            label = { Text(if (data.passwordSet) "New password" else "Password") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                            isError = state.passwordError != null, modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            state.form.confirmPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(confirmPassword = it))) },
-                            label = { Text("Repeat password") }, visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true, isError = state.passwordError != null, modifier = Modifier.fillMaxWidth(),
-                            supportingText = { state.passwordError?.let { Text(it) } },
-                        )
-                        Button(enabled = state.canSavePassword, onClick = { onEvent(ProtectionEvent.SavePassword) }) { Text("Save password") }
+                AppCard(ScreenPadding) {
+                    Step("Blocker", "Accessibility: detects reward apps and websites", data.device.accessibilityOn, enabled = !locked) {
+                        onNavigate(ProtectionNavIntent.OpenAccessibilitySettings)
+                    }
+                    RowDivider()
+                    Step("Uninstall protection", "Device admin: can't be removed while active", data.device.adminOn) {
+                        onNavigate(ProtectionNavIntent.EnableDeviceAdmin)
+                    }
+                    RowDivider()
+                    Step("Notifications", "Timer, 5-minute warnings and stops", data.device.notificationsOn) {
+                        onNavigate(ProtectionNavIntent.OpenNotificationSettings)
+                    }
+                    RowDivider()
+                    Step("Run in background", "Keeps the timer alive", data.device.batteryUnrestricted) {
+                        onNavigate(ProtectionNavIntent.OpenBatterySettings)
                     }
                 }
 
                 SectionTitle("Strict mode")
-                ListItem(
-                    headlineContent = { Text("Guard the blocker") },
-                    supportingContent = {
-                        Text("Covers the settings that could switch blocking off. Turning it off needs the emergency unlock.")
-                    },
-                    trailingContent = {
+                AppCard(ScreenPadding) {
+                    CardRow(
+                        "Guard the blocker",
+                        "Covers the settings that could switch blocking off. Turning it off needs the emergency unlock.",
+                        Icons.Default.Shield,
+                        colors.night,
+                    ) {
                         Switch(checked = data.strict, onCheckedChange = { onEvent(ProtectionEvent.SetStrict(it)) })
-                    },
-                )
+                    }
+                }
+
+                SectionTitle("Emergency password")
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Default.Key, colors.night)
+                            Text(
+                                if (data.passwordSet) "A password is set. Only the person who chose it can unlock instantly."
+                                else "Ask someone you trust to type a password here. You'll need to ask them for it to unlock.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (data.canChangeProtection) {
+                            OutlinedTextField(
+                                state.form.newPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(newPassword = it))) },
+                                label = { Text(if (data.passwordSet) "New password" else "Password") },
+                                visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                                isError = state.passwordError != null, modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                state.form.confirmPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(confirmPassword = it))) },
+                                label = { Text("Repeat password") }, visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true, isError = state.passwordError != null, modifier = Modifier.fillMaxWidth(),
+                                supportingText = { state.passwordError?.let { Text(it) } },
+                            )
+                            Button(enabled = state.canSavePassword, onClick = { onEvent(ProtectionEvent.SavePassword) }) { Text("Save password") }
+                        }
+                    }
+                }
 
                 SectionTitle("Emergency unlock")
-                when {
-                    data.unlocked -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Unlocked: nothing is blocked for ${formatClock(data.unlockedForMillis ?: 0)}.", style = MaterialTheme.typography.titleMedium)
-                        OutlinedButton(onClick = { onEvent(ProtectionEvent.Relock) }) { Text("Lock again now") }
-                    }
-                    else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (data.passwordSet) {
-                            OutlinedTextField(
-                                state.form.unlockPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(unlockPassword = it))) },
-                                label = { Text("Emergency password") }, visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(enabled = state.form.unlockPassword.isNotEmpty(), onClick = { onEvent(ProtectionEvent.Unlock) }) {
-                                Text("Unlock for 1 hour")
-                            }
+                AppCard(ScreenPadding) {
+                    when {
+                        data.unlocked -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Unlocked: nothing is blocked for ${formatClock(data.unlockedForMillis ?: 0)}.", style = MaterialTheme.typography.titleMedium)
+                            OutlinedButton(onClick = { onEvent(ProtectionEvent.Relock) }) { Text("Lock again now") }
                         }
-                        val wait = data.fallbackReadyInMillis
-                        if (wait != null) {
-                            Text("Unlock without password in ${formatClock(wait)}.")
-                            TextButton(onClick = { onEvent(ProtectionEvent.CancelFallback) }) { Text("Cancel request") }
-                        } else {
-                            Text("No password? Request an unlock that starts after an 8-hour wait.")
-                            OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Start 8-hour wait") }
+                        else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (data.passwordSet) {
+                                OutlinedTextField(
+                                    state.form.unlockPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(unlockPassword = it))) },
+                                    label = { Text("Emergency password") }, visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(enabled = state.form.unlockPassword.isNotEmpty(), onClick = { onEvent(ProtectionEvent.Unlock) }) {
+                                    Text("Unlock for 1 hour")
+                                }
+                            }
+                            val wait = data.fallbackReadyInMillis
+                            if (wait != null) {
+                                Text("Unlock without password in ${formatClock(wait)}.", style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { onEvent(ProtectionEvent.CancelFallback) }) { Text("Cancel request") }
+                            } else {
+                                Text("No password? Request an unlock that starts after an 8-hour wait.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                                OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Start 8-hour wait") }
+                            }
                         }
                     }
                 }
@@ -304,18 +328,13 @@ fun ProtectionScreenContent(
 
 @Composable
 private fun Step(title: String, subtitle: String, done: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    ListItem(
-        leadingContent = {
-            Icon(
-                if (done) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
-                contentDescription = if (done) "On" else "Off",
-                tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            )
-        },
-        headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
-        trailingContent = {
-            if (!done) TextButton(enabled = enabled, onClick = onClick) { Text("Turn on") }
-        },
-    )
+    val colors = MaterialTheme.colorScheme
+    CardRow(
+        title = title,
+        subtitle = subtitle,
+        icon = if (done) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+        tint = if (done) colors.earn else colors.error,
+    ) {
+        if (!done) TextButton(enabled = enabled, onClick = onClick) { Text("Turn on") }
+    }
 }

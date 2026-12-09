@@ -1,6 +1,17 @@
 package app.timeeconomy.ui.manage
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import app.timeeconomy.ui.common.AppCard
+import app.timeeconomy.ui.common.CardRow
+import app.timeeconomy.ui.common.PageHeader
+import app.timeeconomy.ui.common.RowDivider
+import app.timeeconomy.ui.common.ScreenPadding
+import app.timeeconomy.ui.common.SectionTitle
+import app.timeeconomy.ui.common.earn
+import app.timeeconomy.ui.common.night
+import app.timeeconomy.ui.common.spend
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -12,17 +23,11 @@ import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -59,33 +64,41 @@ fun ManageScreen(viewModel: ManageViewModel = hiltViewModel(), onNavigate: (Mana
     ManageScreenContent(state, onNavigate)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) -> Unit) {
-    Column {
-        TopAppBar(title = { Text("Manage") })
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        PageHeader("Manage", overline = "Settings")
         ScreenResourceNotNull(state.data) { _ ->
             Column {
-                val locked = false
-                Entry(Icons.Default.Code, "Activities", "What earns points, and how many per minute", locked) { onNavigate(ManageNavIntent.Activities) }
-                Entry(Icons.Default.CardGiftcard, "Rewards", "What costs points, and which apps and sites", locked) { onNavigate(ManageNavIntent.Rewards) }
-                Entry(Icons.Default.Today, "Daily free grants", "Free minutes each day for chosen rewards", locked) { onNavigate(ManageNavIntent.Grants) }
-                Entry(Icons.Default.LockClock, "Unlock rules", "Work and productive time first, weekly reset", locked) { onNavigate(ManageNavIntent.UnlockRules) }
-                Entry(Icons.Default.Schedule, "Schedules", "Sleep blackouts and focus window caps", locked) { onNavigate(ManageNavIntent.Schedules) }
-                Entry(Icons.Default.Insights, "Block suggestions", "Your most-used apps that aren't rewards yet", locked) { onNavigate(ManageNavIntent.Suggestions) }
-                Entry(Icons.Default.Shield, "Blocking & protection", "Setup, strict mode and emergency unlock", false) { onNavigate(ManageNavIntent.Protection) }
-                Entry(Icons.Default.CloudSync, "Sync account", "Keep your phone and Mac in step", false) { onNavigate(ManageNavIntent.Account) }
+                SectionTitle("Economy")
+                AppCard(ScreenPadding) {
+                    CardRow("Activities", "What earns points, and how many per minute", Icons.Default.Code, colors.earn, onClick = { onNavigate(ManageNavIntent.Activities) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Rewards", "What costs points, and which apps and sites", Icons.Default.CardGiftcard, colors.spend, onClick = { onNavigate(ManageNavIntent.Rewards) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Daily free grants", "Free minutes each day for chosen rewards", Icons.Default.Today, colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Unlock rules", "Work and productive time first, weekly reset", Icons.Default.LockClock, colors.night, onClick = { onNavigate(ManageNavIntent.UnlockRules) }) { Chevron() }
+                }
+                SectionTitle("Blocking")
+                AppCard(ScreenPadding) {
+                    CardRow("Schedules", "Bedtime blackouts and focus window caps", Icons.Default.Schedule, colors.night, onClick = { onNavigate(ManageNavIntent.Schedules) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Block suggestions", "Your most-used apps that aren't rewards yet", Icons.Default.Insights, colors.night, onClick = { onNavigate(ManageNavIntent.Suggestions) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Blocking & protection", "Setup, strict mode and emergency unlock", Icons.Default.Shield, colors.night, onClick = { onNavigate(ManageNavIntent.Protection) }) { Chevron() }
+                }
+                SectionTitle("Account")
+                AppCard(ScreenPadding) {
+                    CardRow("Sync account", "Keep your phone and Mac in step", Icons.Default.CloudSync, colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Entry(icon: ImageVector, title: String, subtitle: String, locked: Boolean, onClick: () -> Unit) {
-    ListItem(
-        modifier = Modifier.alpha(if (locked) 0.4f else 1f).clickable(enabled = !locked, onClick = onClick),
-        leadingContent = { Icon(icon, contentDescription = null) },
-        headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
-    )
+private fun Chevron() {
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
