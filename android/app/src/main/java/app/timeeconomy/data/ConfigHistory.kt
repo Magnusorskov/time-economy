@@ -77,7 +77,7 @@ object ConfigCodec {
             .put("weeklyReset", c.rules.weeklyReset)
             .put("prepaid", c.rules.prepaid))
         .put("activities", JSONArray(c.activities.sortedBy { it.id }.map {
-            JSONObject().put("id", it.id).put("name", it.name).put("earn", it.earn.milliPerMinute).put("work", it.work).put("archived", it.archived)
+            JSONObject().put("id", it.id).put("name", it.name).put("earn", it.earn.milliPerMinute).put("work", it.work).put("archived", it.archived).put("productive", it.countsProductive)
         }))
         .put("rewards", JSONArray(c.rewards.sortedBy { it.id }.map {
             JSONObject().put("id", it.id).put("name", it.name).put("packages", JSONArray(it.packages.sorted()))
@@ -106,7 +106,10 @@ object ConfigCodec {
                 prepaid = r.optBoolean("prepaid", true),
             ),
             activities = o.getJSONArray("activities").objects().map {
-                Activity(it.getString("id"), it.getString("name"), PointRate(it.getInt("earn")), it.getBoolean("work"), it.getBoolean("archived"))
+                Activity(
+                    it.getString("id"), it.getString("name"), PointRate(it.getInt("earn")), it.getBoolean("work"), it.getBoolean("archived"),
+                    it.optBoolean("productive", true),
+                )
             },
             rewards = o.getJSONArray("rewards").objects().map {
                 Reward(

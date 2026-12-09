@@ -35,11 +35,19 @@ data class Activity(
     val earn: PointRate,
     /** Work counts toward the daily/weekly work requirement instead of the productive one. */
     val work: Boolean = false,
+    /** Deleted in the apps: hidden, but past sessions still count. */
     val archived: Boolean = false,
+    /** Whether time on it counts toward the daily productive minutes (work never does). */
+    val countsProductive: Boolean = true,
+    /** Look: order in lists, icon name and colour (ARGB, null = theme colour). */
+    val style: Style = Style(),
 ) {
-    /** Productive time is anything that earns points and isn't work. */
-    val productive: Boolean get() = !work && earn.milliPerMinute > 0
+    /** Productive time: earns points, isn't work, and is marked as productive. */
+    val productive: Boolean get() = !work && countsProductive && earn.milliPerMinute > 0
 }
+
+/** How an activity or reward looks in the apps. */
+data class Style(val position: Int = 0, val icon: String? = null, val color: Long? = null)
 
 data class Reward(
     val id: String,
@@ -53,6 +61,7 @@ data class Reward(
     val archived: Boolean = false,
     /** Points per minute while a session for this reward runs (after any daily grant is used up). */
     val cost: PointRate = PointRate.ONE,
+    val style: Style = Style(),
 ) {
     /**
      * No app or website to watch (e.g. Reading): its time can't be metered, so its sessions are
@@ -195,6 +204,8 @@ data class Session(
     val end: Instant? = null,
     /** Minutes bought, for [SessionKind.PURCHASE]; 0 otherwise. */
     val minutes: Int = 0,
+    /** Deleted by the user: ignored everywhere (rule 18). */
+    val deleted: Boolean = false,
 )
 
 /** A concrete occurrence of a [TimeWindow]: [start, end). */

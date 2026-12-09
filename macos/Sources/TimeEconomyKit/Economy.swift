@@ -294,7 +294,8 @@ public struct Economy: Sendable {
     public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { maxPurchase(rewardId, snap.now, snap.state) }
 
     private func maxPurchase(_ rewardId: String, _ t: Millis, _ state: LedgerState) -> Millis {
-        guard config.rules.prepaid, let reward = config.reward(rewardId), blackoutAt(t) == nil else { return 0 }
+        // Bought time always costs points (a free reward needs no buying).
+        guard config.rules.prepaid, let reward = config.reward(rewardId), reward.cost.milliPerMinute > 0, blackoutAt(t) == nil else { return 0 }
         let day = dayOf(t)
         let inFocus: [(ScheduleWindow, Interval)] = config.focusWindows.compactMap { f in containing(f.window, t).map { (f, $0) } }
         if inFocus.isEmpty && !unlockStatus(day, state).unlocked { return 0 }
@@ -382,7 +383,8 @@ public struct Economy: Sendable {
         case .ACTIVITY:
             let activity = config.activity(session.targetId)
             let duration = end - session.start
-            let earned = activity?.earn.points(for: duration) ?? 0
+            // Points come in whole numbers, per full minute (rule 17).
+            let earned = (activity?.earn.points(for: duration / minuteMillis * minuteMillis) ?? 0) / 1000 * 1000
             var next = state
             next.points += earned
             if activity?.work == true {

@@ -2,6 +2,7 @@ package app.timeeconomy.data
 
 import app.timeeconomy.core.Activity
 import app.timeeconomy.core.BROWSING_REWARD_ID
+import app.timeeconomy.core.Style
 import app.timeeconomy.core.sitesMovedToBrowsing
 import app.timeeconomy.core.BlackoutWindow
 import app.timeeconomy.core.Config
@@ -48,11 +49,15 @@ class SystemClock @Inject constructor() : Clock {
 
 // ---- mapping ------------------------------------------------------------------------------
 
-fun ActivityEntity.toDomain() = Activity(id, name, PointRate(earnMilli), work, archived)
-fun Activity.toEntity() = ActivityEntity(id, name, earn.milliPerMinute, work, archived)
+fun ActivityEntity.toDomain() = Activity(id, name, PointRate(earnMilli), work, archived, countsProductive, Style(position, icon, color))
+fun Activity.toEntity() = ActivityEntity(
+    id, name, earn.milliPerMinute, work, archived, countsProductive, style.position, style.icon, style.color,
+)
 
-fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli))
-fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived, cost.milliPerMinute)
+fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli), Style(position, icon, color))
+fun Reward.toEntity() = RewardEntity(
+    id, name, packages, domains, hardBlock, archived, cost.milliPerMinute, style.position, style.icon, style.color,
+)
 
 /** "m,m,m,m,m,m,m" (Mon..Sun) -> minutes per weekday; null when blank or malformed. */
 fun parseWeek(text: String): Map<DayOfWeek, Int>? {
@@ -94,10 +99,11 @@ fun WindowEntity.toTimeWindow() = TimeWindow(
 
 fun SessionEntity.toDomain() = Session(
     id, SessionKind.valueOf(kind), targetId,
-    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes,
+    Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes, deleted,
 )
 
-private fun Session.toEntity() = SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes)
+private fun Session.toEntity() =
+    SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes, deleted = deleted)
 
 // ---- repositories -------------------------------------------------------------------------
 
@@ -183,6 +189,7 @@ class SessionRepository @Inject constructor(
     suspend fun start(kind: SessionKind, targetId: String): Session {
         val session = Session(newId(), kind, targetId, clock.now())
         dao.startExclusive(session.toEntity())
+        dao.dropShortActivities()
         return session
     }
 
@@ -197,6 +204,7 @@ class SessionRepository @Inject constructor(
         val runningStart = dao.running()?.startMillis?.let(Instant::ofEpochMilli)
         val start = listOfNotNull(minOf(at, now), runningStart).max()
         dao.startExclusive(Session(id, kind, targetId, start).toEntity())
+        dao.dropShortActivities()
         return true
     }
 
@@ -205,9 +213,16 @@ class SessionRepository @Inject constructor(
         val running = dao.running() ?: return
         val end = maxOf(minOf(at, clock.now()), Instant.ofEpochMilli(running.startMillis))
         dao.stopRunning(end.toEpochMilli())
+        dao.dropShortActivities()
     }
 
-    suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())
+    suspend fun stopRunning(at: Instant = clock.now()) {
+        dao.stopRunning(at.toEpochMilli())
+        dao.dropShortActivities()
+    }
+
+    /** Deletes a session (rule 18). It syncs, so other devices drop it too. */
+    suspend fun delete(id: String) = dao.delete(id)
 
     /** Records buying [minutes] of a reward. Doesn't touch the running session. */
     suspend fun buy(rewardId: String, minutes: Int, id: String = newId(), at: Instant = clock.now()): Boolean {
@@ -217,7 +232,10 @@ class SessionRepository @Inject constructor(
         return true
     }
 
-    suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
+    suspend fun stop(id: String, at: Instant) {
+        dao.stop(id, at.toEpochMilli())
+        dao.dropShortActivities()
+    }
 
     suspend fun running(): Session? = dao.running()?.toDomain()
 

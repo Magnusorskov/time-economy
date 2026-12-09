@@ -212,4 +212,26 @@ class PrepaidTest {
         )
         assertEquals((60 + 120) * P, snap.points)
     }
+
+    @Test
+    fun `points are whole and per full minute`() {
+        val half = config.copy(activities = listOf(coding.copy(earn = PointRate(1500))))
+        val e = Economy(half, ZONE)
+        val snap = e.snapshot(
+            listOf(
+                Session("s1", SessionKind.ACTIVITY, coding.id, at("2026-12-07T09:00"), at("2026-12-07T09:01").plusSeconds(30)),
+                Session("s2", SessionKind.ACTIVITY, coding.id, at("2026-12-07T10:00"), at("2026-12-07T10:10")),
+            ),
+            at("2026-12-07T11:00"),
+        )
+        assertEquals((1 + 15) * P, snap.points)
+    }
+
+    @Test
+    fun `a free reward can't be bought`() {
+        val free = config.copy(rewards = listOf(youtube.copy(cost = PointRate(0))))
+        val e = Economy(free, ZONE)
+        val snap = e.snapshot(listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00")), at("2026-12-07T10:05"))
+        assertEquals(0, e.buyable(youtube.id, snap))
+    }
 }

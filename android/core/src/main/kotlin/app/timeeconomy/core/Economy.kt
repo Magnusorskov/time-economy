@@ -155,7 +155,8 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
      * applied so that a session ends no later than the next one starts.
      */
     fun normalize(sessions: Collection<Session>): List<Session> {
-        val unique = sessions.groupBy { it.id }.values.map { copies ->
+        // A deleted copy wins, so a deletion synced from any device removes the session.
+        val unique = sessions.groupBy { it.id }.values.filter { copies -> copies.none { it.deleted } }.map { copies ->
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
@@ -313,7 +314,8 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
 
     private fun maxPurchase(rewardId: String, t: Instant, state: LedgerState): Long {
         val reward = config.reward(rewardId) ?: return 0
-        if (!config.rules.prepaid || blackoutAt(t) != null) return 0
+        // Bought time always costs points (a free reward needs no buying).
+        if (!config.rules.prepaid || reward.cost.milliPerMinute <= 0 || blackoutAt(t) != null) return 0
         val day = dayOf(t)
         val inFocus = config.focusWindows.mapNotNull { f -> Windows.containing(f.window, t, zone)?.let { f to it } }
         if (inFocus.isEmpty() && !unlockStatus(day, state).unlocked) return 0
@@ -338,7 +340,8 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
     ): Pair<Settlement, LedgerState> {
         val activity = config.activity(session.targetId)
         val duration = Duration.between(session.start, end).toMillis()
-        val earned = activity?.earn?.pointsFor(duration) ?: 0
+        // Points come in whole numbers, per full minute (rule 17).
+        val earned = activity?.earn?.pointsFor(duration / MINUTE * MINUTE)?.let { it / 1000 * 1000 } ?: 0
 
         var next = state.copy(points = state.points + earned)
         if (activity?.work == true) {

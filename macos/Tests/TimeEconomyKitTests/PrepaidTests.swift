@@ -164,4 +164,23 @@ final class PrepaidTests: XCTestCase {
                               now: at("2026-12-07T15:00"))
         XCTAssertEqual(snap.points, (60 + 120) * P)
     }
+
+    func testPointsAreWholeAndPerFullMinute() {
+        var half = config
+        half.activities = [Activity(id: "coding", name: "Coding", earn: PointRate(1500))]
+        let e = Economy(config: half, timeZone: cph)
+        let snap = e.snapshot([
+            Session(id: "s1", kind: .ACTIVITY, targetId: "coding", start: at("2026-12-07T09:00"), end: at("2026-12-07T09:01") + 30_000),
+            Session(id: "s2", kind: .ACTIVITY, targetId: "coding", start: at("2026-12-07T10:00"), end: at("2026-12-07T10:10")),
+        ], now: at("2026-12-07T11:00"))
+        XCTAssertEqual(snap.points, (1 + 15) * P)
+    }
+
+    func testFreeRewardCannotBeBought() {
+        var free = config
+        free.rewards = [Reward(id: "yt", name: "YouTube", cost: PointRate(0))]
+        let e = Economy(config: free, timeZone: cph)
+        let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00")], now: at("2026-12-07T10:05"))
+        XCTAssertEqual(e.buyable("yt", snap), 0)
+    }
 }
