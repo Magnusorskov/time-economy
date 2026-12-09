@@ -39,6 +39,7 @@ import app.timeeconomy.ui.manage.SuggestionsNavIntent
 import app.timeeconomy.ui.manage.SuggestionsScreen
 import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import app.timeeconomy.ui.manage.ManageScreen
 import app.timeeconomy.ui.manage.RewardsScreen
@@ -142,8 +143,12 @@ private fun AppNavigation() {
                 SuggestionsScreen(onNavigate = { intent ->
                     when (intent) {
                         SuggestionsNavIntent.GoBack -> nav.popBackStack()
-                        SuggestionsNavIntent.OpenUsageAccess ->
-                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        SuggestionsNavIntent.OpenUsageAccess -> {
+                            // Straight to this app's toggle where supported (its screen is exempt from strict mode).
+                            val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            runCatching { context.startActivity(direct) }
+                                .onFailure { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                        }
                     }
                 })
             }
