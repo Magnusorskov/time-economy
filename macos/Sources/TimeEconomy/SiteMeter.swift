@@ -48,6 +48,17 @@ enum SiteMeter {
         }
     }
 
+    /// Sends the active tab of the frontmost browser to a neutral page.
+    static func leaveFrontTab() {
+        guard let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return }
+        let page = "https://www.google.com/"
+        if let name = chromeFamily[id] {
+            _ = run("tell application \"\(name)\" to set URL of active tab of front window to \"\(page)\"")
+        } else if let name = safari[id] {
+            _ = run("tell application \"\(name)\" to set URL of front document to \"\(page)\"")
+        }
+    }
+
     private static func run(_ source: String) -> String? {
         var error: NSDictionary?
         let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
