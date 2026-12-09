@@ -38,11 +38,27 @@ import app.timeeconomy.ui.common.Resource
 import app.timeeconomy.ui.common.ScreenResourceNotNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.lifecycle.viewModelScope
+import app.timeeconomy.BuildConfig
+import app.timeeconomy.data.SessionRepository
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** The settings menu. Strict mode only guards the blockers, so settings are always editable. */
-data class ManageScreenState(val data: Resource<Unit> = Resource.success(Unit))
+data class ManageScreenState(
+    val data: Resource<Unit> = Resource.success(Unit),
+    /** Debug builds show a tool that adds test points. */
+    val devTools: Boolean = BuildConfig.DEBUG,
+)
+
+sealed class ManageEvent {
+    data class AddTestPoints(val points: Int) : ManageEvent()
+}
 
 sealed class ManageNavIntent {
     data object Activities : ManageNavIntent()
@@ -57,18 +73,24 @@ sealed class ManageNavIntent {
 }
 
 @HiltViewModel
-class ManageViewModel @Inject constructor() : ViewModel() {
+class ManageViewModel @Inject constructor(private val sessions: SessionRepository) : ViewModel() {
     val state: StateFlow<ManageScreenState> = MutableStateFlow(ManageScreenState())
+
+    fun onEvent(event: ManageEvent) {
+        when (event) {
+            is ManageEvent.AddTestPoints -> if (BuildConfig.DEBUG) viewModelScope.launch { sessions.addTestPoints(event.points) }
+        }
+    }
 }
 
 @Composable
 fun ManageScreen(viewModel: ManageViewModel = hiltViewModel(), onNavigate: (ManageNavIntent) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    ManageScreenContent(state, onNavigate)
+    ManageScreenContent(state, viewModel::onEvent, onNavigate)
 }
 
 @Composable
-fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) -> Unit) {
+fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit, onNavigate: (ManageNavIntent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Content scrolls under nothing: it stops at the status bar.
     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -98,6 +120,24 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                     CardRow("Appearance", icon = Icons.Default.Palette, tint = colors.earn, onClick = { onNavigate(ManageNavIntent.Appearance) }) { Chevron() }
                     RowDivider()
                     CardRow("Sync account", icon = Icons.Default.CloudSync, tint = colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
+                }
+                if (state.devTools) {
+                    SectionTitle("Developer")
+                    AppCard(ScreenPadding) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Add test points", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Only in test builds. Stays on this phone, never synced, and shows in History as Test points.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(10, 100, 1000).forEach { p ->
+                                    OutlinedButton(onClick = { onEvent(ManageEvent.AddTestPoints(p)) }) { Text("+$p") }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

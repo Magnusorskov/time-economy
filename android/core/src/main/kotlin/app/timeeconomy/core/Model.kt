@@ -198,6 +198,11 @@ enum class SessionKind {
      * length); ending it early moves the end earlier.
      */
     BREAK,
+    /**
+     * Test points from the developer tool in debug builds: [Session.minutes] whole points, given
+     * at [Session.start]. Instant, kept on the device only (never synced).
+     */
+    BONUS,
 }
 
 /**

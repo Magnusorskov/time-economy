@@ -118,6 +118,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import app.timeeconomy.ui.common.BuyPicker
+import app.timeeconomy.blocker.DeviceStatus
+import androidx.compose.material.icons.filled.Shield
 import app.timeeconomy.ui.common.IconBadge
 import app.timeeconomy.ui.common.RateChip
 
@@ -146,6 +148,8 @@ data class DashboardScreenState(
         val breakOffer: Int = 0,
         val activities: List<Activity>,
         val rewards: List<RewardItem>,
+        /** The blocker is switched on but Android isn't running it (e.g. after an update). */
+        val blockerStuck: Boolean = false,
     )
 
     data class ActiveSession(
@@ -202,6 +206,7 @@ class DashboardViewModel @Inject constructor(
     economyRepository: EconomyRepository,
     private val controller: SessionController,
     private val configRepository: ConfigRepository,
+    private val deviceStatus: DeviceStatus,
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -254,6 +259,7 @@ class DashboardViewModel @Inject constructor(
                             buyableMillis = e.buyable(r.id, snap),
                         )
                     },
+                    blockerStuck = deviceStatus.read().blockerStuck,
                 ),
             ),
             message = msg,
@@ -356,6 +362,16 @@ fun DashboardScreenContent(
                             TextButton(onClick = { onEvent(DashboardEvent.DismissMessage) }) { Text("OK") }
                         }
                     }
+                }
+            }
+            if (data.blockerStuck) {
+                full {
+                    Notice(
+                        Icons.Default.Shield,
+                        "Blocking is off: Android stopped the blocker. Switch it off and on in Settings → Blocking & protection.",
+                        colors.error,
+                        ScreenPadding,
+                    )
                 }
             }
             full { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }

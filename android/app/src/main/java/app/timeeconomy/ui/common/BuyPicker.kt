@@ -66,7 +66,12 @@ fun BuyPicker(
                 onValueChange = { minutes = it.roundToInt().coerceIn(1, maxMinutes) },
                 valueRange = 1f..maxMinutes.toFloat(),
                 steps = (maxMinutes - 2).coerceAtLeast(0),
-                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                ),
             )
             val quick = QUICK_MINUTES.filter { it < maxMinutes } + maxMinutes
             Row(

@@ -252,6 +252,12 @@ class SessionRepository @Inject constructor(
         return true
     }
 
+    /** Developer tool (debug builds): [points] whole test points now. Stays on this device. */
+    suspend fun addTestPoints(points: Int) {
+        val now = clock.now()
+        dao.insert(Session(newId(), SessionKind.BONUS, "test", now, now, points).toEntity().copy(syncedAt = now.toEpochMilli()))
+    }
+
     /** Records a work break from now for [minutes] (rule 20). Doesn't touch the running session. */
     suspend fun startBreak(minutes: Int) {
         val now = clock.now()

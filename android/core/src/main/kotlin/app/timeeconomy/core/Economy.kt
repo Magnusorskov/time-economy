@@ -176,9 +176,9 @@ class Economy(
         val order = compareBy<Session> { it.start }.thenBy { it.id }
         // Purchases are instant and breaks run alongside sessions: neither takes part in the
         // single-active-session rule.
-        val purchases = unique.filter { it.kind == SessionKind.PURCHASE }.map { it.copy(end = it.start) }
+        val purchases = unique.filter { it.kind == SessionKind.PURCHASE || it.kind == SessionKind.BONUS }.map { it.copy(end = it.start) }
         val breaks = unique.filter { it.kind == SessionKind.BREAK && it.end != null }
-        val timed = unique.filter { it.kind != SessionKind.PURCHASE && it.kind != SessionKind.BREAK }.sortedWith(order)
+        val timed = unique.filter { it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.REWARD }.sortedWith(order)
         val trimmed = timed.mapIndexed { i, s ->
             val next = timed.getOrNull(i + 1) ?: return@mapIndexed s
             if (s.end == null || s.end.isAfter(next.start)) s.copy(end = next.start) else s
@@ -340,6 +340,10 @@ class Economy(
             SessionKind.REWARD -> settleReward(session, end, day, state)
             SessionKind.PURCHASE -> settlePurchase(session, day, state)
             SessionKind.BREAK -> Settlement(session, day, session.end ?: session.start, null) to state
+            SessionKind.BONUS -> {
+                val points = session.minutes.coerceAtLeast(0) * 1000L
+                Settlement(session, day, session.start, null, earnedPoints = points) to state.copy(points = state.points + points)
+            }
         }
     }
 
