@@ -50,7 +50,9 @@ session log. The reference implementation is `android/core` and its tests.
     sessions then use the reward's grants first, then its bought time, and never spend points.
     The apps start a reward session when the reward's app (or, for Browsing, a blocked website) is
     in front and stop it when it leaves, so bought time only ticks while it is really used.
-    Bought time expires with the weekly reset. Purchases are instant and don't end the running
+    Unused bought time is refunded as points when sleep starts (whole minutes, at the reward's
+    price then), so a purchase is capped by the time to bedtime minus bought time only (daily
+    minutes don't count against it). Bought time also expires with the weekly reset. Purchases are instant and don't end the running
     session (rule 8).
     session (rule 8).
 16. **Edits don't rewrite the past.** Each device keeps a copy of the settings each time they
