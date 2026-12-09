@@ -271,9 +271,10 @@ public final class SyncEngine: ObservableObject {
     }
 
     static func json(_ r: Rules, userId: String) -> [String: Any] {
-        ["user_id": userId, "work_minutes_per_day": r.workMinutesPerDay, "work_minutes_per_week": r.workMinutesPerWeek,
-         "work_days": Array(r.workDays).sorted(), "productive_minutes_per_day": r.productiveMinutesPerDay,
-         "weekly_reset": r.weeklyReset]
+        ["user_id": userId, "work_minutes": (1...7).map { r.workMinutes[$0] ?? 0 },
+         "work_minutes_b": (1...7).map { r.workMinutesB[$0] ?? 0 },
+         "week_a_monday": r.weekAMonday.map { $0.description as Any } ?? NSNull(),
+         "productive_minutes_per_day": r.productiveMinutesPerDay, "weekly_reset": r.weeklyReset]
     }
 
     static func json(_ g: DailyGrant, deleted: Bool) -> [String: Any] {
@@ -304,11 +305,22 @@ public final class SyncEngine: ObservableObject {
     }
 
     static func rules(_ o: [String: Any]) -> Rules {
-        Rules(workMinutesPerDay: o["work_minutes_per_day"] as? Int ?? 0,
-              workMinutesPerWeek: o["work_minutes_per_week"] as? Int ?? 0,
-              workDays: Set(o["work_days"] as? [Int] ?? Array(1...5)),
-              productiveMinutesPerDay: o["productive_minutes_per_day"] as? Int ?? 0,
-              weeklyReset: o["weekly_reset"] as? Bool ?? false)
+        func byDay(_ key: String) -> [Int: Int]? {
+            guard let list = o[key] as? [Int], list.count == 7 else { return nil }
+            return Dictionary(uniqueKeysWithValues: list.enumerated().filter { $0.element > 0 }.map { ($0.offset + 1, $0.element) })
+        }
+        // Rows written before per-day hours only have the old columns.
+        let legacy: [Int: Int] = {
+            let perDay = o["work_minutes_per_day"] as? Int ?? 0
+            return perDay > 0 ? Rules.sameEveryDay(perDay, days: Set(o["work_days"] as? [Int] ?? Array(1...5))) : [:]
+        }()
+        let anchor = (o["week_a_monday"] as? String).flatMap { s -> Day? in
+            let p = s.prefix(10).split(separator: "-").compactMap { Int($0) }
+            return p.count == 3 ? Day(year: p[0], month: p[1], day: p[2]) : nil
+        }
+        return Rules(workMinutes: byDay("work_minutes") ?? legacy, weekAMonday: anchor, workMinutesB: byDay("work_minutes_b") ?? [:],
+                     productiveMinutesPerDay: o["productive_minutes_per_day"] as? Int ?? 0,
+                     weeklyReset: o["weekly_reset"] as? Bool ?? false)
     }
 
     static func grant(_ o: [String: Any]) -> DailyGrant? {

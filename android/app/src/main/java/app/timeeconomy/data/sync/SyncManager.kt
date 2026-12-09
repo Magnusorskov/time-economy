@@ -12,7 +12,9 @@ import app.timeeconomy.data.SessionDao
 import app.timeeconomy.data.SessionEntity
 import app.timeeconomy.data.WindowEntity
 import app.timeeconomy.data.WindowType
+import app.timeeconomy.data.parseWeek
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.OffsetDateTime
 import javax.inject.Inject
@@ -192,13 +194,22 @@ private fun WindowEntity.toJson() = JSONObject()
 
 private fun RulesEntity.toJson(userId: String) = JSONObject()
     .put("user_id", userId)
-    .put("work_minutes_per_day", workMinutesPerDay).put("work_minutes_per_week", workMinutesPerWeek)
-    .put("work_days", JSONArray(workDays.mapNotNull { it.toIntOrNull() }))
+    .put("work_minutes", JSONArray((parseWeek(workMinutes) ?: emptyMap()).let { m -> DayOfWeek.entries.map { m[it] ?: 0 } }))
+    .put("work_minutes_b", JSONArray((parseWeek(workMinutesB) ?: emptyMap()).let { m -> DayOfWeek.entries.map { m[it] ?: 0 } }))
+    .put("week_a_monday", weekAMonday ?: JSONObject.NULL)
     .put("productive_minutes_per_day", productiveMinutesPerDay).put("weekly_reset", weeklyReset)
+
+private fun JSONObject.weekText(key: String): String {
+    val a = optJSONArray(key) ?: return ""
+    return if (a.length() == 7) (0 until 7).joinToString(",") { a.optInt(it).toString() } else ""
+}
 
 private fun rulesFrom(o: JSONObject) = RulesEntity(
     workMinutesPerDay = o.optInt("work_minutes_per_day"), workMinutesPerWeek = o.optInt("work_minutes_per_week"),
-    workDays = o.getJSONArray("work_days").strings(), productiveMinutesPerDay = o.optInt("productive_minutes_per_day"),
+    workDays = o.optJSONArray("work_days")?.strings() ?: emptySet(),
+    workMinutes = o.weekText("work_minutes"), workMinutesB = o.weekText("work_minutes_b"),
+    weekAMonday = if (o.isNull("week_a_monday")) null else o.optString("week_a_monday").take(10).ifBlank { null },
+    productiveMinutesPerDay = o.optInt("productive_minutes_per_day"),
     weeklyReset = o.optBoolean("weekly_reset"), dirty = false, updatedAt = 0,
 )
 

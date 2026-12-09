@@ -358,32 +358,72 @@ private struct WindowEditor: View {
 private struct RulesEditor: View {
     let saved: Rules
     @EnvironmentObject var model: AppModel
-    @State private var workDay = ""
-    @State private var workWeek = ""
-    @State private var days: Set<Int> = []
+    /// Hours per ISO weekday (index 0 = Mon), as typed: "6:18" or "6.3".
+    @State private var weekA: [String] = Array(repeating: "", count: 7)
+    @State private var weekB: [String] = Array(repeating: "", count: 7)
+    @State private var alternating = false
+    @State private var thisWeekIsB = false
     @State private var productive = ""
     @State private var weeklyReset = false
 
-    private func hours(_ minutes: Int) -> String {
-        let h = Double(minutes) / 60
-        return h == h.rounded() ? String(Int(h)) : String(format: "%g", h)
-    }
+    private var thisMonday: Day { model.economy.mondayOf(model.economy.dayOf(.now())) }
 
-    private func minutes(_ hoursText: String) -> Int? {
-        guard let h = Double(hoursText.replacingOccurrences(of: ",", with: ".")), h >= 0, h <= 168 else { return nil }
-        return Int((h * 60).rounded())
+    private func byDay(_ texts: [String]) -> [Int: Int]? {
+        var out: [Int: Int] = [:]
+        for (i, t) in texts.enumerated() {
+            guard let m = parseHours(t) else { return nil }
+            if m > 0 { out[i + 1] = m }
+        }
+        return out
     }
 
     private var parsed: Rules? {
-        guard let d = minutes(workDay), let w = minutes(workWeek), let p = Int(productive), p >= 0 else { return nil }
-        return Rules(workMinutesPerDay: d, workMinutesPerWeek: w, workDays: days, productiveMinutesPerDay: p, weeklyReset: weeklyReset)
+        guard let a = byDay(weekA), let p = Int(productive), p >= 0 else { return nil }
+        guard alternating else { return Rules(workMinutes: a, productiveMinutesPerDay: p, weeklyReset: weeklyReset) }
+        guard let b = byDay(weekB) else { return nil }
+        // Keep the saved anchor if it already gives this week the chosen letter.
+        let anchor: Day = {
+            if let old = saved.weekAMonday, model.economy.isWeekB(thisMonday) == thisWeekIsB { return old }
+            return thisWeekIsB ? model.economy.addingDays(thisMonday, 7) : thisMonday
+        }()
+        return Rules(workMinutes: a, weekAMonday: anchor, workMinutesB: b, productiveMinutesPerDay: p, weeklyReset: weeklyReset)
+    }
+
+    private func total(_ texts: [String]) -> String {
+        formatHours(texts.compactMap(parseHours).reduce(0, +))
     }
 
     var body: some View {
         Group {
-            TextField("Work hours per work day (0 = none)", text: $workDay)
-            TextField("Work hours per week that skip the daily need (0 = off)", text: $workWeek)
-            LabeledContent("Work days") { DayPicker(days: $days) }
+            Toggle("Alternating weeks (A/B)", isOn: $alternating)
+            if alternating {
+                Picker("This week is", selection: $thisWeekIsB) {
+                    Text("Week A").tag(false)
+                    Text("Week B").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                GridRow {
+                    Text("Work hours").font(.caption).foregroundStyle(.secondary)
+                    Text(alternating ? "Week A" : "Every week").font(.caption).foregroundStyle(.secondary)
+                    if alternating { Text("Week B").font(.caption).foregroundStyle(.secondary) }
+                }
+                ForEach(0..<7, id: \.self) { i in
+                    GridRow {
+                        Text(weekdayNames[i])
+                        TextField("0", text: $weekA[i]).frame(width: 70)
+                        if alternating { TextField("0", text: $weekB[i]).frame(width: 70) }
+                    }
+                }
+                GridRow {
+                    Text("Week").font(.callout.weight(.semibold))
+                    Text(total(weekA)).font(.callout.weight(.semibold))
+                    if alternating { Text(total(weekB)).font(.callout.weight(.semibold)) }
+                }
+            }
+            Text("Hours as 6:18 or 6.3. Extra work counts toward later days of the same week.")
+                .font(.caption).foregroundStyle(.secondary)
             TextField("Productive minutes per day", text: $productive)
             Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
             HStack {
@@ -400,7 +440,27 @@ private struct RulesEditor: View {
     }
 
     private func load() {
-        workDay = hours(saved.workMinutesPerDay); workWeek = hours(saved.workMinutesPerWeek)
-        days = saved.workDays; productive = String(saved.productiveMinutesPerDay); weeklyReset = saved.weeklyReset
+        weekA = (1...7).map { formatHours(saved.workMinutes[$0] ?? 0) }
+        weekB = (1...7).map { formatHours(saved.workMinutesB[$0] ?? 0) }
+        alternating = saved.weekAMonday != nil
+        thisWeekIsB = saved.weekAMonday != nil && model.economy.isWeekB(thisMonday)
+        productive = String(saved.productiveMinutesPerDay); weeklyReset = saved.weeklyReset
     }
+}
+
+private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+/// "6:18" or "6.3" (hours) -> minutes; empty = 0.
+func parseHours(_ text: String) -> Int? {
+    let t = text.trimmingCharacters(in: .whitespaces)
+    if t.isEmpty { return 0 }
+    let parts = t.split(separator: ":", omittingEmptySubsequences: false)
+    if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), h >= 0, (0..<60).contains(m), h <= 24 { return h * 60 + m }
+    guard parts.count == 1, let h = Double(t.replacingOccurrences(of: ",", with: ".")), h >= 0, h <= 24 else { return nil }
+    return Int((h * 60).rounded())
+}
+
+/// 378 -> "6:18"; 0 -> "".
+func formatHours(_ minutes: Int) -> String {
+    minutes <= 0 ? "" : String(format: "%d:%02d", minutes / 60, minutes % 60)
 }

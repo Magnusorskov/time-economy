@@ -206,7 +206,7 @@ extension EconomyTests {
     }
 
     private var gated: Config {
-        Config(rules: Rules(workMinutesPerDay: 450, workMinutesPerWeek: 2220, productiveMinutesPerDay: 30),
+        Config(rules: Rules(workMinutes: Rules.sameEveryDay(450), productiveMinutesPerDay: 30),
                activities: [coding, study, work], rewards: base.rewards,
                windows: [window("break", .FOCUS, 8 * 60, 16 * 60, cap: 30)])
     }
@@ -233,12 +233,44 @@ extension EconomyTests {
         XCTAssertEqual(active.mustStopReason, .LOCKED)
     }
 
-    func testWeekTargetSkipsDailyWork() {
+    func testEachWeekdayHasItsOwnHours() {
+        var c = gated
+        c.rules.workMinutes = [1: 408, 2: 535]
+        let e = Economy(config: c, timeZone: cph)
+        let mon = [act("w", work, "2026-12-07T08:00", "2026-12-07T13:00")]
+        XCTAssertEqual(e.snapshot(mon, now: at("2026-12-07T13:00")).unlock.workNeededMillis, 408 * MIN)
+        XCTAssertEqual(e.snapshot(mon, now: at("2026-12-08T09:00")).unlock.workNeededMillis, 535 * MIN) // short Monday doesn't raise Tuesday
+        XCTAssertFalse(e.snapshot([], now: at("2026-12-09T09:00")).unlock.workDay)
+    }
+
+    func testAlternatingWeeks() {
+        var c = gated
+        c.rules = Rules(workMinutes: [2: 468], weekAMonday: Day(year: 2026, month: 12, day: 14), workMinutesB: [2: 505], productiveMinutesPerDay: 30)
+        let e = Economy(config: c, timeZone: cph)
+        XCTAssertEqual(e.snapshot([], now: at("2026-12-08T09:00")).unlock.workNeededMillis, 505 * MIN)
+        XCTAssertEqual(e.snapshot([], now: at("2026-12-15T09:00")).unlock.workNeededMillis, 468 * MIN)
+        XCTAssertEqual(e.snapshot([], now: at("2026-12-22T09:00")).unlock.workNeededMillis, 505 * MIN)
+        XCTAssertEqual(e.snapshot([], now: at("2027-01-12T09:00")).unlock.workNeededMillis, 468 * MIN)
+    }
+
+    func testOldRulesStillLoad() throws {
+        let json = #"{"workMinutesPerDay":450,"workMinutesPerWeek":2220,"workDays":[1,2,3],"productiveMinutesPerDay":30,"weeklyReset":true}"#
+        let r = try JSONDecoder().decode(Rules.self, from: Data(json.utf8))
+        XCTAssertEqual(r.workMinutes, [1: 450, 2: 450, 3: 450])
+        XCTAssertEqual(r.productiveMinutesPerDay, 30)
+        let back = try JSONDecoder().decode(Rules.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(back, r)
+    }
+
+    func testExtraWorkCountsTowardLaterDays() {
         let e = Economy(config: gated, timeZone: cph)
-        let week = (7...10).map { d in act("w\(d)", work, "2026-12-\(String(format: "%02d", d))T07:00", "2026-12-\(String(format: "%02d", d))T16:15") }
+        // Mon-Thu: 9 h 23 m a day covers the week's 5 x 7.5 h by Thursday evening.
+        let week = (7...10).map { d in act("w\(d)", work, "2026-12-\(String(format: "%02d", d))T07:00", "2026-12-\(String(format: "%02d", d))T16:23") }
+        let thursday = e.snapshot(Array(week.prefix(3)), now: at("2026-12-10T07:00"))
+        XCTAssertEqual(thursday.unlock.workNeededMillis, (450 - 3 * 113) * MIN)
         let friday = week + [act("c", coding, "2026-12-11T09:00", "2026-12-11T09:30")]
         let snap = e.snapshot(friday, now: at("2026-12-11T17:00"))
-        XCTAssertTrue(snap.unlock.weekMet)
+        XCTAssertTrue(snap.unlock.coveredByEarlierWork)
         XCTAssertTrue(snap.unlock.unlocked)
         XCTAssertFalse(e.snapshot(friday, now: at("2026-12-14T17:00")).unlock.workMet)
     }

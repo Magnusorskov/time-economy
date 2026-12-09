@@ -15,6 +15,7 @@ import app.timeeconomy.core.SessionKind
 import app.timeeconomy.core.Snapshot
 import app.timeeconomy.core.TimeWindow
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -49,10 +50,21 @@ fun Activity.toEntity() = ActivityEntity(id, name, earn.milliPerMinute, work, ar
 fun RewardEntity.toDomain() = Reward(id, name, packages, domains, hardBlock, archived, PointRate(costMilli))
 fun Reward.toEntity() = RewardEntity(id, name, packages, domains, hardBlock, archived, cost.milliPerMinute)
 
+/** "m,m,m,m,m,m,m" (Mon..Sun) -> minutes per weekday; null when blank or malformed. */
+fun parseWeek(text: String): Map<DayOfWeek, Int>? {
+    val parts = text.split(",").map { it.trim().toIntOrNull() ?: return null }
+    if (parts.size != 7) return null
+    return DayOfWeek.entries.zip(parts).filter { it.second > 0 }.toMap()
+}
+
+fun Map<DayOfWeek, Int>.toWeekText(): String = DayOfWeek.entries.joinToString(",") { (this[it] ?: 0).toString() }
+
 fun RulesEntity?.toDomain(): Rules = if (this == null) Rules(prepaid = true) else Rules(
-    workMinutesPerDay = workMinutesPerDay,
-    workMinutesPerWeek = workMinutesPerWeek,
-    workDays = workDays.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet(),
+    workMinutes = parseWeek(workMinutes) ?: if (workMinutesPerDay > 0) {
+        Rules.sameEveryDay(workMinutesPerDay, workDays.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet())
+    } else emptyMap(),
+    weekAMonday = weekAMonday?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+    workMinutesB = parseWeek(workMinutesB) ?: emptyMap(),
     productiveMinutesPerDay = productiveMinutesPerDay,
     weeklyReset = weeklyReset,
     // Reward time is always bought upfront in the app and metered while the reward is in front.
@@ -60,9 +72,9 @@ fun RulesEntity?.toDomain(): Rules = if (this == null) Rules(prepaid = true) els
 )
 
 fun Rules.toEntity() = RulesEntity(
-    workMinutesPerDay = workMinutesPerDay,
-    workMinutesPerWeek = workMinutesPerWeek,
-    workDays = workDays.map { it.value.toString() }.toSet(),
+    workMinutes = workMinutes.toWeekText(),
+    workMinutesB = workMinutesB.toWeekText(),
+    weekAMonday = weekAMonday?.toString(),
     productiveMinutesPerDay = productiveMinutesPerDay,
     weeklyReset = weeklyReset,
 )
@@ -139,7 +151,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
             save(Reward(BROWSING_REWARD_ID, "Browsing", hardBlock = false, cost = PointRate(3000)))
         }
         if (dao.rulesNow() != null) return
-        save(Rules(workMinutesPerDay = 450, workMinutesPerWeek = 2220, productiveMinutesPerDay = 30, weeklyReset = true))
+        save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true))
         save(Activity(seedId("work"), "Work", PointRate(0), work = true))
     }
 }

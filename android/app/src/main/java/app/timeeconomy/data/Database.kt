@@ -79,10 +79,17 @@ data class WindowEntity(
 @Entity(tableName = "rules")
 data class RulesEntity(
     @PrimaryKey val id: String = ID,
-    val workMinutesPerDay: Int,
-    val workMinutesPerWeek: Int,
+    /** Before per-day hours (v5); read only when [workMinutes] is blank. */
+    val workMinutesPerDay: Int = 0,
+    val workMinutesPerWeek: Int = 0,
     /** ISO day numbers 1 (Mon) .. 7 (Sun). */
-    val workDays: Set<String>,
+    val workDays: Set<String> = emptySet(),
+    /** Work minutes Mon..Sun as "m,m,m,m,m,m,m"; blank = use the old columns. */
+    @ColumnInfo(defaultValue = "") val workMinutes: String = "",
+    /** B weeks of alternating weeks, same format. */
+    @ColumnInfo(defaultValue = "") val workMinutesB: String = "",
+    /** ISO date of a Monday starting an A week; null = weeks don't alternate. */
+    val weekAMonday: String? = null,
     val productiveMinutesPerDay: Int,
     /** Points expire every Monday 00:00. */
     val weeklyReset: Boolean,
@@ -264,7 +271,7 @@ interface SessionDao {
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
         SessionEntity::class, RulesEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -292,6 +299,14 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN workMinutes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE rules ADD COLUMN workMinutesB TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE rules ADD COLUMN weekAMonday TEXT")
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sessions ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0")

@@ -1,6 +1,8 @@
 package app.timeeconomy.core
 
 import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.time.Instant
 import java.time.LocalTime
 
@@ -86,11 +88,17 @@ data class FocusWindow(val id: String, val window: TimeWindow, val capMinutes: I
  * The defaults require nothing, so a config without rules behaves like plain earn-and-spend.
  */
 data class Rules(
-    /** Work needed on [workDays] before rewards unlock (0 = none). */
-    val workMinutesPerDay: Int = 0,
-    /** Once this much work is logged in the week (Mon-Sun), the daily work need is skipped (0 = off). */
-    val workMinutesPerWeek: Int = 0,
-    val workDays: Set<DayOfWeek> = DayOfWeek.entries.filter { it.value <= 5 }.toSet(),
+    /**
+     * Work needed on each weekday before rewards unlock, in minutes (missing or 0 = none).
+     * Work beyond a day's need counts toward later days of the same week (rule 12).
+     */
+    val workMinutes: Map<DayOfWeek, Int> = emptyMap(),
+    /**
+     * Alternating weeks: when set, weeks alternate A and B, the week starting on this Monday being an
+     * A week. A weeks use [workMinutes] and B weeks use [workMinutesB]. Null = every week is the same.
+     */
+    val weekAMonday: LocalDate? = null,
+    val workMinutesB: Map<DayOfWeek, Int> = emptyMap(),
     /** Productive (non-work, point-earning) minutes needed each day before rewards unlock. */
     val productiveMinutesPerDay: Int = 0,
     /**
@@ -105,7 +113,29 @@ data class Rules(
      * bought time only ticks while it is really in use. Off by default for the plain timer model.
      */
     val prepaid: Boolean = false,
-)
+) {
+    /** True when [date] falls in a B week. */
+    fun isWeekB(date: LocalDate): Boolean {
+        val anchor = weekAMonday ?: return false
+        val monday = date.minusDays((date.dayOfWeek.value - 1).toLong())
+        val anchorMonday = anchor.minusDays((anchor.dayOfWeek.value - 1).toLong())
+        return Math.floorMod(ChronoUnit.WEEKS.between(anchorMonday, monday), 2L) == 1L
+    }
+
+    /** Minutes of work expected on [date], from its A or B week. */
+    fun workMinutesOn(date: LocalDate): Int =
+        ((if (isWeekB(date)) workMinutesB else workMinutes)[date.dayOfWeek] ?: 0).coerceAtLeast(0)
+
+    /** A week's total: the sum of its days. */
+    fun workMinutesInWeek(weekB: Boolean): Int =
+        (if (weekB) workMinutesB else workMinutes).values.sumOf { it.coerceAtLeast(0) }
+
+    companion object {
+        /** The same work minutes on each of [days] (Mon-Fri by default). */
+        fun sameEveryDay(minutes: Int, days: Set<DayOfWeek> = DayOfWeek.entries.filter { it.value <= 5 }.toSet()) =
+            days.associateWith { minutes }
+    }
+}
 
 data class Config(
     val rules: Rules = Rules(),
