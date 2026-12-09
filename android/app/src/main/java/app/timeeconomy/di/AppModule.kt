@@ -24,7 +24,9 @@ object AppModule {
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, "time-economy.db").build()
+        Room.databaseBuilder(context, AppDatabase::class.java, "time-economy.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides fun configDao(db: AppDatabase): ConfigDao = db.configDao()
     @Provides fun sessionDao(db: AppDatabase): SessionDao = db.sessionDao()

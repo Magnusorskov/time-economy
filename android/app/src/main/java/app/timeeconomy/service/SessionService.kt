@@ -34,6 +34,7 @@ class SessionService : LifecycleService() {
     @Inject lateinit var sessionRepository: SessionRepository
 
     private var observing = false
+    private var lastNotification: Pair<String, String>? = null
     private var warnedSessionId: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -94,7 +95,12 @@ class SessionService : LifecycleService() {
         else -> "You're out of time. Start an activity to earn more."
     }
 
-    private fun update(title: String, text: String) = goForeground(title, text)
+    /** Only touch the notification when its text changes, to stay under Android's update rate limit. */
+    private fun update(title: String, text: String) {
+        if (lastNotification == title to text) return
+        lastNotification = title to text
+        goForeground(title, text)
+    }
 
     private fun goForeground(title: String, text: String) {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0

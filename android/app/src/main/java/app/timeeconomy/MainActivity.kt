@@ -26,6 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.timeeconomy.ui.account.AccountScreen
 import app.timeeconomy.ui.common.TimeEconomyTheme
 import app.timeeconomy.ui.dashboard.DashboardNavIntent
 import app.timeeconomy.ui.dashboard.DashboardScreen
@@ -62,6 +63,7 @@ private object Routes {
     const val GRANTS = "manage/grants"
     const val SCHEDULES = "manage/schedules"
     const val PROTECTION = "manage/protection"
+    const val ACCOUNT = "manage/account"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -116,6 +118,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Grants -> Routes.GRANTS
                             ManageNavIntent.Schedules -> Routes.SCHEDULES
                             ManageNavIntent.Protection -> Routes.PROTECTION
+                            ManageNavIntent.Account -> Routes.ACCOUNT
                         },
                     )
                 })
@@ -125,6 +128,7 @@ private fun AppNavigation() {
             composable(Routes.GRANTS) { GrantsScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
         }
     }
 }
