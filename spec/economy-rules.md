@@ -15,7 +15,7 @@ session log. The reference implementation is `android/core` and its tests.
    the window begins, and new rewards can't start, so the time on offer never runs past bedtime.
    Unspent points are kept (until the weekly reset). Activities keep earning. Windows can run overnight; their days are the
    days they start on.
-6. **Focus window cap.** Inside a focus window, total reward spending (grants + pool combined) is
+6. **Focus window cap.** Inside a focus window, total reward time (grant minutes + time paid with points) is
    capped per occurrence of the window.
 7. **Midnight.** A session counts fully toward the day it started, for history and for which day's
    grants it uses. A blackout still stops a reward when it begins.

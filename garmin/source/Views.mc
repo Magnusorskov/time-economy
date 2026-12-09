@@ -36,8 +36,8 @@ class MainView extends WatchUi.View {
 
         var snap = Snapshot.get();
         var bed = snap == null ? null : snap["bed"];
-        dc.drawText(w / 2, h * 0.22, Graphics.FONT_XTINY, bed != null ? "Bedtime" : "Balance", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(w / 2, h * 0.36, Graphics.FONT_NUMBER_MEDIUM, Snapshot.minutes(Snapshot.pool()), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(w / 2, h * 0.22, Graphics.FONT_XTINY, bed != null ? "Bedtime" : "Points", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(w / 2, h * 0.36, Graphics.FONT_NUMBER_MEDIUM, Snapshot.points().format("%d"), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         var act = Snapshot.active();
         if (act != null) {
@@ -52,6 +52,11 @@ class MainView extends WatchUi.View {
         } else {
             dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h * 0.6, Graphics.FONT_SMALL, "Nothing running", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            var lock = Snapshot.lock();
+            if (lock != null) {
+                dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(w / 2, h * 0.71, Graphics.FONT_XTINY, "Unlock: " + lock, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            }
         }
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, h * 0.84, Graphics.FONT_XTINY, PhoneLink.outbox().size() > 0 ? "Waiting for phone…" : "Tap for actions", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
@@ -154,7 +159,7 @@ class TimeGlance extends WatchUi.GlanceView {
     function onUpdate(dc as Graphics.Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var line = Snapshot.activeLine();
-        var text = "Time Economy\n" + Snapshot.minutes(Snapshot.pool()) + (line != null ? " · " + line : "");
+        var text = "Time Economy\n" + Snapshot.points().format("%d") + " pts" + (line != null ? " · " + line : "");
         dc.drawText(0, dc.getHeight() / 2, Graphics.FONT_XTINY, text, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 }

@@ -19,9 +19,10 @@ module Snapshot {
         return Time.now().value();
     }
 
-    function pool() as Number {
+    // Whole points.
+    function points() as Number {
         var s = get();
-        return (s == null || s["pool"] == null) ? 0 : s["pool"] as Number;
+        return (s == null || s["pts"] == null) ? 0 : s["pts"] as Number;
     }
 
     function active() as Dictionary? {
@@ -37,6 +38,12 @@ module Snapshot {
         }
         s["act"] = act;
         save(s);
+    }
+
+    // What's left before rewards unlock today, e.g. "2h work + 30m productive"; null when unlocked.
+    function lock() as String? {
+        var s = get();
+        return s == null ? null : s["lock"] as String?;
     }
 
     function minutes(seconds as Number) as String {

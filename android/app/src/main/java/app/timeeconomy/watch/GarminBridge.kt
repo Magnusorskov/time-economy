@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.EconomyRepository
+import app.timeeconomy.formatMinutes
 import app.timeeconomy.service.SessionController
 import com.garmin.android.connectiq.ConnectIQ
 import com.garmin.android.connectiq.IQApp
@@ -121,7 +122,7 @@ class GarminBridge @Inject constructor(
         val config = eco.config
         val out = mutableMapOf<String, Any>(
             "t" to "snap",
-            "pool" to (snap.poolMillis / 1000).toInt(),
+            "pts" to (snap.points / 1000).toInt(),
             "acts" to config.activities.filterNot { it.archived }.map { listOf(it.id, it.name) },
             "rews" to config.rewards.filterNot { it.archived }.map {
                 listOf(it.id, it.name, (eco.spendable(it.id, snap) / 1000).toInt())
@@ -141,17 +142,25 @@ class GarminBridge @Inject constructor(
             }
         }
         snap.blackout?.let { out["bed"] = it.end.epochSecond.toInt() }
+        val u = snap.unlock
+        if (!u.unlocked && snap.focus.isEmpty()) {
+            out["lock"] = buildList {
+                if (!u.workMet) add("${formatMinutes(u.workLeftMillis)} work")
+                if (!u.productiveMet) add("${formatMinutes(u.productiveLeftMillis)} productive")
+            }.joinToString(" + ")
+        }
         return out
     }
 
-    /** What the watch would draw differently: balances to the minute, plus everything else exactly. */
+    /** What the watch would draw differently: reward time to the minute, everything else exactly. */
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any>.signature(): List<Any?> = listOf(
-        (this["pool"] as Int) / 60,
+        this["pts"],
         this["acts"],
         (this["rews"] as List<List<Any>>).map { listOf(it[0], it[1], (it[2] as Int) / 60) },
         (this["act"] as? Map<String, Any>)?.let { listOf(it["kind"], it["name"], it["start"], it["stop"]) },
         this["bed"],
+        this["lock"],
     )
 
     private fun broadcast(snap: Map<String, Any>) {
