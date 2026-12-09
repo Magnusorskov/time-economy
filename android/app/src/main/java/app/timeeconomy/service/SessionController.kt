@@ -64,6 +64,22 @@ class SessionController @Inject constructor(
         return sessions.buy(rewardId, minutes)
     }
 
+    /**
+     * Starts today's work break (rule 20): rewards may be used for its length even before the day
+     * is unlocked. A running activity stops, since a break isn't work. Once a day.
+     */
+    suspend fun startBreak(): Boolean {
+        val live = economy.live.value ?: return false
+        val minutes = live.economy.config.rules.breakMinutes
+        if (minutes <= 0 || live.snapshot.breakTakenToday || live.snapshot.onBreak != null) return false
+        if (live.snapshot.active?.session?.kind == SessionKind.ACTIVITY) sessions.stopRunning()
+        sessions.startBreak(minutes)
+        return true
+    }
+
+    /** Ends the running break early. */
+    suspend fun endBreak() = sessions.endBreak()
+
     suspend fun buyFromWatch(id: String, rewardId: String, minutes: Int, at: Instant): Boolean {
         val live = economy.live.value ?: return false
         if (live.economy.buyable(rewardId, live.snapshot) <= 0) return false

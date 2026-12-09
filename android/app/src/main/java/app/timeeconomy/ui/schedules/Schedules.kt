@@ -238,7 +238,7 @@ fun SchedulesScreenContent(
                 }
                 item {
                     AppCard(ScreenPadding.padding(top = 12.dp)) {
-                        CardRow("Add schedule", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
+                        CardRow("Add sleep schedule", null, Icons.Default.Add, colors.night, onClick = { onEvent(SchedulesEvent.Add(WindowType.BLACKOUT)) })
                     }
                 }
             }
@@ -252,12 +252,13 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
     val change = { f: SchedulesForm -> onEvent(SchedulesEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(SchedulesEvent.Dismiss) },
-        title = { Text(if (form.id == null) "New schedule" else if (form.type == WindowType.BLACKOUT) "Sleep" else "Work break") },
+        title = { Text(if (form.id == null) "New sleep schedule" else if (form.type == WindowType.BLACKOUT) "Sleep" else "Work break") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Sleep") })
-                    FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
+                // Breaks are started with a button on Today now (length under Unlock rules); fixed
+                // break times are only kept for editing or deleting older ones.
+                if (form.type == WindowType.FOCUS) {
+                    Text("Older fixed-time break. Breaks now start with the button on Today.", style = MaterialTheme.typography.bodySmall)
                 }
                 val sleep = form.type == WindowType.BLACKOUT
                 Text(

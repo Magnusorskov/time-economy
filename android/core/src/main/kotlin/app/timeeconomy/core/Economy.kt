@@ -103,6 +103,12 @@ data class Snapshot(
     val blackout: Interval?,
     val focus: List<FocusStatus>,
     val unlock: UnlockStatus,
+    /** The work break running now, if any (rule 20). */
+    val onBreak: Interval? = null,
+    /** Whether a work break was already taken today. */
+    val breakTakenToday: Boolean = false,
+    /** Every work break in the log, so questions about this snapshot see them. */
+    val breaks: List<Interval> = emptyList(),
 ) {
     /** Balance in milli-points. */
     val points: Long get() = state.points
@@ -136,7 +142,13 @@ data class ConfigVersion(val since: Instant, val config: Config)
  *   the settings in force when they started, so a later edit never rewrites the past (rule 16).
  *   Empty = [config] has always applied.
  */
-class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVersion> = emptyList()) {
+class Economy(
+    val config: Config,
+    val zone: ZoneId,
+    val history: List<ConfigVersion> = emptyList(),
+    /** Work breaks taken (rule 20), from the session log; filled in by [snapshot]. */
+    val breaks: List<Interval> = emptyList(),
+) {
 
     private val past = HashMap<Config, Economy>()
 
@@ -144,7 +156,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
     private fun at(t: Instant): Economy {
         val version = history.lastOrNull { !it.since.isAfter(t) } ?: return this
         if (version.config == config) return this
-        return past.getOrPut(version.config) { Economy(version.config, zone) }
+        return past.getOrPut(version.config) { Economy(version.config, zone, breaks = breaks) }
     }
 
     fun dayOf(t: Instant): LocalDate = t.atZone(zone).toLocalDate()
@@ -162,14 +174,16 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
-        // Purchases are instant and don't take part in the single-active-session rule.
+        // Purchases are instant and breaks run alongside sessions: neither takes part in the
+        // single-active-session rule.
         val purchases = unique.filter { it.kind == SessionKind.PURCHASE }.map { it.copy(end = it.start) }
-        val timed = unique.filter { it.kind != SessionKind.PURCHASE }.sortedWith(order)
+        val breaks = unique.filter { it.kind == SessionKind.BREAK && it.end != null }
+        val timed = unique.filter { it.kind != SessionKind.PURCHASE && it.kind != SessionKind.BREAK }.sortedWith(order)
         val trimmed = timed.mapIndexed { i, s ->
             val next = timed.getOrNull(i + 1) ?: return@mapIndexed s
             if (s.end == null || s.end.isAfter(next.start)) s.copy(end = next.start) else s
         }
-        return (trimmed + purchases).sortedWith(order)
+        return (trimmed + purchases + breaks).sortedWith(order)
     }
 
     /** Replays every session and describes the state at [now]. */
@@ -177,6 +191,9 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         // Everything is counted in whole milliseconds; a clock with finer precision would leave
         // sub-millisecond gaps that the settlement loop can never step over.
         val now = nowPrecise.truncatedTo(ChronoUnit.MILLIS)
+        val taken = normalize(sessions).filter { it.kind == SessionKind.BREAK && !it.start.isAfter(now) }
+            .map { Interval(it.start, it.end!!) }
+        if (taken != breaks) return Economy(config, zone, history, taken).snapshot(sessions, nowPrecise)
         // A running reward is settled last, so time bought while it runs counts for it. A running
         // activity is settled before purchases made while it runs, so its points can pay for them.
         val all = normalize(sessions).filter { !it.start.isAfter(now) }
@@ -224,7 +241,11 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
                 FocusStatus(f, occ, focusRemaining(f, occ, state))
             }
         }
-        return Snapshot(now, today, state, settlements, active, blackoutAt(now), focus, unlockStatus(today, state))
+        val settled = settlements.filter { it.session.kind != SessionKind.BREAK }
+        return Snapshot(
+            now, today, state, settled, active, blackoutAt(now), focus, unlockStatus(today, state),
+            onBreak = breakAt(now), breakTakenToday = breaks.any { dayOf(it.start) == today }, breaks = breaks,
+        )
     }
 
     /** Daily grant minutes left today for [grantId]. */
@@ -237,7 +258,12 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
      * Millis the given reward could run if a session started at [Snapshot.now]: limited by its
      * grants and the balance at its price, the focus cap, the unlock rules and the next bedtime.
      */
+    /** This economy with [snapshot]'s work breaks, for questions about that snapshot. */
+    private fun with(snapshot: Snapshot): Economy =
+        if (snapshot.breaks == breaks) this else Economy(config, zone, history, snapshot.breaks)
+
     fun spendable(rewardId: String, snapshot: Snapshot): Long {
+        if (snapshot.breaks != breaks) return with(snapshot).spendable(rewardId, snapshot)
         if (snapshot.blackout != null) return 0
         val probe = Session(PROBE_ID, SessionKind.REWARD, rewardId, snapshot.now)
         return settle(probe, snapshot.now.plus(HORIZON), snapshot.state).first.durationMillis
@@ -248,7 +274,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
      * millis). Limited by the balance at the reward's price, and so that bought time plus free
      * grant time never runs past the next bedtime or the current focus window's cap.
      */
-    fun buyable(rewardId: String, snapshot: Snapshot): Long = maxPurchase(rewardId, snapshot.now, snapshot.state)
+    fun buyable(rewardId: String, snapshot: Snapshot): Long = with(snapshot).maxPurchase(rewardId, snapshot.now, snapshot.state)
 
     fun canStartReward(rewardId: String, snapshot: Snapshot): Boolean = spendable(rewardId, snapshot) > 0
 
@@ -261,6 +287,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
 
     /** Like [gate], but only asks whether a session for [rewardId] is running (ignores hardBlock). */
     fun sessionGate(rewardId: String, snapshot: Snapshot): Gate {
+        if (snapshot.breaks != breaks) return with(snapshot).sessionGate(rewardId, snapshot)
         val active = snapshot.active
         if (active != null && active.session.kind == SessionKind.REWARD &&
             active.session.targetId == rewardId && !active.expired(snapshot.now)
@@ -268,7 +295,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         snapshot.blackout?.let { return Gate.Blackout(it.end) }
         val spendable = spendable(rewardId, snapshot)
         if (spendable > 0) return Gate.NoSession(spendable)
-        if (snapshot.focus.isEmpty() && !snapshot.unlock.unlocked) return Gate.Locked(snapshot.unlock)
+        if (snapshot.focus.isEmpty() && snapshot.onBreak == null && !snapshot.unlock.unlocked) return Gate.Locked(snapshot.unlock)
         val exhaustedFocus = snapshot.focus.filter { it.remainingMillis <= 0 }.maxByOrNull { it.occurrence.end }
         if (exhaustedFocus != null) return Gate.FocusCapReached(exhaustedFocus.occurrence.end)
         if (config.rules.prepaid) {
@@ -312,6 +339,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
             SessionKind.REWARD -> settleReward(session, end, day, state)
             SessionKind.PURCHASE -> settlePurchase(session, day, state)
+            SessionKind.BREAK -> Settlement(session, day, session.end ?: session.start, null) to state
         }
     }
 
@@ -359,7 +387,9 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         if (!config.rules.prepaid || reward.cost.milliPerMinute <= 0 || blackoutAt(t) != null) return 0
         val day = dayOf(t)
         val inFocus = config.focusWindows.mapNotNull { f -> Windows.containing(f.window, t, zone)?.let { f to it } }
-        if (inFocus.isEmpty() && !unlockStatus(day, state).unlocked) return 0
+        val onBreak = breakAt(t)
+        val locked = !unlockStatus(day, state).unlocked
+        if (inFocus.isEmpty() && onBreak == null && locked) return 0
         val bought = state.credit[rewardId] ?: 0
         val have = bought + eligibleGrants(rewardId).sumOf { grantRemaining(it, day, state) }
         var room = reward.cost.millisFor(state.points)
@@ -367,6 +397,8 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         nextBlackoutStart(t)?.let { bed -> room = minOf(room, Duration.between(t, bed).toMillis() - bought) }
         inFocus.minOfOrNull { (f, occ) -> f.capMinutes * MINUTE - (state.focusUsed[FocusKey(f.id, occ.start)] ?: 0) }
             ?.let { cap -> room = minOf(room, cap - have) }
+        // Before the day is unlocked, a break only lets you buy what fits in it.
+        if (locked && inFocus.isEmpty() && onBreak != null) room = minOf(room, Duration.between(t, onBreak.end).toMillis() - bought)
         return (room.coerceAtLeast(0) / MINUTE) * MINUTE
     }
 
@@ -419,7 +451,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
                 Windows.containing(f.window, t, zone)?.let { f to it }
             }
             // The focus-window break is the one time rewards are allowed before the day is unlocked.
-            if (inFocus.isEmpty() && !unlockStatus(dayOf(t), state).unlocked) { reason = StopReason.LOCKED; break }
+            if (inFocus.isEmpty() && breakAt(t) == null && !unlockStatus(dayOf(t), state).unlocked) { reason = StopReason.LOCKED; break }
             val capLeft = inFocus.minOfOrNull { (f, occ) ->
                 f.capMinutes * MINUTE - (focusUsed[FocusKey(f.id, occ.start)] ?: 0)
             } ?: Long.MAX_VALUE
@@ -487,6 +519,9 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
     private fun focusRemaining(f: FocusWindow, occ: Interval, state: LedgerState): Long =
         (f.capMinutes * MINUTE - (state.focusUsed[FocusKey(f.id, occ.start)] ?: 0)).coerceAtLeast(0)
 
+    /** The work break running at [t], if any. */
+    fun breakAt(t: Instant): Interval? = breaks.filter { !t.isBefore(it.start) && t.isBefore(it.end) }.maxByOrNull { it.end }
+
     /** The blackout occurrence containing [t], if any (the one ending latest when they overlap). */
     fun blackoutAt(t: Instant): Interval? =
         config.blackouts.mapNotNull { Windows.containing(it.window, t, zone) }.maxByOrNull { it.end }
@@ -499,6 +534,10 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         var next = limit
         val midnight = dayOf(t).plusDays(1).atStartOfDay(zone).toInstant()
         if (midnight.isBefore(next)) next = midnight
+        for (b in breaks) {
+            if (b.start.isAfter(t) && b.start.isBefore(next)) next = b.start
+            if (b.end.isAfter(t) && b.end.isBefore(next)) next = b.end
+        }
         val windows = config.blackouts.map { it.window } + config.focusWindows.map { it.window }
         for (w in windows) {
             for (occ in Windows.occurrences(w, t, limit, zone)) {

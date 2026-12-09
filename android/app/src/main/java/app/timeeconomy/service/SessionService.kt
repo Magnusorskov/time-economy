@@ -85,16 +85,16 @@ class SessionService : LifecycleService() {
         val left = Duration.between(snap.now, mustStopAt).toMillis()
         update(name, "${formatClock(left)} left")
 
-        val warnAt = active.warnAt
-        if (warnAt != null && !snap.now.isBefore(warnAt) && warnedSessionId != session.id) {
+        // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts with
+        // little time already (opening an app with 2 minutes left isn't a "5 minutes left").
+        val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
+        if (left in 240_001..300_000 && warnedSessionId != session.id) {
             warnedSessionId = session.id
-            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
-            Notifications.alert(this, "${formatMinutes(left)} left on $name", why)
+            Notifications.alert(this, "5 minutes left on $name", why)
         }
         if (left in 1..60_000 && lastMinuteWarnedId != session.id) {
             lastMinuteWarnedId = session.id
-            warnedSessionId = session.id // don't send the 5-minute one after this
-            Notifications.alert(this, "1 minute left on $name", "")
+            Notifications.alert(this, "1 minute left on $name", why)
         }
     }
 

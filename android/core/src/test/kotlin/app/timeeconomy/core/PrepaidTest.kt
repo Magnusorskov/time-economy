@@ -97,6 +97,29 @@ class PrepaidTest {
     }
 
     @Test
+    fun `a started break opens rewards before the day is unlocked, only while it lasts`() {
+        val rules = Rules(prepaid = true, productiveMinutesPerDay = 120, breakMinutes = 30)
+        val e = Economy(config.copy(rules = rules), ZONE)
+        val brk = Session("br", SessionKind.BREAK, "break", at("2026-12-07T12:00"), at("2026-12-07T12:30"))
+        val base = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), brk)
+        // Locked before the break: nothing can be bought.
+        assertEquals(0, e.buyable(youtube.id, e.snapshot(base, at("2026-12-07T11:59"))))
+        // During the break: buying is capped by what's left of the break.
+        val during = e.snapshot(base, at("2026-12-07T12:10"))
+        assertEquals(20 * MIN, e.buyable(youtube.id, during))
+        assertEquals(true, during.breakTakenToday)
+        // Using bought time stops when the break ends.
+        val used = e.snapshot(
+            base + buy("b", youtube, "2026-12-07T12:10", 15) + use("u", youtube, "2026-12-07T12:20", "2026-12-07T12:40"),
+            at("2026-12-07T13:00"),
+        )
+        val use = used.settlements.first { it.session.id == "u" }
+        assertEquals(at("2026-12-07T12:30"), use.effectiveEnd)
+        assertEquals(StopReason.LOCKED, use.stopReason)
+        assertEquals(null, used.onBreak)
+    }
+
+    @Test
     fun `unused bought time is refunded when sleep starts`() {
         val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
         val e = Economy(withBed, ZONE)

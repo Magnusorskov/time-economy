@@ -128,6 +128,8 @@ data class Rules(
      * bought time only ticks while it is really in use. Off by default for the plain timer model.
      */
     val prepaid: Boolean = false,
+    /** Length of the work break started with a button, in minutes (0 = no break button). */
+    val breakMinutes: Int = 0,
 ) {
     /** True when [date] falls in a B week. */
     fun isWeekB(date: LocalDate): Boolean {
@@ -190,6 +192,12 @@ enum class SessionKind {
     REWARD,
     /** Buying [Session.minutes] of a reward with points. Instant: its end equals its start. */
     PURCHASE,
+    /**
+     * A work break the user started (rule 20): from [Session.start] to [Session.end] rewards may
+     * be used even before the day is unlocked. Its end is set when it starts (start + the break
+     * length); ending it early moves the end earlier.
+     */
+    BREAK,
 }
 
 /**

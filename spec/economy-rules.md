@@ -71,3 +71,9 @@ session log. The reference implementation is `android/core` and its tests.
 19. **Running activity pays first.** When the balance is worked out, points from a running
     activity are counted before purchases made after it started, so you can buy reward time
     while earning without stopping first.
+20. **Work break button.** `Rules.breakMinutes` (default 30, 0 = off) sets the length of a break
+    started with a button on Today, once a day. It is a `BREAK` session from start to start + length
+    (ending early moves the end). While it runs, rewards can be bought and used as if the day were
+    unlocked; a purchase then is capped by what's left of the break, and reward sessions stop
+    (`LOCKED`) when it ends. Starting it stops a running activity. Fixed-time work breaks (focus
+    windows) still work but can no longer be added.
