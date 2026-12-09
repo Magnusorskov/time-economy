@@ -1,0 +1,42 @@
+package app.timeeconomy.di
+
+import android.content.Context
+import androidx.room.Room
+import app.timeeconomy.data.AppDatabase
+import app.timeeconomy.data.Clock
+import app.timeeconomy.data.ConfigDao
+import app.timeeconomy.data.SessionDao
+import app.timeeconomy.data.SystemClock
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+    @Provides
+    @Singleton
+    fun database(@ApplicationContext context: Context): AppDatabase =
+        Room.databaseBuilder(context, AppDatabase::class.java, "time-economy.db").build()
+
+    @Provides fun configDao(db: AppDatabase): ConfigDao = db.configDao()
+    @Provides fun sessionDao(db: AppDatabase): SessionDao = db.sessionDao()
+
+    /** Lives as long as the process; used for app-wide state such as the live economy. */
+    @Provides
+    @Singleton
+    fun appScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class BindingsModule {
+    @Binds abstract fun clock(impl: SystemClock): Clock
+}

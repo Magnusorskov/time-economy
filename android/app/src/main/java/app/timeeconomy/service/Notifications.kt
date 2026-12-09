@@ -1,0 +1,71 @@
+package app.timeeconomy.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import app.timeeconomy.MainActivity
+import app.timeeconomy.R
+
+object Notifications {
+    const val CHANNEL_SESSION = "session"
+    const val CHANNEL_ALERTS = "alerts"
+    const val ID_SESSION = 1
+    const val ID_ALERT = 2
+
+    fun createChannels(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SESSION, "Running timer", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Shows the session that is running right now"
+                setShowBadge(false)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ALERTS, "Time warnings", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "5-minute warnings and automatic stops"
+            },
+        )
+    }
+
+    private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    fun session(context: Context, title: String, text: String): android.app.Notification {
+        val stop = PendingIntent.getService(
+            context, 1, Intent(context, SessionService::class.java).setAction(SessionService.ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_SESSION)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setContentIntent(openApp(context))
+            .addAction(0, "Stop", stop)
+            .build()
+    }
+
+    fun alert(context: Context, title: String, text: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp(context))
+            .build()
+        try {
+            context.getSystemService(NotificationManager::class.java).notify(ID_ALERT, n)
+        } catch (_: SecurityException) {
+            // Notification permission not granted.
+        }
+    }
+}
