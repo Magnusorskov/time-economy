@@ -17,6 +17,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -160,12 +169,35 @@ fun AccountScreenContent(
                             OutlinedTextField(
                                 state.form.email, { onEvent(AccountEvent.FormChanged(state.form.copy(email = it))) },
                                 label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                ),
                             )
+                            var showPassword by rememberSaveable { mutableStateOf(false) }
                             OutlinedTextField(
                                 state.form.password, { onEvent(AccountEvent.FormChanged(state.form.copy(password = it))) },
                                 label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                ),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                                        )
+                                    }
+                                },
+                            )
+                            Text(
+                                "Forgot it? Set a new password in the Mac app under Account, then sign in here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
                             )
                             Button(enabled = state.canSubmit, onClick = { onEvent(AccountEvent.SignIn) }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Sign in")

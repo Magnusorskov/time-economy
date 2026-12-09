@@ -276,6 +276,8 @@ struct AccountView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var newPassword = ""
+    @State private var passwordNote: String?
 
     var body: some View {
         Form {
@@ -288,6 +290,12 @@ struct AccountView: View {
                 HStack {
                     Button("Sync now") { Task { await sync.syncNow() } }.disabled(sync.running)
                     Button("Sign out") { Task { await sync.signOut() } }
+                }
+                Section("Change password") {
+                    SecureField("New password (at least 6 characters)", text: $newPassword)
+                    if let passwordNote { Text(passwordNote).foregroundStyle(.secondary) }
+                    Button("Set new password") { changePassword() }
+                        .disabled(busy || newPassword.count < 6)
                 }
             } else {
                 Text("Use the same account as on your phone.")
@@ -302,6 +310,22 @@ struct AccountView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func changePassword() {
+        busy = true
+        passwordNote = nil
+        let password = newPassword
+        Task {
+            do {
+                try await sync.changePassword(password)
+                newPassword = ""
+                passwordNote = "Password changed. Use it to sign in on your phone."
+            } catch {
+                passwordNote = "Couldn't change it: \(error.localizedDescription)"
+            }
+            busy = false
+        }
     }
 
     private func submit(create: Bool) {

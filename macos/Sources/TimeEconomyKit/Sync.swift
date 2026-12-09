@@ -48,6 +48,16 @@ public actor SupabaseClient {
         try await auth(path: "auth/v1/signup", query: [], body: ["email": email, "password": password])
     }
 
+    /// Sets a new password for the signed-in account (no email needed: the session proves who it is).
+    public func changePassword(_ password: String) async throws {
+        var req = URLRequest(url: config.url.appendingPathComponent("auth/v1/user"))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["password": password])
+        try await authorize(&req)
+        _ = try await raw(req)
+    }
+
     public func signOut() {
         for key in ["sb.access", "sb.refresh", "sb.expires", "sb.email", "sb.user"] { defaults.removeObject(forKey: key) }
     }
@@ -160,6 +170,10 @@ public final class SyncEngine: ObservableObject {
         self.email = client.signedInEmail
         store.update { $0.cursors = [:] }
         await syncNow()
+    }
+
+    public func changePassword(_ password: String) async throws {
+        try await client.changePassword(password)
     }
 
     public func signOut() async {
