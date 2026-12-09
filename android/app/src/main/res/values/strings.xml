@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Time Economy</string>
+    <string name="accessibility_description">Detects when you open a reward app or website and locks it when you\'re out of time or it\'s bedtime. Nothing is recorded or sent anywhere.</string>
+    <string name="admin_description">Stops Time Economy from being uninstalled while your limits are active.</string>
 </resources>

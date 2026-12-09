@@ -35,6 +35,7 @@ import app.timeeconomy.ui.manage.GrantsScreen
 import app.timeeconomy.ui.manage.ManageNavIntent
 import app.timeeconomy.ui.manage.ManageScreen
 import app.timeeconomy.ui.manage.RewardsScreen
+import app.timeeconomy.ui.protection.ProtectionScreen
 import app.timeeconomy.ui.schedules.SchedulesScreen
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -60,6 +61,7 @@ private object Routes {
     const val REWARDS = "manage/rewards"
     const val GRANTS = "manage/grants"
     const val SCHEDULES = "manage/schedules"
+    const val PROTECTION = "manage/protection"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -113,6 +115,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Rewards -> Routes.REWARDS
                             ManageNavIntent.Grants -> Routes.GRANTS
                             ManageNavIntent.Schedules -> Routes.SCHEDULES
+                            ManageNavIntent.Protection -> Routes.PROTECTION
                         },
                     )
                 })
@@ -121,6 +124,7 @@ private fun AppNavigation() {
             composable(Routes.REWARDS) { RewardsScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.GRANTS) { GrantsScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
         }
     }
 }
