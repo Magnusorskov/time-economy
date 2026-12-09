@@ -69,6 +69,9 @@ dependencies {
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Garmin watch link (M6), through Garmin Connect Mobile.
+    implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0@aar")
+
     implementation("com.google.dagger:hilt-android:2.56.2")
     ksp("com.google.dagger:hilt-compiler:2.56.2")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")

@@ -4,6 +4,7 @@ import android.content.Context
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.SessionRepository
+import java.time.Instant
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,4 +31,20 @@ class SessionController @Inject constructor(
     }
 
     suspend fun stop() = sessions.stopRunning()
+
+    /**
+     * A start from the watch, with the watch's own session id and start time.
+     * Rewards are checked against the rules first; a refused reward is simply not started.
+     */
+    suspend fun startFromWatch(id: String, kind: SessionKind, targetId: String, at: Instant): Boolean {
+        if (kind == SessionKind.REWARD) {
+            val live = economy.live.value ?: return false
+            if (!live.economy.canStartReward(targetId, live.snapshot)) return false
+        }
+        val started = sessions.startRemote(id, kind, targetId, at)
+        if (started) SessionService.startIfNeeded(context)
+        return started
+    }
+
+    suspend fun stopFromWatch(at: Instant) = sessions.stopRunningAt(at)
 }

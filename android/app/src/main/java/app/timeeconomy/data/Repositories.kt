@@ -151,6 +151,27 @@ class SessionRepository @Inject constructor(
         return session
     }
 
+    /**
+     * Starts a session that another device (the watch) already started, keeping its id and start
+     * time. Returns false if that id is known already, so a resent event is only counted once.
+     */
+    suspend fun startRemote(id: String, kind: SessionKind, targetId: String, at: Instant): Boolean {
+        if (dao.byId(id) != null) return false
+        val now = clock.now()
+        // Never start in the future, and never before a session that is already running.
+        val runningStart = dao.running()?.startMillis?.let(Instant::ofEpochMilli)
+        val start = listOfNotNull(minOf(at, now), runningStart).max()
+        dao.startExclusive(Session(id, kind, targetId, start).toEntity())
+        return true
+    }
+
+    /** Stops the running session at [at], but never before it started or after now. */
+    suspend fun stopRunningAt(at: Instant) {
+        val running = dao.running() ?: return
+        val end = maxOf(minOf(at, clock.now()), Instant.ofEpochMilli(running.startMillis))
+        dao.stopRunning(end.toEpochMilli())
+    }
+
     suspend fun stopRunning(at: Instant = clock.now()) = dao.stopRunning(at.toEpochMilli())
 
     suspend fun stop(id: String, at: Instant) = dao.stop(id, at.toEpochMilli())
