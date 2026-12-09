@@ -1,0 +1,293 @@
+import Foundation
+
+public struct SupabaseConfig: Sendable {
+    public var url: URL
+    public var key: String
+
+    /// Publishable values, the same ones the Android app ships with. Row-level security protects the data.
+    public static let `default` = SupabaseConfig(
+        url: URL(string: "https://xcfxtqlylotgoehlaglg.supabase.co")!,
+        key: "sb_publishable_4QnZTJ6jC_k1fdUMH5iJIQ_4wtIVRkm"
+    )
+}
+
+public struct SupabaseError: LocalizedError, Sendable {
+    public var status: Int
+    public var message: String
+    public var errorDescription: String? { message }
+}
+
+/// Email/password auth with token refresh, plus PostgREST reads and upserts.
+public actor SupabaseClient {
+    private let config: SupabaseConfig
+    private let defaults = UserDefaults.standard
+    private let session = URLSession(configuration: .ephemeral)
+
+    public init(config: SupabaseConfig = .default) { self.config = config }
+
+    public nonisolated var signedInEmail: String? { UserDefaults.standard.string(forKey: "sb.email") }
+
+    public func signIn(email: String, password: String) async throws {
+        try await auth(path: "auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "password")],
+                       body: ["email": email, "password": password])
+    }
+
+    public func signUp(email: String, password: String) async throws {
+        try await auth(path: "auth/v1/signup", query: [], body: ["email": email, "password": password])
+    }
+
+    public func signOut() {
+        for key in ["sb.access", "sb.refresh", "sb.expires", "sb.email"] { defaults.removeObject(forKey: key) }
+    }
+
+    private func auth(path: String, query: [URLQueryItem], body: [String: String]) async throws {
+        var comps = URLComponents(url: config.url.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { comps.queryItems = query }
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "POST"
+        req.setValue(config.key, forHTTPHeaderField: "apikey")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let obj = try await json(req) as? [String: Any] ?? [:]
+        guard obj["access_token"] != nil else {
+            throw SupabaseError(status: 400, message: "Check your email to confirm the account, then sign in.")
+        }
+        saveTokens(obj)
+    }
+
+    private func saveTokens(_ obj: [String: Any]) {
+        defaults.set(obj["access_token"] as? String, forKey: "sb.access")
+        defaults.set(obj["refresh_token"] as? String, forKey: "sb.refresh")
+        let expiresIn = (obj["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+        defaults.set(Date().timeIntervalSince1970 + expiresIn, forKey: "sb.expires")
+        if let user = obj["user"] as? [String: Any], let email = user["email"] as? String {
+            defaults.set(email, forKey: "sb.email")
+        }
+    }
+
+    private func accessToken() async throws -> String {
+        guard let token = defaults.string(forKey: "sb.access") else { throw SupabaseError(status: 401, message: "Not signed in") }
+        if Date().timeIntervalSince1970 < defaults.double(forKey: "sb.expires") - 60 { return token }
+        guard let refresh = defaults.string(forKey: "sb.refresh") else { throw SupabaseError(status: 401, message: "Not signed in") }
+        do {
+            try await auth(path: "auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "refresh_token")],
+                           body: ["refresh_token": refresh])
+        } catch let e as SupabaseError where (400..<500).contains(e.status) {
+            signOut()
+            throw SupabaseError(status: 401, message: "Signed out, please sign in again")
+        }
+        return defaults.string(forKey: "sb.access")!
+    }
+
+    /// Rows of `table` changed at or after `since`, oldest first.
+    public func changed(_ table: String, since: String?) async throws -> [[String: Any]] {
+        var comps = URLComponents(url: config.url.appendingPathComponent("rest/v1/\(table)"), resolvingAgainstBaseURL: false)!
+        var items = [URLQueryItem(name: "select", value: "*"), URLQueryItem(name: "order", value: "updated_at.asc")]
+        if let since { items.append(URLQueryItem(name: "updated_at", value: "gte.\(since)")) }
+        comps.queryItems = items
+        // '+' in timestamps must be escaped or PostgREST reads it as a space.
+        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var req = URLRequest(url: comps.url!)
+        try await authorize(&req)
+        return try await json(req) as? [[String: Any]] ?? []
+    }
+
+    public func upsert(_ table: String, _ rows: [[String: Any]]) async throws {
+        guard !rows.isEmpty else { return }
+        var req = URLRequest(url: config.url.appendingPathComponent("rest/v1/\(table)"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
+        req.httpBody = try JSONSerialization.data(withJSONObject: rows)
+        try await authorize(&req)
+        _ = try await raw(req)
+    }
+
+    private func authorize(_ req: inout URLRequest) async throws {
+        req.setValue(config.key, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
+    }
+
+    private func json(_ req: URLRequest) async throws -> Any {
+        let data = try await raw(req)
+        return data.isEmpty ? [:] : try JSONSerialization.jsonObject(with: data)
+    }
+
+    private func raw(_ req: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let message = (obj?["msg"] ?? obj?["message"] ?? obj?["error_description"]) as? String ?? "HTTP \(status)"
+            throw SupabaseError(status: status, message: message)
+        }
+        return data
+    }
+}
+
+/// Push the outbox, then pull server changes. Same rules as the Android SyncManager.
+@MainActor
+public final class SyncEngine: ObservableObject {
+    @Published public private(set) var running = false
+    @Published public private(set) var lastError: String?
+    @Published public private(set) var email: String?
+
+    public let client: SupabaseClient
+    private let store: Store
+
+    public init(store: Store, client: SupabaseClient = SupabaseClient()) {
+        self.store = store
+        self.client = client
+        self.email = client.signedInEmail
+    }
+
+    public func signIn(email: String, password: String, create: Bool) async throws {
+        if create { try await client.signUp(email: email, password: password) }
+        else { try await client.signIn(email: email, password: password) }
+        self.email = client.signedInEmail
+        store.update { $0.cursors = [:] }
+        await syncNow()
+    }
+
+    public func signOut() async {
+        await client.signOut()
+        email = nil
+        store.update { $0.cursors = [:] }
+    }
+
+    public func syncNow() async {
+        guard email != nil, !running else { return }
+        running = true
+        defer { running = false }
+        do {
+            try await push()
+            try await pull()
+            store.update { $0.lastSyncedAt = .now() }
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            email = client.signedInEmail
+        }
+    }
+
+    private func push() async throws {
+        let d = store.data
+        let dirty = d.dirtyConfigIds
+        try await client.upsert("activities", d.config.activities.filter { dirty.contains($0.id) }.map(Self.json))
+        try await client.upsert("rewards", d.config.rewards.filter { dirty.contains($0.id) }.map(Self.json))
+        let grants = d.config.grants.filter { dirty.contains($0.id) }.map { Self.json($0, deleted: false) }
+        try await client.upsert("grants", grants)
+        let windows = d.config.windows.filter { dirty.contains($0.id) }.map { Self.json($0, deleted: false) }
+        try await client.upsert("windows", windows)
+        let sessions = d.sessions.filter { d.unsyncedSessionIds.contains($0.id) }
+        try await client.upsert("sessions", sessions.map(Self.json))
+
+        let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.end) })
+        store.update { s in
+            s.dirtyConfigIds.subtract(dirty)
+            for (id, end) in pushedSessions where s.sessions.first(where: { $0.id == id })?.end == end {
+                s.unsyncedSessionIds.remove(id)
+            }
+        }
+    }
+
+    private func pull() async throws {
+        try await pullTable("activities") { row in Self.activity(row).map { self.store.applyRemote(activity: $0) } }
+        try await pullTable("rewards") { row in Self.reward(row).map { self.store.applyRemote(reward: $0) } }
+        try await pullTable("grants") { row in
+            Self.grant(row).map { self.store.applyRemote(grant: $0, deleted: row["deleted"] as? Bool ?? false) }
+        }
+        try await pullTable("windows") { row in
+            Self.window(row).map { self.store.applyRemote(window: $0, deleted: row["deleted"] as? Bool ?? false) }
+        }
+        try await pullTable("sessions") { row in Self.session(row).map { self.store.applyRemote(session: $0) } }
+        store.commitRemote()
+    }
+
+    private func pullTable(_ table: String, apply: ([String: Any]) -> Void) async throws {
+        let rows = try await client.changed(table, since: store.data.cursors[table])
+        for row in rows { apply(row) }
+        if let last = rows.last?["updated_at"] as? String {
+            store.update { $0.cursors[table] = last }
+        }
+    }
+
+    // ---- JSON mapping (column names match supabase/migrations) -------------------------------
+
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static func iso(_ m: Millis) -> String { isoFormatter.string(from: m.date) }
+
+    /// Parses Postgres timestamps such as "2026-12-09T13:46:20.123456+00:00".
+    /// Pure, so it is nonisolated: callable off the main actor (and from tests).
+    nonisolated static func parse(_ s: String) -> Millis? {
+        // ISO8601DateFormatter only reliably handles millisecond fractions, so trim microseconds.
+        let trimmed = s.replacingOccurrences(of: #"\.(\d{3})\d+"#, with: ".$1", options: .regularExpression)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        guard let date = fractional.date(from: trimmed) ?? plain.date(from: trimmed) else { return nil }
+        return Millis((date.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    static func json(_ a: Activity) -> [String: Any] {
+        ["id": a.id, "name": a.name, "activity_minutes": a.rate.activityMinutes,
+         "reward_minutes": a.rate.rewardMinutes, "archived": a.archived]
+    }
+
+    static func json(_ r: Reward) -> [String: Any] {
+        ["id": r.id, "name": r.name, "packages": Array(r.packages), "domains": Array(r.domains),
+         "hard_block": r.hardBlock, "archived": r.archived]
+    }
+
+    static func json(_ g: DailyGrant, deleted: Bool) -> [String: Any] {
+        ["id": g.id, "name": g.name, "minutes_per_day": g.minutesPerDay, "reward_ids": Array(g.rewardIds), "deleted": deleted]
+    }
+
+    static func json(_ w: ScheduleWindow, deleted: Bool) -> [String: Any] {
+        ["id": w.id, "type": w.type.rawValue, "start_minute": w.window.startMinute, "end_minute": w.window.endMinute,
+         "days": Array(w.window.days), "cap_minutes": w.capMinutes, "deleted": deleted]
+    }
+
+    static func json(_ s: Session) -> [String: Any] {
+        ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
+         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "device": Host.current().localizedName ?? "Mac"]
+    }
+
+    static func activity(_ o: [String: Any]) -> Activity? {
+        guard let id = o["id"] as? String, let name = o["name"] as? String,
+              let a = o["activity_minutes"] as? Int, let r = o["reward_minutes"] as? Int else { return nil }
+        return Activity(id: id, name: name, rate: Rate(a, r), archived: o["archived"] as? Bool ?? false)
+    }
+
+    static func reward(_ o: [String: Any]) -> Reward? {
+        guard let id = o["id"] as? String, let name = o["name"] as? String else { return nil }
+        return Reward(id: id, name: name, packages: Set(o["packages"] as? [String] ?? []),
+                      domains: Set(o["domains"] as? [String] ?? []), hardBlock: o["hard_block"] as? Bool ?? true,
+                      archived: o["archived"] as? Bool ?? false)
+    }
+
+    static func grant(_ o: [String: Any]) -> DailyGrant? {
+        guard let id = o["id"] as? String, let name = o["name"] as? String, let m = o["minutes_per_day"] as? Int else { return nil }
+        return DailyGrant(id: id, name: name, minutesPerDay: m, rewardIds: Set(o["reward_ids"] as? [String] ?? []))
+    }
+
+    static func window(_ o: [String: Any]) -> ScheduleWindow? {
+        guard let id = o["id"] as? String, let type = (o["type"] as? String).flatMap(WindowType.init(rawValue:)),
+              let start = o["start_minute"] as? Int, let end = o["end_minute"] as? Int else { return nil }
+        return ScheduleWindow(id: id, type: type,
+                              window: TimeWindow(startMinute: start, endMinute: end, days: Set(o["days"] as? [Int] ?? [])),
+                              capMinutes: o["cap_minutes"] as? Int ?? 0)
+    }
+
+    static func session(_ o: [String: Any]) -> Session? {
+        guard let id = o["id"] as? String, let kind = (o["kind"] as? String).flatMap(SessionKind.init(rawValue:)),
+              let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
+        return Session(id: id.lowercased(), kind: kind, targetId: target.lowercased(), start: start,
+                       end: (o["end_at"] as? String).flatMap(parse))
+    }
+}

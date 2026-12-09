@@ -17,3 +17,11 @@ cd android
 ./gradlew :core:test        # rules only, no Android SDK needed
 ./gradlew :app:assembleDebug # needs the Android SDK (ANDROID_HOME or local.properties)
 ```
+
+### macOS
+
+```sh
+cd macos
+swift test                    # rules + sync parsing
+scripts/bundle.sh --install   # build TimeEconomy.app, copy to ~/Applications, start at login
+```
