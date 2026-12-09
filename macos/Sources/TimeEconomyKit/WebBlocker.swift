@@ -5,13 +5,23 @@ import Foundation
 public let browsingRewardId = "24fa40fe-8ce0-3257-834d-f2fdd82de21c"
 
 public enum WebBlocker {
-    /// Domains that must be unreachable right now: every hard-blocked reward's domains, unless a
-    /// Browsing session with time left is running, which unlocks all of them at once.
-    /// Per-site sessions (e.g. YouTube started on the phone) don't unlock sites on the Mac.
+    /// Domains that must be unreachable right now: every hard-blocked reward's domains, unless
+    /// Browsing has time left (bought minutes or a grant, and not bedtime or locked), which unlocks
+    /// all of them at once. The time is only used while a blocked site is in front (see SiteMeter).
+    /// Per-site rewards (e.g. YouTube bought on the phone) don't unlock sites on the Mac.
     public static func blockedDomains(_ economy: Economy, _ snap: Snapshot) -> Set<String> {
         if let a = snap.active, a.session.kind == .REWARD, a.session.targetId == browsingRewardId, !a.expired(snap.now) {
             return []
         }
+        if economy.config.reward(browsingRewardId).map({ !$0.archived }) == true,
+           economy.spendable(browsingRewardId, snap) > 0 {
+            return []
+        }
+        return allDomains(economy)
+    }
+
+    /// Every hard-blocked reward's domains, normalised (lowercase, no "www.").
+    public static func allDomains(_ economy: Economy) -> Set<String> {
         var out = Set<String>()
         for r in economy.config.rewards where r.hardBlock && !r.archived && !r.domains.isEmpty {
             do {

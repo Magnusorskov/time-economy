@@ -287,7 +287,7 @@ public final class SyncEngine: ObservableObject {
 
     static func json(_ s: Session) -> [String: Any] {
         ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
-         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "device": Host.current().localizedName ?? "Mac"]
+         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "device": Host.current().localizedName ?? "Mac"]
     }
 
     static func activity(_ o: [String: Any]) -> Activity? {
@@ -328,6 +328,6 @@ public final class SyncEngine: ObservableObject {
         guard let id = o["id"] as? String, let kind = (o["kind"] as? String).flatMap(SessionKind.init(rawValue:)),
               let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
         return Session(id: id.lowercased(), kind: kind, targetId: target.lowercased(), start: start,
-                       end: (o["end_at"] as? String).flatMap(parse))
+                       end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0)
     }
 }

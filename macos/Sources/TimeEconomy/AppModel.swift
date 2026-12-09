@@ -59,6 +59,26 @@ final class AppModel: ObservableObject {
         afterChange()
     }
 
+    /// Buys minutes of a reward with points (prepaid, rule 15).
+    func buy(_ rewardId: String, minutes: Int) {
+        if !store.buy(rewardId, minutes: minutes) {
+            message = "Can't buy time for this reward right now."
+        }
+        afterChange()
+    }
+
+    /// 15, 30 and 60 minutes, as far as they're allowed now, or the most that is.
+    func buyOptions(_ rewardId: String) -> [Int] {
+        let max = Int(economy.buyable(rewardId, snapshot) / 60_000)
+        let options = [15, 30, 60].filter { $0 <= max }
+        return options.isEmpty ? (max > 0 ? [max] : []) : options
+    }
+
+    /// Bought minutes plus free grant time left today.
+    func timeLeft(_ rewardId: String) -> Millis {
+        snapshot.credit(rewardId) + economy.eligibleGrants(rewardId).reduce(Millis(0)) { $0 + economy.grantRemaining($1.id, snapshot) }
+    }
+
     /// After an edit in Settings: recompute, re-apply blocking and push the change.
     func configChanged() { afterChange() }
 
@@ -76,7 +96,46 @@ final class AppModel: ObservableObject {
         blockedDomains = domains
         helperInstalled = WebBlocker.helperInstalled
         guard domains != lastBlocklist else { return }
-        if WebBlocker.write(domains) { lastBlocklist = domains }
+        let reblocked = lastBlocklist?.isEmpty == true && !domains.isEmpty
+        if WebBlocker.write(domains) {
+            lastBlocklist = domains
+            // Time ran out: reload the open tab once the helper has applied the block, so the page goes away.
+            if reblocked { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { SiteMeter.reloadFrontTab() } }
+        }
+    }
+
+    // ---- metering: Browsing time only ticks while a blocked site is in front -------------------
+
+    private var lastMeterAt: Millis = 0
+    /// The Browsing session this Mac started. Only that one is stopped here, so the Mac never ends
+    /// a session the phone is metering. Kept across restarts.
+    private var meteredSessionId: String? {
+        get { UserDefaults.standard.string(forKey: "meteredSessionId") }
+        set { UserDefaults.standard.set(newValue, forKey: "meteredSessionId") }
+    }
+
+    private func meter(_ now: Millis) {
+        guard now - lastMeterAt >= 2_000 else { return }
+        lastMeterAt = now
+        guard config.reward(browsingRewardId).map({ !$0.archived }) == true else { return }
+        let siteInFront: Bool?
+        switch SiteMeter.current() {
+        case .other: siteInFront = false
+        case .browser(_, nil): siteInFront = nil // can't tell: keep things as they are
+        case .browser(_, let url?): siteInFront = SiteMeter.isBlocked(url, WebBlocker.allDomains(economy))
+        }
+        let active = snapshot.active.flatMap { $0.session.kind == .REWARD && !$0.expired(now) ? $0 : nil }
+        if let a = active, a.session.targetId == browsingRewardId, a.session.id == meteredSessionId, siteInFront == false {
+            store.stop(a.session.id, at: now)
+            afterChange()
+            return
+        }
+        guard siteInFront == true, active?.session.targetId != browsingRewardId,
+              economy.spendable(browsingRewardId, snapshot) > 0 else { return }
+        if let started = store.start(.REWARD, browsingRewardId, now: now) {
+            meteredSessionId = started.id
+            afterChange()
+        }
     }
 
     /// Installs the helper with one administrator prompt.
@@ -103,6 +162,7 @@ final class AppModel: ObservableObject {
         let now = Millis.now()
         snapshot = store.snapshot(now: now)
         enforce(now)
+        meter(now)
         applyWebBlocking()
         if now - lastSyncAt > 30_000 {
             lastSyncAt = now
@@ -131,7 +191,7 @@ final class AppModel: ObservableObject {
         case .BLACKOUT: return "Bedtime has started. Rewards are locked until the blackout ends."
         case .FOCUS_CAP_REACHED: return "You've used this focus window's reward cap."
         case .LOCKED: return "The work break is over. Rewards unlock once today's work and productive time are done."
-        default: return "You're out of points. Start an activity to earn more."
+        default: return "Your bought time is used up. Buy more from the menu bar."
         }
     }
 
