@@ -190,10 +190,13 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         var state = LedgerState()
         val settlements = mutableListOf<Settlement>()
         var active: ActiveStatus? = null
+        var last: Instant? = null
 
         for (s in normalized) {
             // Finished sessions use the settings of their time; the running one uses today's.
             val e = if (s.end == null) this else at(s.start)
+            last?.let { from -> state = e.refundAtSleep(from, s.start, state, settlements) }
+            last = s.start
             state = e.rollWeek(state, dayOf(s.start))
             if (s.end == null) {
                 val (projected, _) = settle(s, now.plus(HORIZON), state)
@@ -212,6 +215,7 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
             }
         }
 
+        last?.let { from -> state = refundAtSleep(from, now, state, settlements) }
         val today = dayOf(now)
         // A session running across Sunday midnight keeps spending last week's points (rule 7).
         if (active == null) state = rollWeek(state, today)
@@ -322,6 +326,33 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         return settlement to state.copy(points = state.points - cost, credit = credit)
     }
 
+    /**
+     * Bought time not used by the time sleep starts is handed back as points (rule 15): for each
+     * sleep start in (from, to], every reward's whole unused minutes are refunded at its price.
+     * Adds a refund entry to [settlements] for each.
+     */
+    private fun refundAtSleep(from: Instant, to: Instant, state: LedgerState, settlements: MutableList<Settlement>): LedgerState {
+        if (state.credit.values.none { it >= MINUTE }) return state
+        val starts = config.blackouts.flatMap { Windows.occurrences(it.window, from, to.plusMillis(1), zone) }
+            .map { it.start }.filter { it.isAfter(from) && !it.isAfter(to) }.distinct().sorted()
+        val bed = starts.firstOrNull() ?: return state
+        var points = state.points
+        val credit = state.credit.toMutableMap()
+        for ((rewardId, millis) in state.credit) {
+            val reward = config.reward(rewardId)
+            val whole = millis / MINUTE * MINUTE
+            if (whole <= 0) continue
+            val back = reward?.cost?.pointsFor(whole) ?: 0
+            points += back
+            credit[rewardId] = millis - whole
+            settlements += Settlement(
+                Session("refund-$rewardId-${bed.toEpochMilli()}", SessionKind.PURCHASE, rewardId, bed, bed),
+                dayOf(bed), bed, StopReason.BLACKOUT, earnedPoints = back, purchasedMillis = -whole,
+            )
+        }
+        return state.copy(points = points, credit = credit)
+    }
+
     private fun maxPurchase(rewardId: String, t: Instant, state: LedgerState): Long {
         val reward = config.reward(rewardId) ?: return 0
         // Bought time always costs points (a free reward needs no buying).
@@ -329,9 +360,11 @@ class Economy(val config: Config, val zone: ZoneId, val history: List<ConfigVers
         val day = dayOf(t)
         val inFocus = config.focusWindows.mapNotNull { f -> Windows.containing(f.window, t, zone)?.let { f to it } }
         if (inFocus.isEmpty() && !unlockStatus(day, state).unlocked) return 0
-        val have = (state.credit[rewardId] ?: 0) + eligibleGrants(rewardId).sumOf { grantRemaining(it, day, state) }
+        val bought = state.credit[rewardId] ?: 0
+        val have = bought + eligibleGrants(rewardId).sumOf { grantRemaining(it, day, state) }
         var room = reward.cost.millisFor(state.points)
-        nextBlackoutStart(t)?.let { bed -> room = minOf(room, Duration.between(t, bed).toMillis() - have) }
+        // Daily minutes don't count here: unused bought time is refunded at sleep anyway.
+        nextBlackoutStart(t)?.let { bed -> room = minOf(room, Duration.between(t, bed).toMillis() - bought) }
         inFocus.minOfOrNull { (f, occ) -> f.capMinutes * MINUTE - (state.focusUsed[FocusKey(f.id, occ.start)] ?: 0) }
             ?.let { cap -> room = minOf(room, cap - have) }
         return (room.coerceAtLeast(0) / MINUTE) * MINUTE

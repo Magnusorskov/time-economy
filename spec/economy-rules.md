@@ -58,7 +58,7 @@ session log. The reference implementation is `android/core` and its tests.
     started (prices, earn rates, bedtimes, grants, unlock rules); the running session and
     everything from now on uses the current settings. Without a saved copy (older data), the
     current settings apply to everything.
-17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 100).
+17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 1000).
     Activities earn only for each full minute, so a session earns rate × whole minutes. Activity
     sessions shorter than 1 minute are not kept. A reward that would cost 0 points can't be bought.
 18. **Deleted sessions.** An earning (activity) session can be deleted from History; spending

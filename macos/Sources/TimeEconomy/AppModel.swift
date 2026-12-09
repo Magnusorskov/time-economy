@@ -233,14 +233,14 @@ final class AppModel: ObservableObject {
         }
         if let warnAt = active.warnAt, now >= warnAt, warnedSessionId != active.session.id {
             warnedSessionId = active.session.id
-            let why = active.mustStopReason == .BLACKOUT ? "Bedtime soon" : ""
+            let why = active.mustStopReason == .BLACKOUT ? "Sleep soon" : ""
             notify("5 min left on \(name)", why)
         }
     }
 
     private func stopMessage(_ reason: StopReason?) -> String {
         switch reason {
-        case .BLACKOUT: return "Bedtime"
+        case .BLACKOUT: return "Sleep"
         case .FOCUS_CAP_REACHED: return "Break used up"
         case .LOCKED: return "Break over"
         default: return "Time's up"

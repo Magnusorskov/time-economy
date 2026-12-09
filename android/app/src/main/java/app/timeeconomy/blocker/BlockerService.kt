@@ -92,6 +92,7 @@ class BlockerService : AccessibilityService() {
     private var windowClass: String? = null
 
     override fun onServiceConnected() {
+        running = true
         overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
         bubble = TimerBubble(this)
@@ -140,6 +141,9 @@ class BlockerService : AccessibilityService() {
                     setForeground(pkg)
                 } else {
                     foreground = read(pkg)
+                    // An address being typed reads as unknown; once Enter is pressed the page may
+                    // not change again for a while, so look again shortly.
+                    if (pkg in BROWSER_URL_IDS && foreground?.url == null) recheckBrowser(pkg)
                 }
             }
             else -> return
@@ -172,9 +176,27 @@ class BlockerService : AccessibilityService() {
         }
     }
 
+    private var browserRecheck: kotlinx.coroutines.Job? = null
+
+    private fun recheckBrowser(pkg: String) {
+        browserRecheck?.cancel()
+        browserRecheck = scope.launch {
+            for (wait in listOf(300L, 700L, 1_000L, 2_000L)) {
+                delay(wait)
+                if (foreground?.packageName != pkg) return@launch
+                val fg = read(pkg)
+                foreground = fg
+                trackUsage(fg)
+                evaluate()
+                if (fg.url != null) return@launch
+            }
+        }
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        running = false
         runCatching { unregisterReceiver(screenOff) }
         if (::overlay.isInitialized) overlay.hide()
         if (::bubble.isInitialized) bubble.hide()
@@ -256,7 +278,7 @@ class BlockerService : AccessibilityService() {
                 val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
-                        LockOverlayState.Kind.BEDTIME, "Bedtime", "Until ${time(gate.endsAt, live)}",
+                        LockOverlayState.Kind.BEDTIME, "Sleep", "Until ${time(gate.endsAt, live)}",
                     )
                     is Gate.FocusCapReached -> LockOverlayState(
                         LockOverlayState.Kind.FOCUS_CAP, "Break used up",
@@ -355,8 +377,8 @@ class BlockerService : AccessibilityService() {
 
     /**
      * Hide the lock and send the user to the home screen, away from the blocked app. In a browser,
-     * first go Back so the tab leaves the blocked site (or closes, if the site was its first page);
-     * otherwise opening the browser again lands on the same site.
+     * first open a neutral page (in a tab this app reuses), so opening the browser again doesn't
+     * land on the blocked site; Back alone can't leave a site that was the tab's first page.
      */
     private fun leave() {
         val browser = foreground?.packageName?.takeIf { it in BROWSER_URL_IDS }
@@ -367,10 +389,18 @@ class BlockerService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_HOME)
             return
         }
+        val opened = runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LEAVE_PAGE))
+                    .setPackage(browser)
+                    .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.isSuccess
         scope.launch {
-            delay(150) // let the lock window go so Back reaches the browser
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(400)
+            delay(150)
+            if (!opened) performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(600)
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
     }
@@ -427,8 +457,14 @@ class BlockerService : AccessibilityService() {
         instant.atZone(live.economy.zone).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
 
     companion object {
+        /** True while Android has this service connected (see [DeviceStatus]). */
+        @Volatile var running = false
+            private set
+
         /** How long the lock stays down after Close or Earn time, while the user is sent away. */
         private const val LEAVE_MILLIS = 1_500L
+        /** Page a browser is sent to when the lock is closed. */
+        private const val LEAVE_PAGE = "https://www.google.com/"
 
         /** Address bar view ids of common browsers. */
         val BROWSER_URL_IDS: Map<String, List<String>> = mapOf(

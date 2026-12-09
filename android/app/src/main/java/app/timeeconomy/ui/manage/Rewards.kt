@@ -116,7 +116,7 @@ data class RewardsScreenState(
     val domainError: String?
         get() = form?.domains?.toEntries()?.firstOrNull { RewardMatcher.hostOf(it)?.contains('.') != true }
             ?.let { "\"$it\" isn't a website like youtube.com" }
-    val costError: String? get() = form?.let { if (parseWholeRate(it.cost) == null) "A whole number from 1 to 100" else null }
+    val costError: String? get() = form?.let { if (parseWholeRate(it.cost) == null) "A whole number from 1 to 1000" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && domainError == null && costError == null
     val pickerShown: List<InstalledApp>
         get() = picker.orEmpty().filter { pickerQuery.isBlank() || it.label.contains(pickerQuery.trim(), ignoreCase = true) }

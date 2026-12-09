@@ -135,12 +135,12 @@ class HistoryViewModel @Inject constructor(
                                 start = s.session.start.atZone(zone).toLocalTime(),
                                 end = s.effectiveEnd.atZone(zone).toLocalTime(),
                                 durationMillis = s.durationMillis,
-                                amountPoints = if (isActivity) s.earnedPoints else s.spentPoints,
+                                amountPoints = if (isActivity || s.purchasedMillis < 0) s.earnedPoints else s.spentPoints,
                                 purchasedMillis = s.purchasedMillis,
                                 note = when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
                                     StopReason.FOCUS_CAP_REACHED -> "stopped: focus cap"
-                                    StopReason.BLACKOUT -> "stopped: bedtime"
+                                    StopReason.BLACKOUT -> "stopped: sleep"
                                     StopReason.LOCKED -> "stopped: work break ended"
                                     null -> null
                                 },
@@ -201,10 +201,18 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 if (i > 0) RowDivider()
                                 val isActivity = entry.kind == SessionKind.ACTIVITY
                                 val isPurchase = entry.kind == SessionKind.PURCHASE
-                                val tint = if (isActivity) colors.earn else colors.spend
+                                // Unused bought time handed back when sleep started.
+                                val isRefund = isPurchase && entry.purchasedMillis < 0
+                                val tint = if (isActivity || isRefund) colors.earn else colors.spend
                                 CardRow(
-                                    title = if (isPurchase) "Bought ${entry.name}" else entry.name,
-                                    subtitle = if (isPurchase) {
+                                    title = when {
+                                        isRefund -> "Refund ${entry.name}"
+                                        isPurchase -> "Bought ${entry.name}"
+                                        else -> entry.name
+                                    },
+                                    subtitle = if (isRefund) {
+                                        "${entry.start.format(TIME)} · ${formatMinutes(-entry.purchasedMillis)} unused at sleep"
+                                    } else if (isPurchase) {
                                         "${entry.start.format(TIME)} · ${formatMinutes(entry.purchasedMillis)}"
                                     } else {
                                         listOfNotNull(
@@ -221,7 +229,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     val amount = when {
                                         entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L -> "0"
-                                        isActivity -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                        isActivity || isRefund -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                         else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                     }
                                     Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)

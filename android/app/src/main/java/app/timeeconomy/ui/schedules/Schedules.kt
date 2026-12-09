@@ -203,7 +203,7 @@ fun SchedulesScreenContent(
             val colors = MaterialTheme.colorScheme
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
                 if (data.blackouts.isNotEmpty()) {
-                    item { SectionTitle("Bedtime blackouts") }
+                    item { SectionTitle("Sleep") }
                     item {
                         AppCard(ScreenPadding) {
                             data.blackouts.forEachIndexed { i, w ->
@@ -252,11 +252,11 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
     val change = { f: SchedulesForm -> onEvent(SchedulesEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(SchedulesEvent.Dismiss) },
-        title = { Text(if (form.id == null) "New schedule" else if (form.type == WindowType.BLACKOUT) "Bedtime" else "Work break") },
+        title = { Text(if (form.id == null) "New schedule" else if (form.type == WindowType.BLACKOUT) "Sleep" else "Work break") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Bedtime") })
+                    FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Sleep") })
                     FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

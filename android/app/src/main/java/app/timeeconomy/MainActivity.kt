@@ -116,10 +116,10 @@ private fun AppNavigation() {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
 
+    // Tabs always open on their front page: a sub-screen left behind (e.g. in Settings) isn't kept.
     fun selectTab(route: String) = nav.navigate(route) {
-        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        popUpTo(nav.graph.findStartDestination().id)
         launchSingleTop = true
-        restoreState = true
     }
 
     Scaffold(

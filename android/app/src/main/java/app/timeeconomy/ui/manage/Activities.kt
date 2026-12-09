@@ -82,7 +82,10 @@ data class ActivitiesForm(
     val icon: String? = null,
     val color: Long? = null,
     val position: Int = 0,
-)
+) {
+    /** Work may earn nothing (its hours unlock rewards); other activities earn at least 1. */
+    val minRate: Int get() = if (work) 0 else 1
+}
 
 data class ActivitiesScreenState(
     val data: Resource<Data> = Resource.loading(),
@@ -95,7 +98,7 @@ data class ActivitiesScreenState(
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val rateError: String?
-        get() = form?.let { if (parseWholeRate(it.earn) == null) "A whole number from 1 to 100" else null }
+        get() = form?.let { if (parseWholeRate(it.earn, min = it.minRate) == null) "A whole number from ${it.minRate} to 1000" else null }
     val isFormValid: Boolean get() = form != null && nameError == null && rateError == null
 }
 
@@ -134,7 +137,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
             ActivitiesEvent.Add -> form.value = ActivitiesForm(position = state.value.data.data?.activities?.size ?: 0)
             is ActivitiesEvent.Edit -> form.value = event.activity.let {
                 ActivitiesForm(
-                    it.id, it.name, (it.earn.milliPerMinute / 1000).coerceAtLeast(1).toString(), it.work, it.countsProductive,
+                    it.id, it.name, (it.earn.milliPerMinute / 1000).toString(), it.work, it.countsProductive,
                     it.style.icon, it.style.color, it.style.position,
                 )
             }
@@ -151,7 +154,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
                         Activity(
                             id = f.id ?: newId(),
                             name = f.name.trim(),
-                            earn = PointRate(parseWholeRate(f.earn)!!),
+                            earn = PointRate(parseWholeRate(f.earn, min = f.minRate)!!),
                             work = f.work,
                             countsProductive = f.productive,
                             style = Style(f.position, f.icon, f.color),

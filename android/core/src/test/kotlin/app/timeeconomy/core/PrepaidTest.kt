@@ -97,6 +97,37 @@ class PrepaidTest {
     }
 
     @Test
+    fun `unused bought time is refunded when sleep starts`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T21:00", 15),
+            use("u", youtube, "2026-12-07T21:10", "2026-12-07T21:15"),
+        )
+        val before = e.snapshot(sessions, at("2026-12-07T21:30"))
+        assertEquals((60 - 45) * P, before.points)
+        val after = e.snapshot(sessions, at("2026-12-07T22:01"))
+        assertEquals((60 - 45 + 30) * P, after.points)
+        assertEquals(0, after.credit(youtube.id))
+        val refund = after.settlements.last()
+        assertEquals(30 * P, refund.earnedPoints)
+        assertEquals(-10 * MIN, refund.purchasedMillis)
+    }
+
+    @Test
+    fun `daily minutes up to bedtime don't stop buying more`() {
+        val withBed = config.copy(
+            blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))),
+            grants = listOf(DailyGrant("g", "Free YouTube", 30, setOf(youtube.id))),
+        )
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T11:00"), buy("b", youtube, "2026-12-07T21:30", 20))
+        val snap = e.snapshot(sessions, at("2026-12-07T21:31"))
+        assertEquals(20 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
     fun `time can't be bought past bedtime`() {
         val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
         val e = Economy(withBed, ZONE)

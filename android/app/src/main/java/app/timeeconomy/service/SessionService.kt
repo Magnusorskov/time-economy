@@ -88,7 +88,7 @@ class SessionService : LifecycleService() {
         val warnAt = active.warnAt
         if (warnAt != null && !snap.now.isBefore(warnAt) && warnedSessionId != session.id) {
             warnedSessionId = session.id
-            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime soon" else ""
+            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
             Notifications.alert(this, "${formatMinutes(left)} left on $name", why)
         }
         if (left in 1..60_000 && lastMinuteWarnedId != session.id) {
@@ -99,7 +99,7 @@ class SessionService : LifecycleService() {
     }
 
     private fun stopMessage(reason: StopReason?) = when (reason) {
-        StopReason.BLACKOUT -> "Bedtime"
+        StopReason.BLACKOUT -> "Sleep"
         StopReason.FOCUS_CAP_REACHED -> "Break used up"
         StopReason.LOCKED -> "Break over"
         else -> "Time's up"

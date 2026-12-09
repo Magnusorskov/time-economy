@@ -115,6 +115,11 @@ struct RateChip: View {
         let color = earning ? theme.earn : theme.spend
         let v = Double(rate) / 1000
         let value = v == v.rounded() ? String(Int(v)) : String(format: "%g", v)
+        // Nothing to show for an activity that earns no points, like Work.
+        if rate > 0 { chip(color: color, value: value) }
+    }
+
+    @ViewBuilder private func chip(color: Color, value: String) -> some View {
         HStack(spacing: 3) {
             Image(systemName: "circle.circle.fill").font(.system(size: 10)).foregroundStyle(color)
             Text((earning ? "+" : "") + value).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(color)

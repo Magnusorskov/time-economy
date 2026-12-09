@@ -253,9 +253,12 @@ public struct Economy: Sendable {
             return e
         }
 
+        var last: Millis?
         for s in normalized {
             // Finished sessions use the settings of their time; the running one uses today's.
             let e = s.end == nil ? self : economyAt(s.start)
+            if let from = last { state = e.refundAtSleep(from: from, to: s.start, state: state, settlements: &settlements) }
+            last = s.start
             state = e.rollWeek(state, dayOf(s.start))
             if let end = s.end {
                 let (settlement, after) = e.settle(s, requestedEnd: end, state: state)
@@ -272,6 +275,7 @@ public struct Economy: Sendable {
             }
         }
 
+        if let from = last { state = refundAtSleep(from: from, to: now, state: state, settlements: &settlements) }
         let today = dayOf(now)
         // A session running across Sunday midnight keeps spending last week's points (rule 7).
         if active == nil { state = rollWeek(state, today) }
@@ -302,15 +306,38 @@ public struct Economy: Sendable {
     /// Prepaid: whole minutes (as millis) of the reward that can be bought now (rule 15).
     public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { maxPurchase(rewardId, snap.now, snap.state) }
 
+    /// Bought time not used by the time sleep starts is handed back as points (rule 15): for each
+    /// sleep start in (from, to], every reward's whole unused minutes are refunded at its price.
+    private func refundAtSleep(from: Millis, to: Millis, state: LedgerState, settlements: inout [Settlement]) -> LedgerState {
+        guard state.credit.values.contains(where: { $0 >= minuteMillis }) else { return state }
+        let starts = config.blackouts.flatMap { occurrences($0.window, from: from, to: to + 1) }
+            .map(\.start).filter { $0 > from && $0 <= to }
+        guard let bed = starts.min() else { return state }
+        var next = state
+        for (rewardId, millis) in state.credit.sorted(by: { $0.key < $1.key }) {
+            let whole = millis / minuteMillis * minuteMillis
+            guard whole > 0 else { continue }
+            let back = config.reward(rewardId)?.cost.points(for: whole) ?? 0
+            next.points += back
+            next.credit[rewardId] = millis - whole
+            settlements.append(Settlement(
+                session: Session(id: "refund-\(rewardId)-\(bed)", kind: .PURCHASE, targetId: rewardId, start: bed, end: bed),
+                day: dayOf(bed), effectiveEnd: bed, stopReason: .BLACKOUT, earnedPoints: back, purchasedMillis: -whole))
+        }
+        return next
+    }
+
     private func maxPurchase(_ rewardId: String, _ t: Millis, _ state: LedgerState) -> Millis {
         // Bought time always costs points (a free reward needs no buying).
         guard config.rules.prepaid, let reward = config.reward(rewardId), reward.cost.milliPerMinute > 0, blackoutAt(t) == nil else { return 0 }
         let day = dayOf(t)
         let inFocus: [(ScheduleWindow, Interval)] = config.focusWindows.compactMap { f in containing(f.window, t).map { (f, $0) } }
         if inFocus.isEmpty && !unlockStatus(day, state).unlocked { return 0 }
-        let have = (state.credit[rewardId] ?? 0) + eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
+        let bought = state.credit[rewardId] ?? 0
+        let have = bought + eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
         var room = reward.cost.millis(for: state.points)
-        if let bed = nextBlackoutStart(after: t) { room = min(room, bed - t - have) }
+        // Daily minutes don't count here: unused bought time is refunded at sleep anyway.
+        if let bed = nextBlackoutStart(after: t) { room = min(room, bed - t - bought) }
         if let cap = inFocus.map({ f, occ in
             Millis(f.capMinutes) * minuteMillis - (state.focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
         }).min() { room = min(room, cap - have) }

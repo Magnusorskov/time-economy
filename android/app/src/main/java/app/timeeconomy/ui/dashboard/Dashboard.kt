@@ -343,7 +343,7 @@ fun DashboardScreenContent(
             }
             full { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
-                full { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
+                full { Notice(Icons.Default.Bedtime, "Sleep until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
             items(data.focus, span = { GridItemSpan(maxLineSpan) }) { f ->
                 Notice(
@@ -439,7 +439,7 @@ fun DashboardScreenContent(
 
 private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data): String = when {
     // Why time that is there can't be used right now comes first.
-    data.blackoutEndsAt != null -> "Bedtime until ${data.blackoutEndsAt.format(TIME)}"
+    data.blackoutEndsAt != null -> "Sleep until ${data.blackoutEndsAt.format(TIME)}"
     !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
     !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
     // The badge shows the minutes; keep this short so it fits the tile.
@@ -552,7 +552,7 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
         }
         val sub = buildList {
             if (data.weeklyReset) add("Expire Monday 00:00")
-            if (data.blackoutEndsAt != null) add("bedtime until ${data.blackoutEndsAt.format(TIME)}")
+            if (data.blackoutEndsAt != null) add("sleep until ${data.blackoutEndsAt.format(TIME)}")
         }.joinToString(" · ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         data.active?.let { ActiveCard(it, onStop) }

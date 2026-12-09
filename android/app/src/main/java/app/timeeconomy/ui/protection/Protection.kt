@@ -241,7 +241,12 @@ fun ProtectionScreenContent(
                 SectionTitle("Setup")
                 val locked = data.strict && !data.unlocked
                 AppCard(ScreenPadding) {
-                    Step("Blocker", "Accessibility", data.device.accessibilityOn, enabled = !locked) {
+                    Step(
+                        "Blocker",
+                        if (data.device.blockerStuck) "Not running: switch it off and on again" else "Accessibility",
+                        data.device.accessibilityOn,
+                        enabled = !locked || data.device.blockerStuck,
+                    ) {
                         onEvent(ProtectionEvent.FormChanged(state.form.copy(blockerHelp = true)))
                     }
                     RowDivider()
