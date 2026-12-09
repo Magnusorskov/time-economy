@@ -1,5 +1,6 @@
 package app.timeeconomy.ui.dashboard
 
+import app.timeeconomy.ui.common.Coin
 import app.timeeconomy.ui.common.CoinText
 import app.timeeconomy.ui.common.tintFor
 import app.timeeconomy.ui.common.iconFor
