@@ -112,6 +112,13 @@ data class Config(
     fun reward(id: String) = rewards.firstOrNull { it.id == id }
 }
 
+/**
+ * The "Browsing" reward: one session unlocks every blocked website at once (in phone browsers and
+ * on the Mac), so the browser stays usable for normal things. Apps keep their own rewards.
+ * Seeded on every device with this fixed id (UUID.nameUUIDFromBytes("time-economy-seed:browsing")).
+ */
+const val BROWSING_REWARD_ID = "24fa40fe-8ce0-3257-834d-f2fdd82de21c"
+
 enum class SessionKind { ACTIVITY, REWARD }
 
 /**

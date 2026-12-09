@@ -7,6 +7,7 @@ import app.timeeconomy.R
 import app.timeeconomy.core.Block
 import app.timeeconomy.core.Enforcer
 import app.timeeconomy.core.Foreground
+import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.Gate
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.EconomyRepository
@@ -122,7 +123,8 @@ class BlockerService : AccessibilityService() {
             }
             is Block.LockedReward -> {
                 lockedRewardId = block.reward.id
-                val name = block.reward.name
+                // Blocked websites are all unlocked by one Browsing session.
+                val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
                         LockOverlayState.Kind.BEDTIME, "Bedtime", "$name is locked until ${time(gate.endsAt, live)}. Sleep well.",
@@ -147,9 +149,10 @@ class BlockerService : AccessibilityService() {
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
-                        "Start a session to use $name. You have ${formatMinutes(gate.spendableMillis)} available.",
+                        (if (block.reward.id == BROWSING_REWARD_ID) "Start Browsing to unlock all blocked websites." else "Start a session to use $name.") +
+                            " You have ${formatMinutes(gate.spendableMillis)} available.",
                         earnLabel = earnLabel,
-                        spendLabel = "Start $name (${formatMinutes(gate.spendableMillis)})",
+                        spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
                     )
                     Gate.Open -> return
                 }

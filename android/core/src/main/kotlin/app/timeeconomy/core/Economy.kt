@@ -196,6 +196,11 @@ class Economy(val config: Config, val zone: ZoneId) {
     fun gate(rewardId: String, snapshot: Snapshot): Gate {
         val reward = config.reward(rewardId)
         if (reward != null && !reward.hardBlock) return Gate.Open
+        return sessionGate(rewardId, snapshot)
+    }
+
+    /** Like [gate], but only asks whether a session for [rewardId] is running (ignores hardBlock). */
+    fun sessionGate(rewardId: String, snapshot: Snapshot): Gate {
         val active = snapshot.active
         if (active != null && active.session.kind == SessionKind.REWARD &&
             active.session.targetId == rewardId && !active.expired(snapshot.now)

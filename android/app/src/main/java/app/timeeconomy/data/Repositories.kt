@@ -1,6 +1,7 @@
 package app.timeeconomy.data
 
 import app.timeeconomy.core.Activity
+import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.BlackoutWindow
 import app.timeeconomy.core.Config
 import app.timeeconomy.core.DailyGrant
@@ -131,6 +132,10 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao) {
      * minutes; points expire each Monday), plus a Work activity to log work with.
      */
     private suspend fun seedRulesIfMissing() {
+        // Browsing: one session unlocks every blocked website, on the phone and the Mac.
+        if (dao.rewardDirty(BROWSING_REWARD_ID) == null) {
+            save(Reward(BROWSING_REWARD_ID, "Browsing", hardBlock = false, cost = PointRate(3000)))
+        }
         if (dao.rulesNow() != null) return
         save(Rules(workMinutesPerDay = 450, workMinutesPerWeek = 2220, productiveMinutesPerDay = 30, weeklyReset = true))
         save(Activity(seedId("work"), "Work", PointRate(0), work = true))

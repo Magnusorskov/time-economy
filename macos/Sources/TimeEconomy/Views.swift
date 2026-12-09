@@ -55,7 +55,8 @@ struct MenuContent: View {
             }
 
             Text("Spend").font(.headline)
-            ForEach(model.config.rewards.filter { !$0.archived }) { r in
+            // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
+            ForEach(model.config.rewards.filter { !$0.archived && $0.domains.isEmpty }) { r in
                 let grant = economy.eligibleGrants(r.id).reduce(Millis(0)) { $0 + economy.grantRemaining($1.id, snap) }
                 let spendable = economy.spendable(r.id, snap)
                 HStack {
