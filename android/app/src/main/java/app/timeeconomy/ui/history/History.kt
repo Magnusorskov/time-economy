@@ -115,6 +115,9 @@ class HistoryViewModel @Inject constructor(
             val e = live.economy
             val zone = e.zone
             val days = live.snapshot.settlements
+                // A purchase that got 0 minutes (its points were taken away, e.g. by deleting the
+                // session that earned them) never happened as far as the user is concerned.
+                .filterNot { it.session.kind == SessionKind.PURCHASE && it.purchasedMillis == 0L }
                 .groupBy { it.day }
                 .toSortedMap(reverseOrder())
                 .map { (day, list) ->
@@ -188,8 +191,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(day.date.format(DAY), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            Pill("+${formatPoints(day.earnedPoints)}", colors.earn)
-                            Pill("-${formatPoints(day.spentPoints)}", colors.spend)
+                            if (day.earnedPoints > 0) Pill("+${formatPoints(day.earnedPoints)}", colors.earn)
+                            if (day.spentPoints > 0) Pill("-${formatPoints(day.spentPoints)}", colors.spend)
                         }
                     }
                     item(key = day.date.toString() + "-list") {
@@ -215,8 +218,9 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 ) {
                                     // Using bought time costs no points, so show the time used instead.
                                     val amount = when {
+                                        entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
+                                        entry.amountPoints == 0L -> "0"
                                         isActivity -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
-                                        entry.amountPoints == 0L && !isPurchase -> formatMinutes(entry.durationMillis)
                                         else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                     }
                                     Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)

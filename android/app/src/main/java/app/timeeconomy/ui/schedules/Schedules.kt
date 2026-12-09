@@ -202,33 +202,37 @@ fun SchedulesScreenContent(
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
-                item { SectionTitle("Bedtime blackouts") }
-                item {
-                    AppCard(ScreenPadding) {
-                        data.blackouts.forEachIndexed { i, w ->
-                            if (i > 0) RowDivider()
-                            CardRow(
-                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
-                                subtitle = "Starts ${describeDays(w.days)}",
-                                icon = Icons.Default.Bedtime,
-                                tint = colors.night,
-                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
-                            )
+                if (data.blackouts.isNotEmpty()) {
+                    item { SectionTitle("Bedtime blackouts") }
+                    item {
+                        AppCard(ScreenPadding) {
+                            data.blackouts.forEachIndexed { i, w ->
+                                if (i > 0) RowDivider()
+                                CardRow(
+                                    title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                    subtitle = "Starts ${describeDays(w.days)}",
+                                    icon = Icons.Default.Bedtime,
+                                    tint = colors.night,
+                                    onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                                )
+                            }
                         }
                     }
                 }
-                item { SectionTitle("Work breaks") }
-                item {
-                    AppCard(ScreenPadding) {
-                        data.focus.forEachIndexed { i, w ->
-                            if (i > 0) RowDivider()
-                            CardRow(
-                                title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
-                                subtitle = describeDays(w.days).replaceFirstChar { it.uppercase() },
-                                icon = Icons.Default.WorkOutline,
-                                tint = colors.night,
-                                onClick = { onEvent(SchedulesEvent.Edit(w)) },
-                            ) { Pill("max ${w.capMinutes} min", colors.night) }
+                if (data.focus.isNotEmpty()) {
+                    item { SectionTitle("Work breaks") }
+                    item {
+                        AppCard(ScreenPadding) {
+                            data.focus.forEachIndexed { i, w ->
+                                if (i > 0) RowDivider()
+                                CardRow(
+                                    title = "${formatMinute(w.startMinute)}–${formatMinute(w.endMinute)}",
+                                    subtitle = describeDays(w.days).replaceFirstChar { it.uppercase() },
+                                    icon = Icons.Default.WorkOutline,
+                                    tint = colors.night,
+                                    onClick = { onEvent(SchedulesEvent.Edit(w)) },
+                                ) { Pill("max ${w.capMinutes} min", colors.night) }
+                            }
                         }
                     }
                 }

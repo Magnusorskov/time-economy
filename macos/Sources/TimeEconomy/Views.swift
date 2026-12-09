@@ -236,7 +236,7 @@ struct HistoryView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let days = Dictionary(grouping: model.snapshot.settlements, by: \.day).sorted { $0.key > $1.key }
+        let days = Dictionary(grouping: model.snapshot.settlements.filter { !($0.session.kind == .PURCHASE && $0.purchasedMillis == 0) }, by: \.day).sorted { $0.key > $1.key }
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
