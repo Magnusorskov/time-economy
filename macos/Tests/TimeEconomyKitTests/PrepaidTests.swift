@@ -52,6 +52,27 @@ final class PrepaidTests: XCTestCase {
         XCTAssertEqual(after.settlements.last?.purchasedMillis, -10 * MIN)
     }
 
+    func testStartedBreakOpensRewardsOnlyWhileItLasts() {
+        var c = config
+        c.rules = Rules(productiveMinutesPerDay: 120, prepaid: true, breakMinutes: 30)
+        let e = Economy(config: c, timeZone: cph)
+        let brk = Session(id: "br", kind: .BREAK, targetId: "break", start: at("2026-12-07T12:00"), end: at("2026-12-07T12:30"))
+        let base = [earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), brk]
+        // Locked before the break: nothing can be bought.
+        XCTAssertEqual(e.buyable(youtube.id, e.snapshot(base, now: at("2026-12-07T11:59"))), 0)
+        // During the break: buying is capped by what's left of the break.
+        let during = e.snapshot(base, now: at("2026-12-07T12:10"))
+        XCTAssertEqual(e.buyable(youtube.id, during), 20 * MIN)
+        XCTAssertTrue(during.breakTakenToday)
+        // Using bought time stops when the break ends.
+        let used = e.snapshot(base + [buy("b", youtube, "2026-12-07T12:10", 15), use("u", youtube, "2026-12-07T12:20", "2026-12-07T12:40")],
+                              now: at("2026-12-07T13:00"))
+        let u = used.settlements.first { $0.session.id == "u" }
+        XCTAssertEqual(u?.effectiveEnd, at("2026-12-07T12:30"))
+        XCTAssertEqual(u?.stopReason, .LOCKED)
+        XCTAssertNil(used.onBreak)
+    }
+
     func testBuyingCostsPointsUpfront() {
         let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 15)],
                               now: at("2026-12-07T10:05"))
