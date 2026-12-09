@@ -10,6 +10,7 @@ struct TimeEconomyApp: App {
             MenuContent()
                 .environmentObject(model)
                 .environmentObject(model.sync)
+                .themed()
         } label: {
             MenuBarLabel(snapshot: model.snapshot)
         }
@@ -20,6 +21,7 @@ struct TimeEconomyApp: App {
                 .environmentObject(model)
                 .environmentObject(model.sync)
                 .frame(minWidth: 480, minHeight: 420)
+                .themed()
         }
     }
 }

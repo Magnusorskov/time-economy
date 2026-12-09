@@ -1,116 +1,193 @@
 import SwiftUI
 import TimeEconomyKit
 
-/// The popover under the menu bar item: balance, running session, quick start.
+/// The popover under the menu bar item, in the "Soft hero" layout: points and the running
+/// session on a tinted header, unlock rings, then earn and spend rows.
 struct MenuContent: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var sync: SyncEngine
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let snap = model.snapshot
         let economy = model.economy
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Points").font(.caption).foregroundStyle(.secondary)
-                Text(formatPoints(snap.points)).font(.system(size: 30, weight: .semibold, design: .rounded))
-                if model.config.rules.weeklyReset {
-                    Text("Expire Monday 00:00").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            if snap.focus.isEmpty, let text = unlockText(snap.unlock) {
-                Label(text, systemImage: "lock").font(.callout)
-            }
-            if let blackout = snap.blackout {
-                Label("Bedtime: rewards are locked until \(formatTime(blackout.end))", systemImage: "moon.zzz")
-                    .font(.callout)
-            }
-            ForEach(snap.focus, id: \.focus.id) { f in
-                Label("Focus window until \(formatTime(f.occurrence.end)): \(formatMinutes(f.remainingMillis)) of rewards left",
-                      systemImage: "briefcase").font(.callout)
-            }
-            if let msg = model.message {
+        VStack(alignment: .leading, spacing: 0) {
+            // Hero
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(msg).font(.callout)
+                    Text("TODAY").font(.caption2.weight(.semibold)).kerning(0.8).foregroundStyle(theme.earn)
                     Spacer()
-                    Button("OK") { model.message = nil }
+                    if sync.running { ProgressView().controlSize(.mini) }
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(formatPoints(snap.points).replacingOccurrences(of: " pts", with: ""))
+                        .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(theme.earn)
+                    Text("points").font(.headline).foregroundStyle(theme.earn)
+                }
+                Text([model.config.rules.weeklyReset ? "Expire Monday 00:00" : nil,
+                      snap.blackout.map { "bedtime until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let active = snap.active { ActiveRow(active: active, now: snap.now).padding(.top, 8) }
             }
-            if let active = snap.active { ActiveRow(active: active, now: snap.now) }
+            .padding(14)
+            .background(UnevenRoundedRectangle(bottomLeadingRadius: 16, bottomTrailingRadius: 16).fill(theme.earn.opacity(0.12)))
 
-            Divider()
-            Text("Earn").font(.headline)
-            ForEach(model.config.activities.filter { !$0.archived }) { a in
+            VStack(alignment: .leading, spacing: 10) {
+                UnlockRings(unlock: snap.unlock)
+                ForEach(snap.focus, id: \.focus.id) { f in
+                    Label("Work break until \(formatTime(f.occurrence.end)): \(formatMinutes(f.remainingMillis)) left",
+                          systemImage: "briefcase").font(.caption).foregroundStyle(theme.night)
+                }
+                if let msg = model.message {
+                    HStack {
+                        Text(msg).font(.callout)
+                        Spacer()
+                        Button("OK") { model.message = nil }
+                    }
+                }
+
+                SectionLabel("Earn")
+                ForEach(model.config.activities.filter { !$0.archived }) { a in
+                    Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
+                        subtitle: a.work ? "Work" : "Productive", rate: a.earn.milliPerMinute, earning: true,
+                        enabled: true) { model.startActivity(a.id) }
+                }
+                if model.config.activities.isEmpty {
+                    Text("Sign in to sync your activities and rewards from your phone.").font(.callout).foregroundStyle(.secondary)
+                }
+
+                SectionLabel("Spend")
+                // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
+                ForEach(model.config.rewards.filter { !$0.archived && $0.domains.isEmpty }) { r in
+                    let grant = economy.eligibleGrants(r.id).reduce(Millis(0)) { $0 + economy.grantRemaining($1.id, snap) }
+                    let spendable = economy.spendable(r.id, snap)
+                    Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name,
+                        subtitle: grant > 0 ? "\(formatMinutes(grant)) free today" : spendable > 0 ? "Up to \(formatMinutes(spendable))" : "Locked",
+                        rate: r.cost.milliPerMinute, earning: false, enabled: spendable > 0) { model.startReward(r.id) }
+                }
+
+                Divider().padding(.top, 2)
                 HStack {
-                    VStack(alignment: .leading) {
-                        Text(a.name)
-                        Text("\(formatRate(a.earn)) pt/min\(a.work ? " · work" : "")").font(.caption).foregroundStyle(.secondary)
+                    Button("Open Time Economy") {
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
                     }
                     Spacer()
-                    Button { model.startActivity(a.id) } label: { Image(systemName: "play.fill") }
+                    Button("Quit") { NSApp.terminate(nil) }
                 }
             }
-            if model.config.activities.isEmpty {
-                Text("Sign in to sync your activities and rewards from your phone.").font(.callout).foregroundStyle(.secondary)
-            }
+            .padding(14)
+        }
+        .frame(width: 320)
+    }
+}
 
-            Text("Spend").font(.headline)
-            // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
-            ForEach(model.config.rewards.filter { !$0.archived && $0.domains.isEmpty }) { r in
-                let grant = economy.eligibleGrants(r.id).reduce(Millis(0)) { $0 + economy.grantRemaining($1.id, snap) }
-                let spendable = economy.spendable(r.id, snap)
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(r.name)
-                        Text(["\(formatRate(r.cost)) pt/min", grant > 0 ? "\(formatMinutes(grant)) free today" : nil, "\(formatMinutes(spendable)) available"]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { model.startReward(r.id) } label: { Image(systemName: "play.fill") }
-                        .disabled(spendable <= 0)
-                }
-            }
+private struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased()).font(.caption2.weight(.semibold)).kerning(0.8).foregroundStyle(.secondary).padding(.top, 4)
+    }
+}
 
-            Divider()
-            HStack {
-                Button("Open Time Economy") {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
+/// One activity or reward: badge, name, detail, rate and a play button.
+private struct Row: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    let rate: Int
+    let earning: Bool
+    let enabled: Bool
+    let start: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconBadge(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.callout.weight(.medium))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            RateChip(rate: rate, earning: earning)
+            Button(action: start) {
+                Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(.white)
+                    .frame(width: 24, height: 24).background(Circle().fill(enabled ? tint : Color.secondary.opacity(0.4)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel("Start \(title)")
+        }
+        .opacity(enabled ? 1 : 0.55)
+    }
+}
+
+private struct UnlockRings: View {
+    let unlock: UnlockStatus
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let showWork = unlock.workDay && unlock.workNeededMillis > 0
+        let showProductive = unlock.productiveNeededMillis > 0
+        if showWork || showProductive {
+            HStack(spacing: 12) {
+                if showWork {
+                    item("Work",
+                         unlock.weekMet ? "Week done" : unlock.workMet ? "Done" : "\(formatMinutes(unlock.workLeftMillis)) left",
+                         unlock.workMet ? 1 : Double(unlock.workMillis) / Double(unlock.workNeededMillis))
                 }
-                Spacer()
-                if sync.running { ProgressView().controlSize(.small) }
-                Button("Quit") { NSApp.terminate(nil) }
+                if showProductive {
+                    item("Productive",
+                         unlock.productiveMet ? "Done" : "\(formatMinutes(unlock.productiveLeftMillis)) left",
+                         Double(unlock.productiveMillis) / Double(unlock.productiveNeededMillis))
+                }
             }
         }
-        .padding(14)
-        .frame(width: 320)
+    }
+
+    private func item(_ label: String, _ detail: String, _ fraction: Double) -> some View {
+        HStack(spacing: 8) {
+            Ring(fraction: fraction, tint: theme.earn)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.callout.weight(.medium))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct ActiveRow: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.theme) private var theme
     let active: ActiveStatus
     let now: Millis
 
     var body: some View {
         let isReward = active.session.kind == .REWARD
         let name = isReward ? model.config.reward(active.session.targetId)?.name : model.config.activity(active.session.targetId)?.name
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(isReward ? "Spending on" : "Earning with").font(.caption).foregroundStyle(.secondary)
-                Text(name ?? "Session").font(.title3.weight(.semibold))
+        let tint = isReward ? theme.spend : theme.earn
+        HStack(spacing: 10) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
+                    .font(.caption).foregroundStyle(.secondary)
                 if let stop = active.mustStopAt {
-                    Text("\(formatClock(stop - now)) left").monospacedDigit()
+                    Text("\(formatClock(stop - now)) left").font(.title3.weight(.semibold)).monospacedDigit()
                 } else {
-                    Text("\(formatClock(now - active.session.start)) · +\(formatPoints(active.soFar.earnedPoints))").monospacedDigit()
+                    Text(formatClock(now - active.session.start)).font(.title3.weight(.semibold)).monospacedDigit()
                 }
             }
             Spacer()
-            Button { model.stop() } label: { Image(systemName: "stop.fill") }.controlSize(.large)
+            Button { model.stop() } label: {
+                Label("Stop", systemImage: "stop.fill").font(.callout.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 5).background(Capsule().fill(tint))
+            }
+            .buttonStyle(.plain)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(isReward ? Color.orange.opacity(0.15) : Color.accentColor.opacity(0.15)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
     }
 }
 
@@ -121,6 +198,7 @@ struct MainWindow: View {
             SettingsView().tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
             BlockingView().tabItem { Label("Website blocking", systemImage: "hand.raised") }
             AccountView().tabItem { Label("Sync account", systemImage: "icloud") }
+            AppearanceView().tabItem { Label("Appearance", systemImage: "paintpalette") }
         }
         .padding()
     }
