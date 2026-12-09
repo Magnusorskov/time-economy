@@ -259,9 +259,15 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                     FilterChip(form.type == WindowType.BLACKOUT, { change(form.copy(type = WindowType.BLACKOUT)) }, { Text("Sleep") })
                     FilterChip(form.type == WindowType.FOCUS, { change(form.copy(type = WindowType.FOCUS)) }, { Text("Work break") })
                 }
+                val sleep = form.type == WindowType.BLACKOUT
+                Text(
+                    if (sleep) "Rewards are blocked from bedtime until you wake up."
+                    else "A break in your workday (like lunch) when you may use rewards before the day is unlocked.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(form.start, { change(form.copy(start = it)) }, Modifier.weight(1f), label = { Text("Start") }, singleLine = true)
-                    OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text("End") }, singleLine = true)
+                    OutlinedTextField(form.start, { change(form.copy(start = it)) }, Modifier.weight(1f), label = { Text(if (sleep) "Bedtime" else "Break starts") }, singleLine = true)
+                    OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text(if (sleep) "Wake up" else "Break ends") }, singleLine = true)
                 }
                 state.timeError?.let { Text(it) }
                 val s = parseMinute(form.start)
