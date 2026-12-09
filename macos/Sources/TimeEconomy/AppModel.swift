@@ -114,12 +114,62 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "meteredSessionId") }
     }
 
-    private func meter(_ now: Millis) {
+    /// Every 2 seconds: what's in front, for usage stats, block stats and metering.
+    private func watchFront(_ now: Millis) {
         guard now - lastMeterAt >= 2_000 else { return }
         lastMeterAt = now
+        let front = SiteMeter.current()
+        trackUsage(front, now)
+        logBlocked(front)
+        meter(front, now)
+    }
+
+    /// App (and website) in front since when, for APP_USAGE events.
+    private var usage: (app: String, host: String?, since: Millis)?
+
+    private func trackUsage(_ front: SiteMeter.Front, _ now: Millis) {
+        let app: String?, host: String?
+        switch front {
+        case .other(let id): app = id; host = nil
+        case .browser(let id, let url): app = id; host = url.flatMap(DomainMatcher.host(of:))
+        }
+        if let u = usage, u.app == app, u.host == host { return }
+        if let u = usage, now - u.since >= 3_000 {
+            var detail = ["seconds": String((now - u.since) / 1000)]
+            if let h = u.host { detail["host"] = h }
+            store.log(AppEvent(type: AppEvent.Kind.appUsage, subject: u.app, detail: detail, at: u.since))
+        }
+        usage = app.map { ($0, host, now) }
+    }
+
+    /// The blocked host last logged, so a site that stays blocked is only recorded once.
+    private var loggedBlockedHost: String?
+
+    private func logBlocked(_ front: SiteMeter.Front) {
+        guard case .browser(let id, let url?) = front, let host = DomainMatcher.host(of: url),
+              blockedDomains.contains(where: { DomainMatcher.matches(host: host, domain: $0) }) else {
+            loggedBlockedHost = nil
+            return
+        }
+        guard host != loggedBlockedHost else { return }
+        loggedBlockedHost = host
+        let reason: String
+        switch economy.gate(browsingRewardId, snapshot) {
+        case .blackout: reason = "BEDTIME"
+        case .focusCapReached: reason = "FOCUS_CAP"
+        case .locked: reason = "LOCKED"
+        case .zeroBalance: reason = "ZERO_BALANCE"
+        case .needsPurchase: reason = "BUY"
+        case .noSession: reason = "NO_SESSION"
+        case .open: reason = "OPEN"
+        }
+        store.log(AppEvent(type: AppEvent.Kind.blocked, subject: host, detail: ["kind": reason, "app": id]))
+    }
+
+    private func meter(_ front: SiteMeter.Front, _ now: Millis) {
         guard config.reward(browsingRewardId).map({ !$0.archived }) == true else { return }
         let siteInFront: Bool?
-        switch SiteMeter.current() {
+        switch front {
         case .other: siteInFront = false
         case .browser(_, nil): siteInFront = nil // can't tell: keep things as they are
         case .browser(_, let url?): siteInFront = SiteMeter.isBlocked(url, WebBlocker.allDomains(economy))
@@ -154,6 +204,7 @@ final class AppModel: ObservableObject {
         }
         lastBlocklist = nil
         applyWebBlocking()
+        if WebBlocker.helperInstalled { store.log(AppEvent(type: AppEvent.Kind.protection, detail: ["action": "HELPER_INSTALLED"])) }
     }
 
     // ---- loop --------------------------------------------------------------------------------
@@ -162,7 +213,7 @@ final class AppModel: ObservableObject {
         let now = Millis.now()
         snapshot = store.snapshot(now: now)
         enforce(now)
-        meter(now)
+        watchFront(now)
         applyWebBlocking()
         if now - lastSyncAt > 30_000 {
             lastSyncAt = now

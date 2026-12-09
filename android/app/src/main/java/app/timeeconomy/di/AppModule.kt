@@ -25,11 +25,12 @@ object AppModule {
     @Singleton
     fun database(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "time-economy.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
             .build()
 
     @Provides fun configDao(db: AppDatabase): ConfigDao = db.configDao()
     @Provides fun sessionDao(db: AppDatabase): SessionDao = db.sessionDao()
+    @Provides fun eventDao(db: AppDatabase): app.timeeconomy.data.EventDao = db.eventDao()
 
     /** Lives as long as the process; used for app-wide state such as the live economy. */
     @Provides

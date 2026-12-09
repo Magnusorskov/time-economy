@@ -6,8 +6,8 @@ import TimeEconomyKit
 /// Firefox and other browsers can't be read; for them the meter keeps its current state.
 enum SiteMeter {
     enum Front: Equatable {
-        /// Not a browser.
-        case other
+        /// Not a browser (bundle id, if any).
+        case other(bundleId: String?)
         /// A browser; `url` is nil when it can't be read.
         case browser(bundleId: String, url: String?)
     }
@@ -27,7 +27,7 @@ enum SiteMeter {
     private static let unreadable: Set<String> = ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.torproject.torbrowser"]
 
     static func current() -> Front {
-        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { return .other }
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { return .other(bundleId: nil) }
         if let name = chromeFamily[id] {
             return .browser(bundleId: id, url: run("tell application \"\(name)\" to get URL of active tab of front window"))
         }
@@ -35,7 +35,7 @@ enum SiteMeter {
             return .browser(bundleId: id, url: run("tell application \"\(name)\" to get URL of front document"))
         }
         if unreadable.contains(id) { return .browser(bundleId: id, url: nil) }
-        return .other
+        return .other(bundleId: id)
     }
 
     /// Reloads the active tab of the frontmost browser, so a page opened while unblocked goes away.

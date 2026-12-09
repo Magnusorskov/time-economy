@@ -17,8 +17,33 @@ public struct StoredData: Codable, Sendable {
     public var deletedWindows: [ScheduleWindow]?
     /// Rules changed here and not yet pushed.
     public var rulesDirty: Bool?
+    /// Events for stats, kept until pushed (optional so older data files still load).
+    public var pendingEvents: [AppEvent]?
 
     public init() {}
+}
+
+/// Something that happened, for stats (same `events` table and types as the phone's EventLog).
+public struct AppEvent: Codable, Hashable, Sendable {
+    public var id: String
+    public var at: Millis
+    public var type: String
+    public var subject: String?
+    public var detail: [String: String]
+
+    public init(type: String, subject: String? = nil, detail: [String: String] = [:], at: Millis = .now()) {
+        self.id = UUID().uuidString.lowercased(); self.at = at; self.type = type; self.subject = subject; self.detail = detail
+    }
+
+    public enum Kind {
+        /// A blocked site was in front while locked. subject: host.
+        public static let blocked = "BLOCKED"
+        /// Time with an app in front. subject: bundle id; detail: seconds, host (browsers).
+        public static let appUsage = "APP_USAGE"
+        public static let rulesChanged = "RULES_CHANGED"
+        /// Website blocking helper installed.
+        public static let protection = "PROTECTION"
+    }
 }
 
 /// Local state for the Mac app: config, sessions and the sync outbox, persisted to disk.
@@ -138,6 +163,23 @@ public final class Store: ObservableObject {
 
     public func save(rules: Rules) {
         update { $0.config.rules = rules; $0.rulesDirty = true }
+        log(AppEvent(type: AppEvent.Kind.rulesChanged, detail: [
+            "workMinutes": (1...7).map { String(rules.workMinutes[$0] ?? 0) }.joined(separator: ","),
+            "workMinutesB": (1...7).map { String(rules.workMinutesB[$0] ?? 0) }.joined(separator: ","),
+            "weekAMonday": rules.weekAMonday?.description ?? "",
+            "productiveMinutesPerDay": String(rules.productiveMinutesPerDay),
+            "weeklyReset": String(rules.weeklyReset),
+        ]))
+    }
+
+    /// Queues an event for the next sync (the oldest are dropped past 20,000 unsynced).
+    public func log(_ event: AppEvent) {
+        update { d in
+            var list = d.pendingEvents ?? []
+            list.append(event)
+            if list.count > 20_000 { list.removeFirst(list.count - 20_000) }
+            d.pendingEvents = list
+        }
     }
 
     public func deleteGrant(_ id: String) {

@@ -12,6 +12,7 @@ import app.timeeconomy.core.Gate
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
+import app.timeeconomy.data.EventLog
 import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatMinutes
 import app.timeeconomy.formatRate
@@ -43,6 +44,27 @@ class BlockerService : AccessibilityService() {
     @Inject lateinit var protectionRepository: ProtectionRepository
     @Inject lateinit var sessionController: SessionController
     @Inject lateinit var appearanceRepository: AppearanceRepository
+    @Inject lateinit var eventLog: EventLog
+
+    /** What's in front since when, for app usage stats: package, website host, start. */
+    private var usage: Triple<String, String?, Long>? = null
+    /** The last block logged, so a lock that stays up is only recorded once. */
+    private var loggedBlock: String? = null
+
+    /** Records the time the previous app (or site) was in front, then starts timing [fg]. */
+    private fun trackUsage(fg: Foreground?) {
+        val host = fg?.url?.let(RewardMatcher::hostOf)
+        val current = usage
+        if (current != null && fg != null && current.first == fg.packageName && (fg.url == null || current.second == host)) return
+        val now = System.currentTimeMillis()
+        if (current != null) {
+            val seconds = (now - current.third) / 1000
+            if (seconds >= 3) {
+                eventLog.log(EventLog.Type.APP_USAGE, current.first, mapOf("seconds" to seconds, "host" to current.second), current.third)
+            }
+        }
+        usage = fg?.let { Triple(it.packageName, host, now) }
+    }
 
     private val scope = MainScope()
     private lateinit var overlay: OverlayController
@@ -69,6 +91,7 @@ class BlockerService : AccessibilityService() {
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             foreground = null
+            trackUsage(null)
             val active = economyRepository.live.value?.snapshot?.active ?: return
             if (active.session.kind == SessionKind.REWARD) scope.launch { sessionController.stopReward(active.session.targetId) }
         }
@@ -89,6 +112,7 @@ class BlockerService : AccessibilityService() {
             }
             else -> return
         }
+        trackUsage(foreground)
         evaluate()
     }
 
@@ -120,6 +144,7 @@ class BlockerService : AccessibilityService() {
         if (meter(live, fg)) return
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
         if (block == null) {
+            loggedBlock = null
             if (overlay.isShowing) overlay.hide()
             return
         }
@@ -185,10 +210,25 @@ class BlockerService : AccessibilityService() {
                 }
             }
         }
+        val front = fg ?: return
+        val host = front.url?.let(RewardMatcher::hostOf)
+        val key = "${front.packageName}|$host|${state.kind}"
+        if (key != loggedBlock) {
+            loggedBlock = key
+            if (block is Block.LockedReward) {
+                eventLog.log(EventLog.Type.BLOCKED, block.reward.id, mapOf("kind" to state.kind.name, "package" to front.packageName, "host" to host))
+            } else {
+                eventLog.log(EventLog.Type.TAMPER_BLOCKED, front.packageName, mapOf("screen" to windowClass))
+            }
+        }
         overlay.show(state)
     }
 
     private fun onOverlayAction(action: LockOverlayAction) {
+        eventLog.log(
+            EventLog.Type.LOCK_ACTION, lockedRewardId,
+            mapOf("action" to action.javaClass.simpleName, "minutes" to (action as? LockOverlayAction.Buy)?.minutes),
+        )
         when (action) {
             LockOverlayAction.StartEarning -> {
                 val id = earnActivityId ?: return
