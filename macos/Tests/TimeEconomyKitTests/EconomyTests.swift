@@ -3,14 +3,14 @@ import XCTest
 
 // Mirrors android/core/src/test/.../EconomyTest.kt so both platforms are held to the same rules.
 
-private let zone = TimeZone(identifier: "Europe/Copenhagen")!
+private let cph = TimeZone(identifier: "Europe/Copenhagen")!
 private let MIN: Millis = 60_000
 
 /// "2026-12-07T10:00" (a Monday) in Copenhagen time.
 private func at(_ s: String) -> Millis {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = zone
+    f.timeZone = cph
     f.dateFormat = "yyyy-MM-dd'T'HH:mm"
     return Millis((f.date(from: s)!.timeIntervalSince1970 * 1000).rounded())
 }
@@ -38,7 +38,7 @@ final class EconomyTests: XCTestCase {
     let base = Config(activities: [coding, study], rewards: [youtube, reddit, reading, docs])
 
     func testEarnsAtEachRate() {
-        let e = Economy(config: base, timeZone: zone)
+        let e = Economy(config: base, timeZone: cph)
         let snap = e.snapshot([
             act("a", coding, "2026-12-07T09:00", "2026-12-07T10:30"),
             act("b", study, "2026-12-07T11:00", "2026-12-07T11:20"),
@@ -47,7 +47,7 @@ final class EconomyTests: XCTestCase {
     }
 
     func testRewardStopsAtZero() {
-        let e = Economy(config: base, timeZone: zone)
+        let e = Economy(config: base, timeZone: cph)
         let snap = e.snapshot([
             act("a", coding, "2026-12-07T09:00", "2026-12-07T09:30"),
             rew("r", youtube, "2026-12-07T10:00", "2026-12-07T10:30"),
@@ -63,7 +63,7 @@ final class EconomyTests: XCTestCase {
             DailyGrant(id: "shared", name: "Shared", minutesPerDay: 20, rewardIds: [reading.id, docs.id]),
             DailyGrant(id: "readOnly", name: "Reading", minutesPerDay: 10, rewardIds: [reading.id]),
         ]
-        let e = Economy(config: config, timeZone: zone)
+        let e = Economy(config: config, timeZone: cph)
         let snap = e.snapshot([
             act("a", coding, "2026-12-07T08:00", "2026-12-07T09:00"),
             rew("r", reading, "2026-12-07T10:00", "2026-12-07T10:40"),
@@ -76,7 +76,7 @@ final class EconomyTests: XCTestCase {
     func testMidnightCountsTowardStartDay() {
         var config = base
         config.grants = [DailyGrant(id: "g", name: "Docs", minutesPerDay: 60, rewardIds: [docs.id])]
-        let e = Economy(config: config, timeZone: zone)
+        let e = Economy(config: config, timeZone: cph)
         let snap = e.snapshot([rew("r", docs, "2026-12-07T23:30", "2026-12-08T00:20")], now: at("2026-12-08T09:00"))
         XCTAssertEqual(snap.settlements.first?.day, Day(year: 2026, month: 12, day: 7))
         XCTAssertEqual(snap.settlements.first?.grantSpend, ["g": 50 * MIN])
@@ -86,7 +86,7 @@ final class EconomyTests: XCTestCase {
     func testOvernightBlackoutStopsReward() {
         var config = base
         config.windows = [window("sleep", .BLACKOUT, 22 * 60 + 30, 6 * 60 + 30)]
-        let e = Economy(config: config, timeZone: zone)
+        let e = Economy(config: config, timeZone: cph)
         let sessions = [
             act("a", coding, "2026-12-07T18:00", "2026-12-07T21:00"),
             rew("r", youtube, "2026-12-07T22:00", nil),
@@ -105,7 +105,7 @@ final class EconomyTests: XCTestCase {
         var config = base
         config.grants = [DailyGrant(id: "g", name: "Docs", minutesPerDay: 30, rewardIds: [docs.id])]
         config.windows = [window("work", .FOCUS, 8 * 60, 16 * 60, cap: 30)]
-        let e = Economy(config: config, timeZone: zone)
+        let e = Economy(config: config, timeZone: cph)
         let sessions = [
             act("a", coding, "2026-12-07T06:00", "2026-12-07T07:30"),
             rew("r1", docs, "2026-12-07T09:00", "2026-12-07T09:15"),
@@ -119,7 +119,7 @@ final class EconomyTests: XCTestCase {
     }
 
     func testDuplicatesCountOnceAndSingleActive() {
-        let e = Economy(config: base, timeZone: zone)
+        let e = Economy(config: base, timeZone: cph)
         let snap = e.snapshot([
             act("a", coding, "2026-12-07T09:00", nil),
             act("a", coding, "2026-12-07T09:00", "2026-12-07T09:30"),

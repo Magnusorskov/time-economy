@@ -223,11 +223,14 @@ public final class SyncEngine: ObservableObject {
     static func iso(_ m: Millis) -> String { isoFormatter.string(from: m.date) }
 
     /// Parses Postgres timestamps such as "2026-12-09T13:46:20.123456+00:00".
-    static func parse(_ s: String) -> Millis? {
+    /// Pure, so it is nonisolated: callable off the main actor (and from tests).
+    nonisolated static func parse(_ s: String) -> Millis? {
         // ISO8601DateFormatter only reliably handles millisecond fractions, so trim microseconds.
         let trimmed = s.replacingOccurrences(of: #"\.(\d{3})\d+"#, with: ".$1", options: .regularExpression)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let plain = ISO8601DateFormatter()
-        guard let date = isoFormatter.date(from: trimmed) ?? plain.date(from: trimmed) else { return nil }
+        guard let date = fractional.date(from: trimmed) ?? plain.date(from: trimmed) else { return nil }
         return Millis((date.timeIntervalSince1970 * 1000).rounded())
     }
 
