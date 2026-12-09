@@ -123,8 +123,9 @@ class ProtectionViewModel @Inject constructor(
     val state: StateFlow<ProtectionScreenState> = combine(repo.settings, repo.protection, form, message) { s, _, f, msg ->
         val now = clock.now()
         val unlock = s.unlock
+        val unlockedUntil = unlock.unlockedUntil
         val unlockedFor = when {
-            unlock.unlockedUntil != null && now.isBefore(unlock.unlockedUntil) -> millis(now, unlock.unlockedUntil)
+            unlockedUntil != null && now.isBefore(unlockedUntil) -> millis(now, unlockedUntil)
             repo.isUnlocked(now) -> repo.emergencyUnlock.fallbackReadyAt(unlock)
                 ?.plus(repo.emergencyUnlock.unlockDuration)?.let { millis(now, it) }
             else -> null
