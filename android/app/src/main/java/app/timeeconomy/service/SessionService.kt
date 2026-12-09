@@ -71,7 +71,7 @@ class SessionService : LifecycleService() {
         if (session.kind == SessionKind.ACTIVITY) {
             val name = config.activity(session.targetId)?.name ?: "Activity"
             val elapsed = Duration.between(session.start, snap.now).toMillis()
-            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)}")
+            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)} total")
             return
         }
 
