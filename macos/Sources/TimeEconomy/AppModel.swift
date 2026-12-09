@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
     private var ticker: Timer?
     private var lastSyncAt: Millis = 0
     private var warnedSessionId: String?
+    private var lastMinuteWarnedId: String?
     private var lastBlocklist: Set<String>?
     @Published private(set) var helperInstalled = WebBlocker.helperInstalled
     @Published private(set) var blockedDomains: Set<String> = []
@@ -231,16 +232,22 @@ final class AppModel: ObservableObject {
             afterChange()
             return
         }
-        if let warnAt = active.warnAt, now >= warnAt, warnedSessionId != active.session.id {
+        // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts short.
+        let left = mustStop - now
+        let why = active.mustStopReason == .BLACKOUT ? "Sleep soon" : ""
+        if left > 240_000, left <= 300_000, warnedSessionId != active.session.id {
             warnedSessionId = active.session.id
-            let why = active.mustStopReason == .BLACKOUT ? "Bedtime soon" : ""
-            notify("5 min left on \(name)", why)
+            notify("5 minutes left on \(name)", why)
+        }
+        if left > 0, left <= 60_000, lastMinuteWarnedId != active.session.id {
+            lastMinuteWarnedId = active.session.id
+            notify("1 minute left on \(name)", why)
         }
     }
 
     private func stopMessage(_ reason: StopReason?) -> String {
         switch reason {
-        case .BLACKOUT: return "Bedtime"
+        case .BLACKOUT: return "Sleep"
         case .FOCUS_CAP_REACHED: return "Break used up"
         case .LOCKED: return "Break over"
         default: return "Time's up"

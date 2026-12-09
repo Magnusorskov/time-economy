@@ -26,7 +26,7 @@ struct MenuContent: View {
                     Text("points").font(.headline).foregroundStyle(theme.earn)
                 }
                 Text([model.config.rules.weeklyReset ? "Expire Monday 00:00" : nil,
-                      snap.blackout.map { "bedtime until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
+                      snap.blackout.map { "sleep until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 if let active = snap.active { ActiveRow(active: active, now: snap.now).padding(.top, 8) }
             }
@@ -244,18 +244,22 @@ struct HistoryView: View {
                     ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
                         let isActivity = s.session.kind == .ACTIVITY
                         let isPurchase = s.session.kind == .PURCHASE
+                        // Unused bought time handed back when sleep started.
+                        let isRefund = isPurchase && s.purchasedMillis < 0
                         let rewardName = model.config.reward(s.session.targetId)?.name
                         let name = isActivity ? model.config.activity(s.session.targetId)?.name
+                            : isRefund ? rewardName.map { "Refund \($0)" }
                             : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(name ?? "Deleted")
-                                Text(isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
+                                Text(isRefund ? "\(formatTime(s.session.start)) · \(formatMinutes(-s.purchasedMillis)) unused at sleep"
+                                     : isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
                                      : "\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(isActivity ? "+\(formatPoints(s.earnedPoints))"
+                            Text(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
                                  : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
                         }
                     }

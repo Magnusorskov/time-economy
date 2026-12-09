@@ -50,7 +50,9 @@ session log. The reference implementation is `android/core` and its tests.
     sessions then use the reward's grants first, then its bought time, and never spend points.
     The apps start a reward session when the reward's app (or, for Browsing, a blocked website) is
     in front and stop it when it leaves, so bought time only ticks while it is really used.
-    Bought time expires with the weekly reset. Purchases are instant and don't end the running
+    Unused bought time is refunded as points when sleep starts (whole minutes, at the reward's
+    price then), so a purchase is capped by the time to bedtime minus bought time only (daily
+    minutes don't count against it). Bought time also expires with the weekly reset. Purchases are instant and don't end the running
     session (rule 8).
     session (rule 8).
 16. **Edits don't rewrite the past.** Each device keeps a copy of the settings each time they
@@ -58,13 +60,20 @@ session log. The reference implementation is `android/core` and its tests.
     started (prices, earn rates, bedtimes, grants, unlock rules); the running session and
     everything from now on uses the current settings. Without a saved copy (older data), the
     current settings apply to everything.
-17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 100).
+17. **Whole points.** Earn rates and prices are whole numbers of points per minute (1 to 1000).
     Activities earn only for each full minute, so a session earns rate × whole minutes. Activity
     sessions shorter than 1 minute are not kept. A reward that would cost 0 points can't be bought.
-18. **Deleted sessions.** A session or purchase can be deleted from History. It is kept as a
+18. **Deleted sessions.** An earning (activity) session can be deleted from History; spending
+    (reward sessions and purchases) can't, so deleting never hands points back. It is kept as a
     `deleted` copy so the deletion syncs (a deleted copy on any device wins), and it is left out
     of every balance, unlock and cap from then on. Activities and rewards are deleted by hiding
     them (`archived`); their past sessions still count. Built-in Work and Browsing can't be deleted.
 19. **Running activity pays first.** When the balance is worked out, points from a running
     activity are counted before purchases made after it started, so you can buy reward time
     while earning without stopping first.
+20. **Work break button.** `Rules.breakMinutes` (default 30, 0 = off) sets the length of a break
+    started with a button on Today, once a day. It is a `BREAK` session from start to start + length
+    (ending early moves the end). While it runs, rewards can be bought and used as if the day were
+    unlocked (a purchase then isn't capped by the break: ending it early keeps it), and reward sessions stop
+    (`LOCKED`) when it ends. Starting it stops a running activity. Fixed-time work breaks (focus
+    windows) still work but can no longer be added.

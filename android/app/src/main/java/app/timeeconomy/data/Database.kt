@@ -102,6 +102,8 @@ data class RulesEntity(
     val productiveMinutesPerDay: Int,
     /** Points expire every Monday 00:00. */
     val weeklyReset: Boolean,
+    /** Length of the work break started with a button (rule 20); 0 = none. */
+    @ColumnInfo(defaultValue = "30") val breakMinutes: Int = 30,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -232,6 +234,10 @@ interface SessionDao {
     @Query("UPDATE sessions SET endMillis = :endMillis, syncedAt = NULL WHERE id = :id AND endMillis IS NULL")
     suspend fun stop(id: String, endMillis: Long)
 
+    /** Ends a running work break early (its end was set when it started). */
+    @Query("UPDATE sessions SET endMillis = :now, syncedAt = NULL WHERE kind = 'BREAK' AND startMillis <= :now AND endMillis > :now")
+    suspend fun endBreaks(now: Long)
+
     /** Activity sessions under a minute aren't kept (they'd earn nothing). */
     @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE kind = 'ACTIVITY' AND deleted = 0 AND endMillis IS NOT NULL AND endMillis - startMillis < 60000")
     suspend fun dropShortActivities()
@@ -326,7 +332,7 @@ interface EventDao {
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
         SessionEntity::class, RulesEntity::class, EventEntity::class, ConfigVersionEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -356,6 +362,13 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        /** v9: work break started with a button. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN breakMinutes INTEGER NOT NULL DEFAULT 30")
+            }
+        }
+
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE activities ADD COLUMN countsProductive INTEGER NOT NULL DEFAULT 1")

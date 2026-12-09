@@ -4,9 +4,9 @@ import TimeEconomyKit
 // Editing activities, rewards, grants, schedules and unlock rules on the Mac.
 // Every change is saved locally and pushed by the next sync; the newest edit wins on both devices.
 
-/// Whole points per minute, 1...100 -> milli-points (rule 17: no fractions, nothing free to buy).
-private func parseWholeRate(_ text: String) -> PointRate? {
-    guard let v = Int(text.trimmingCharacters(in: .whitespaces)), (1...100).contains(v) else { return nil }
+/// Whole points per minute, 1...1000 -> milli-points (rule 17: no fractions, nothing free to buy).
+private func parseWholeRate(_ text: String, min: Int = 1) -> PointRate? {
+    guard let v = Int(text.trimmingCharacters(in: .whitespaces)), (min...1000).contains(v) else { return nil }
     return PointRate(v * 1000)
 }
 
@@ -82,13 +82,13 @@ struct SettingsView: View {
                     let names = g.rewardIds.compactMap { c.reward($0)?.name }.sorted().joined(separator: ", ")
                     row(g.name, "\(g.minutesPerDay) min/day for \(names.isEmpty ? "no rewards" : names)", symbol: "gift.fill", tint: theme.spend) { editing = .grant(g) }
                 }
-                Button("Add grant") { editing = .grant(nil) }
-            } header: { Text("Daily free grants") }
+                Button("Add allowance") { editing = .grant(nil) }
+            } header: { Text("Daily allowances") }
 
             Section {
                 ForEach(c.windows) { w in
                     let range = "\(hm(w.window.startMinute))–\(hm(w.window.endMinute))"
-                    row(w.type == .BLACKOUT ? "Bedtime blackout" : "Work break",
+                    row(w.type == .BLACKOUT ? "Sleep" : "Work break",
                         w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
                         symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
@@ -210,7 +210,7 @@ private struct ActivityEditor: View {
 
     var body: some View {
         EditorFrame(title: original == nil ? "New activity" : "Edit activity",
-                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(rate) != nil, onSave: save,
+                    canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseWholeRate(rate, min: isWork ? 0 : 1) != nil, onSave: save,
                     onDelete: original == nil || isWork ? nil : { delete() }) {
             TextField("Name", text: $name)
             TextField("Points per minute (whole number)", text: $rate)
@@ -218,12 +218,12 @@ private struct ActivityEditor: View {
         }
         .onAppear {
             guard let a = original else { return }
-            name = a.name; rate = String(max(1, a.earn.milliPerMinute / 1000)); productive = a.countsProductive
+            name = a.name; rate = String(a.earn.milliPerMinute / 1000); productive = a.countsProductive
         }
     }
 
     private func save() {
-        guard let earn = parseWholeRate(rate) else { return }
+        guard let earn = parseWholeRate(rate, min: isWork ? 0 : 1) else { return }
         var a = original ?? Activity(id: UUID().uuidString.lowercased(), name: "", earn: earn,
                                      style: Style(position: model.config.activities.count))
         a.name = name.trimmingCharacters(in: .whitespaces); a.earn = earn; a.countsProductive = productive
@@ -307,7 +307,7 @@ private struct GrantEditor: View {
     @State private var rewardIds: Set<String> = []
 
     var body: some View {
-        EditorFrame(title: original == nil ? "New daily grant" : "Edit daily grant",
+        EditorFrame(title: original == nil ? "New daily allowance" : "Edit daily allowance",
                     canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (Int(minutes) ?? 0) > 0 && !rewardIds.isEmpty,
                     onSave: save, onDelete: original.map { g in { model.store.deleteGrant(g.id); model.configChanged() } }) {
             TextField("Name", text: $name)
@@ -350,7 +350,7 @@ private struct WindowEditor: View {
         EditorFrame(title: original == nil ? "New schedule" : "Edit schedule", canSave: valid, onSave: save,
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
             Picker("Type", selection: $type) {
-                Text("Sleep blackout").tag(WindowType.BLACKOUT)
+                Text("Sleep").tag(WindowType.BLACKOUT)
                 Text("Work break").tag(WindowType.FOCUS)
             }
             TextField("Starts (HH:MM)", text: $start)

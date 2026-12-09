@@ -33,6 +33,46 @@ final class PrepaidTests: XCTestCase {
     let config = Config(rules: Rules(prepaid: true), activities: [coding], rewards: [youtube, reddit])
     var e: Economy { Economy(config: config, timeZone: cph) }
 
+    func testUnusedBoughtTimeRefundedAtSleep() {
+        var c = config
+        c.windows = [ScheduleWindow(id: "sleep", type: .BLACKOUT,
+                                    window: TimeWindow(startMinute: 22 * 60, endMinute: 6 * 60, days: Set(1...7)))]
+        let e = Economy(config: c, timeZone: cph)
+        let sessions = [
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T21:00", 15),
+            use("u", youtube, "2026-12-07T21:10", "2026-12-07T21:15"),
+        ]
+        let before = e.snapshot(sessions, now: at("2026-12-07T21:30"))
+        XCTAssertEqual(before.points, (60 - 45) * P)
+        let after = e.snapshot(sessions, now: at("2026-12-07T22:01"))
+        XCTAssertEqual(after.points, (60 - 45 + 30) * P)
+        XCTAssertEqual(after.credit(youtube.id), 0)
+        XCTAssertEqual(after.settlements.last?.earnedPoints, 30 * P)
+        XCTAssertEqual(after.settlements.last?.purchasedMillis, -10 * MIN)
+    }
+
+    func testStartedBreakOpensRewardsOnlyWhileItLasts() {
+        var c = config
+        c.rules = Rules(productiveMinutesPerDay: 120, prepaid: true, breakMinutes: 30)
+        let e = Economy(config: c, timeZone: cph)
+        let brk = Session(id: "br", kind: .BREAK, targetId: "break", start: at("2026-12-07T12:00"), end: at("2026-12-07T12:30"))
+        let base = [earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), brk]
+        // Locked before the break: nothing can be bought.
+        XCTAssertEqual(e.buyable(youtube.id, e.snapshot(base, now: at("2026-12-07T11:59"))), 0)
+        // During the break: buying is capped by what's left of the break.
+        let during = e.snapshot(base, now: at("2026-12-07T12:10"))
+        XCTAssertEqual(e.buyable(youtube.id, during), 20 * MIN)
+        XCTAssertTrue(during.breakTakenToday)
+        // Using bought time stops when the break ends.
+        let used = e.snapshot(base + [buy("b", youtube, "2026-12-07T12:10", 15), use("u", youtube, "2026-12-07T12:20", "2026-12-07T12:40")],
+                              now: at("2026-12-07T13:00"))
+        let u = used.settlements.first { $0.session.id == "u" }
+        XCTAssertEqual(u?.effectiveEnd, at("2026-12-07T12:30"))
+        XCTAssertEqual(u?.stopReason, .LOCKED)
+        XCTAssertNil(used.onBreak)
+    }
+
     func testBuyingCostsPointsUpfront() {
         let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 15)],
                               now: at("2026-12-07T10:05"))

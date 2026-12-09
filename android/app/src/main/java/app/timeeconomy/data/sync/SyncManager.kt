@@ -221,6 +221,7 @@ private fun RulesEntity.toJson(userId: String) = JSONObject()
     .put("work_minutes_b", JSONArray((parseWeek(workMinutesB) ?: emptyMap()).let { m -> DayOfWeek.entries.map { m[it] ?: 0 } }))
     .put("week_a_monday", weekAMonday ?: JSONObject.NULL)
     .put("productive_minutes_per_day", productiveMinutesPerDay).put("weekly_reset", weeklyReset)
+    .put("break_minutes", breakMinutes)
 
 private fun JSONObject.weekText(key: String): String {
     val a = optJSONArray(key) ?: return ""
@@ -233,7 +234,7 @@ private fun rulesFrom(o: JSONObject) = RulesEntity(
     workMinutes = o.weekText("work_minutes"), workMinutesB = o.weekText("work_minutes_b"),
     weekAMonday = if (o.isNull("week_a_monday")) null else o.optString("week_a_monday").take(10).ifBlank { null },
     productiveMinutesPerDay = o.optInt("productive_minutes_per_day"),
-    weeklyReset = o.optBoolean("weekly_reset"), dirty = false, updatedAt = 0,
+    weeklyReset = o.optBoolean("weekly_reset"), breakMinutes = o.optInt("break_minutes", 30), dirty = false, updatedAt = 0,
 )
 
 private fun SessionEntity.toJson() = JSONObject()

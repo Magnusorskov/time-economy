@@ -289,7 +289,8 @@ public final class SyncEngine: ObservableObject {
         ["user_id": userId, "work_minutes": (1...7).map { r.workMinutes[$0] ?? 0 },
          "work_minutes_b": (1...7).map { r.workMinutesB[$0] ?? 0 },
          "week_a_monday": r.weekAMonday.map { $0.description as Any } ?? NSNull(),
-         "productive_minutes_per_day": r.productiveMinutesPerDay, "weekly_reset": r.weeklyReset]
+         "productive_minutes_per_day": r.productiveMinutesPerDay, "weekly_reset": r.weeklyReset,
+         "break_minutes": r.breakMinutes]
     }
 
     static func json(_ g: DailyGrant, deleted: Bool) -> [String: Any] {
@@ -346,7 +347,8 @@ public final class SyncEngine: ObservableObject {
         }
         return Rules(workMinutes: byDay("work_minutes") ?? legacy, weekAMonday: anchor, workMinutesB: byDay("work_minutes_b") ?? [:],
                      productiveMinutesPerDay: o["productive_minutes_per_day"] as? Int ?? 0,
-                     weeklyReset: o["weekly_reset"] as? Bool ?? false)
+                     weeklyReset: o["weekly_reset"] as? Bool ?? false,
+                     breakMinutes: o["break_minutes"] as? Int ?? 30)
     }
 
     static func grant(_ o: [String: Any]) -> DailyGrant? {

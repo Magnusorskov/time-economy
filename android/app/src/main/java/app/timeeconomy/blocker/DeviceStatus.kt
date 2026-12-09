@@ -14,6 +14,8 @@ data class DeviceProtectionStatus(
     val adminOn: Boolean,
     val notificationsOn: Boolean,
     val batteryUnrestricted: Boolean,
+    /** Switched on in Settings, but Android hasn't started it (happens after some updates). */
+    val blockerStuck: Boolean = false,
 )
 
 /** Reads which system permissions the blocker currently has. */
@@ -26,8 +28,10 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val power = context.getSystemService(PowerManager::class.java)
+        val on = enabled.split(':').any { it.equals(service, ignoreCase = true) }
         return DeviceProtectionStatus(
-            accessibilityOn = enabled.split(':').any { it.equals(service, ignoreCase = true) },
+            accessibilityOn = on && BlockerService.running,
+            blockerStuck = on && !BlockerService.running,
             adminOn = dpm.isAdminActive(adminComponent),
             notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled(),
             batteryUnrestricted = power.isIgnoringBatteryOptimizations(context.packageName),

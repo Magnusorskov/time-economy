@@ -28,6 +28,7 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Icon
@@ -138,6 +139,10 @@ data class DashboardScreenState(
         val active: ActiveSession?,
         val blackoutEndsAt: LocalTime?,
         val focus: List<FocusInfo>,
+        /** End of the work break running now (rule 20). */
+        val breakEndsAt: LocalTime? = null,
+        /** Break length when the "Start break" button applies (locked workday, not taken yet); else 0. */
+        val breakOffer: Int = 0,
         val activities: List<Activity>,
         val rewards: List<RewardItem>,
     )
@@ -178,6 +183,8 @@ sealed class DashboardEvent {
     data class OpenBuy(val rewardId: String) : DashboardEvent()
     data class Buy(val rewardId: String, val minutes: Int) : DashboardEvent()
     data object DismissBuy : DashboardEvent()
+    data object StartBreak : DashboardEvent()
+    data object EndBreak : DashboardEvent()
     /** New order after a long-press drag on the Today page (same order as in Settings). */
     data class ReorderActivities(val ids: List<String>) : DashboardEvent()
     data class ReorderRewards(val ids: List<String>) : DashboardEvent()
@@ -231,6 +238,11 @@ class DashboardViewModel @Inject constructor(
                     focus = snap.focus.map {
                         DashboardScreenState.FocusInfo(it.occurrence.end.atZone(zone).toLocalTime(), it.remainingMillis)
                     },
+                    breakEndsAt = snap.onBreak?.end?.atZone(zone)?.toLocalTime(),
+                    breakOffer = e.config.rules.breakMinutes.takeIf {
+                        it > 0 && snap.onBreak == null && !snap.breakTakenToday && snap.blackout == null &&
+                            snap.unlock.workDay && !snap.unlock.unlocked
+                    } ?: 0,
                     activities = e.config.activities.filter { !it.archived },
                     rewards = e.config.rewards.filter { !it.archived }.map { r ->
                         DashboardScreenState.RewardItem(
@@ -271,6 +283,10 @@ class DashboardViewModel @Inject constructor(
                 buying.value = null
                 if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy"
             }
+            DashboardEvent.StartBreak -> viewModelScope.launch {
+                if (!controller.startBreak()) message.value = "Can't start a break now"
+            }
+            DashboardEvent.EndBreak -> viewModelScope.launch { controller.endBreak() }
             is DashboardEvent.ReorderActivities -> viewModelScope.launch { configRepository.reorderActivityIds(event.ids) }
             is DashboardEvent.ReorderRewards -> viewModelScope.launch { configRepository.reorderRewardIds(event.ids) }
         }
@@ -343,7 +359,32 @@ fun DashboardScreenContent(
             }
             full { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
             data.blackoutEndsAt?.let { end ->
-                full { Notice(Icons.Default.Bedtime, "Bedtime until ${end.format(TIME)}", colors.night, ScreenPadding) }
+                full { Notice(Icons.Default.Bedtime, "Sleep until ${end.format(TIME)}", colors.night, ScreenPadding) }
+            }
+            data.breakEndsAt?.let { end ->
+                full {
+                    AppCard(ScreenPadding, color = colors.night.copy(alpha = 0.12f)) {
+                        CardRow(
+                            title = "On break until ${end.format(TIME)}",
+                            subtitle = "Rewards are open until then",
+                            icon = Icons.Default.Coffee,
+                            tint = colors.night,
+                        ) { TextButton(onClick = { onEvent(DashboardEvent.EndBreak) }) { Text("End") } }
+                    }
+                }
+            }
+            if (data.breakOffer > 0) {
+                full {
+                    AppCard(ScreenPadding) {
+                        CardRow(
+                            title = "Start break",
+                            subtitle = "Use rewards for ${data.breakOffer} min, once today",
+                            icon = Icons.Default.Coffee,
+                            tint = colors.night,
+                            onClick = { onEvent(DashboardEvent.StartBreak) },
+                        )
+                    }
+                }
             }
             items(data.focus, span = { GridItemSpan(maxLineSpan) }) { f ->
                 Notice(
@@ -418,13 +459,14 @@ fun DashboardScreenContent(
             BuyDialog(r, data.points, onEvent)
         }
         state.confirmStart?.let { id -> data.activities.firstOrNull { it.id == id } }?.let { a ->
-            AlertDialog(
-                onDismissRequest = { onEvent(DashboardEvent.DismissStart) },
-                icon = { IconBadge(iconForName(a.name, isReward = false, work = a.work), colors.earn) },
-                title = { Text("Start ${a.name}?") },
-                text = { Text(if (data.active != null) "Stops ${data.active.name}." else "${formatRate(a.earn.milliPerMinute)} pts a minute") },
-                confirmButton = { Button(onClick = { onEvent(DashboardEvent.StartActivity(a.id)) }) { Text("Start") } },
-                dismissButton = { TextButton(onClick = { onEvent(DashboardEvent.DismissStart) }) { Text("Cancel") } },
+            StartSheet(
+                name = a.name,
+                icon = iconFor(a.style, a.name, isReward = false, work = a.work),
+                tint = tintFor(a.style, colors.earn),
+                rate = a.earn.milliPerMinute,
+                stops = data.active?.name,
+                onStart = { onEvent(DashboardEvent.StartActivity(a.id)) },
+                onDismiss = { onEvent(DashboardEvent.DismissStart) },
             )
         }
         Box(
@@ -439,15 +481,57 @@ fun DashboardScreenContent(
 
 private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data): String = when {
     // Why time that is there can't be used right now comes first.
-    data.blackoutEndsAt != null -> "Bedtime until ${data.blackoutEndsAt.format(TIME)}"
+    data.blackoutEndsAt != null -> "Sleep until ${data.blackoutEndsAt.format(TIME)}"
     !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
-    !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
+    !r.canStart && !r.canBuy && data.focus.isEmpty() && data.breakEndsAt == null && !data.unlock.unlocked -> "Locked"
     // The badge shows the minutes; keep this short so it fits the tile.
-    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + free"
+    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + daily"
     r.creditMillis > 0 -> "Bought"
-    r.grantMillis > 0 -> "Free today"
+    r.grantMillis > 0 -> "Daily allowance"
     r.canBuy -> "Tap to buy"
     else -> "Not enough points"
+}
+
+/** The small "start this activity?" card: the activity's own icon and colour, its rate chip. */
+@Composable
+private fun StartSheet(
+    name: String,
+    icon: ImageVector,
+    tint: Color,
+    rate: Int,
+    stops: String?,
+    onStart: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(tint.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(32.dp)) }
+                Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+                if (rate > 0) RateChip(rate, earning = true, modifier = Modifier.padding(top = 8.dp))
+                if (stops != null) {
+                    Text(
+                        "Stops $stops",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(52.dp),
+                ) { Text("Start timer", style = MaterialTheme.typography.titleMedium) }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
+            }
+        }
+    }
 }
 
 private const val ACT = "a:"
@@ -552,7 +636,7 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
         }
         val sub = buildList {
             if (data.weeklyReset) add("Expire Monday 00:00")
-            if (data.blackoutEndsAt != null) add("bedtime until ${data.blackoutEndsAt.format(TIME)}")
+            if (data.blackoutEndsAt != null) add("sleep until ${data.blackoutEndsAt.format(TIME)}")
         }.joinToString(" · ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         data.active?.let { ActiveCard(it, onStop) }

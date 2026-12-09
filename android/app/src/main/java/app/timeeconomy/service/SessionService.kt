@@ -37,6 +37,7 @@ class SessionService : LifecycleService() {
     private var observing = false
     private var lastNotification: Pair<String, String>? = null
     private var warnedSessionId: String? = null
+    private var lastMinuteWarnedId: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -70,7 +71,7 @@ class SessionService : LifecycleService() {
         if (session.kind == SessionKind.ACTIVITY) {
             val name = config.activity(session.targetId)?.name ?: "Activity"
             val elapsed = Duration.between(session.start, snap.now).toMillis()
-            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)}")
+            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)} pts total")
             return
         }
 
@@ -84,16 +85,21 @@ class SessionService : LifecycleService() {
         val left = Duration.between(snap.now, mustStopAt).toMillis()
         update(name, "${formatClock(left)} left")
 
-        val warnAt = active.warnAt
-        if (warnAt != null && !snap.now.isBefore(warnAt) && warnedSessionId != session.id) {
+        // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts with
+        // little time already (opening an app with 2 minutes left isn't a "5 minutes left").
+        val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
+        if (left in 240_001..300_000 && warnedSessionId != session.id) {
             warnedSessionId = session.id
-            val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime soon" else ""
-            Notifications.alert(this, "${formatMinutes(left)} left on $name", why)
+            Notifications.alert(this, "5 minutes left on $name", why)
+        }
+        if (left in 1..60_000 && lastMinuteWarnedId != session.id) {
+            lastMinuteWarnedId = session.id
+            Notifications.alert(this, "1 minute left on $name", why)
         }
     }
 
     private fun stopMessage(reason: StopReason?) = when (reason) {
-        StopReason.BLACKOUT -> "Bedtime"
+        StopReason.BLACKOUT -> "Sleep"
         StopReason.FOCUS_CAP_REACHED -> "Break used up"
         StopReason.LOCKED -> "Break over"
         else -> "Time's up"

@@ -42,6 +42,18 @@ class PrepaidTest {
     }
 
     @Test
+    fun `deleting a purchase doesn't refund it, deleting earning does remove the points`() {
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T10:00", 15).copy(deleted = true),
+            earn("c", "2026-12-07T11:00", "2026-12-07T11:10").copy(deleted = true),
+        )
+        val snap = e.snapshot(sessions, at("2026-12-07T12:00"))
+        assertEquals((60 - 45) * P, snap.points)
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
     fun `bought time is only used while a reward session runs, and costs no more points`() {
         val snap = e.snapshot(
             listOf(
@@ -82,6 +94,67 @@ class PrepaidTest {
         // 30 points buy 10 minutes at 3 pt/min.
         assertEquals(10 * MIN, snap.credit(youtube.id))
         assertEquals(0, snap.points)
+    }
+
+    @Test
+    fun `a started break opens rewards before the day is unlocked, only while it lasts`() {
+        val rules = Rules(prepaid = true, productiveMinutesPerDay = 120, breakMinutes = 30)
+        val e = Economy(config.copy(rules = rules), ZONE)
+        val brk = Session("br", SessionKind.BREAK, "break", at("2026-12-07T12:00"), at("2026-12-07T12:30"))
+        val base = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), brk)
+        // Locked before the break: nothing can be bought.
+        assertEquals(0, e.buyable(youtube.id, e.snapshot(base, at("2026-12-07T11:59"))))
+        // During the break: buying works (here limited by the 60 points at 3 a minute).
+        val during = e.snapshot(base, at("2026-12-07T12:10"))
+        assertEquals(20 * MIN, e.buyable(youtube.id, during))
+        // Ending the break early keeps a purchase made during it.
+        val endedEarly = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            brk.copy(end = at("2026-12-07T12:11")),
+            buy("b", youtube, "2026-12-07T12:10", 15),
+        )
+        assertEquals(15 * MIN, e.snapshot(endedEarly, at("2026-12-07T12:20")).credit(youtube.id))
+        assertEquals(true, during.breakTakenToday)
+        // Using bought time stops when the break ends.
+        val used = e.snapshot(
+            base + buy("b", youtube, "2026-12-07T12:10", 15) + use("u", youtube, "2026-12-07T12:20", "2026-12-07T12:40"),
+            at("2026-12-07T13:00"),
+        )
+        val use = used.settlements.first { it.session.id == "u" }
+        assertEquals(at("2026-12-07T12:30"), use.effectiveEnd)
+        assertEquals(StopReason.LOCKED, use.stopReason)
+        assertEquals(null, used.onBreak)
+    }
+
+    @Test
+    fun `unused bought time is refunded when sleep starts`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T21:00", 15),
+            use("u", youtube, "2026-12-07T21:10", "2026-12-07T21:15"),
+        )
+        val before = e.snapshot(sessions, at("2026-12-07T21:30"))
+        assertEquals((60 - 45) * P, before.points)
+        val after = e.snapshot(sessions, at("2026-12-07T22:01"))
+        assertEquals((60 - 45 + 30) * P, after.points)
+        assertEquals(0, after.credit(youtube.id))
+        val refund = after.settlements.last()
+        assertEquals(30 * P, refund.earnedPoints)
+        assertEquals(-10 * MIN, refund.purchasedMillis)
+    }
+
+    @Test
+    fun `daily minutes up to bedtime don't stop buying more`() {
+        val withBed = config.copy(
+            blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))),
+            grants = listOf(DailyGrant("g", "Free YouTube", 30, setOf(youtube.id))),
+        )
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T11:00"), buy("b", youtube, "2026-12-07T21:30", 20))
+        val snap = e.snapshot(sessions, at("2026-12-07T21:31"))
+        assertEquals(20 * MIN, snap.credit(youtube.id))
     }
 
     @Test

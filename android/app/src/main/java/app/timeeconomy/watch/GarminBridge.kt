@@ -141,6 +141,7 @@ class GarminBridge @Inject constructor(
             val name = when (s.kind) {
                 SessionKind.ACTIVITY -> config.activity(s.targetId)?.name
                 SessionKind.REWARD, SessionKind.PURCHASE -> config.reward(s.targetId)?.name
+                SessionKind.BREAK -> "Break"
             } ?: "?"
             out["act"] = buildMap<String, Any> {
                 put("kind", s.kind.name)

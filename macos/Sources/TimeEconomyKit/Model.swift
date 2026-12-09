@@ -163,12 +163,14 @@ public struct Rules: Codable, Hashable, Sendable {
     /// Prepaid rewards (rule 15): time is bought upfront and reward sessions only use bought time.
     /// Not stored or synced: the apps always turn it on.
     public var prepaid = false
+    /// Length of the work break started with a button, in minutes (0 = none).
+    public var breakMinutes = 0
 
     public init(workMinutes: [Int: Int] = [:], weekAMonday: Day? = nil, workMinutesB: [Int: Int] = [:],
-                productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false, prepaid: Bool = false) {
+                productiveMinutesPerDay: Int = 0, weeklyReset: Bool = false, prepaid: Bool = false, breakMinutes: Int = 0) {
         self.workMinutes = workMinutes; self.weekAMonday = weekAMonday; self.workMinutesB = workMinutesB
         self.productiveMinutesPerDay = productiveMinutesPerDay; self.weeklyReset = weeklyReset
-        self.prepaid = prepaid
+        self.prepaid = prepaid; self.breakMinutes = breakMinutes
     }
 
     /// The same work minutes on each of `days` (Mon-Fri by default).
@@ -180,7 +182,7 @@ public struct Rules: Codable, Hashable, Sendable {
     public func workMinutesInWeek(weekB: Bool) -> Int { (weekB ? workMinutesB : workMinutes).values.reduce(0) { $0 + max(0, $1) } }
 
     private enum CodingKeys: String, CodingKey {
-        case workMinutes, weekAMonday, workMinutesB, productiveMinutesPerDay, weeklyReset
+        case workMinutes, weekAMonday, workMinutesB, productiveMinutesPerDay, weeklyReset, breakMinutes
         // Before per-day hours (older data files).
         case workMinutesPerDay, workDays
     }
@@ -198,6 +200,7 @@ public struct Rules: Codable, Hashable, Sendable {
         workMinutesB = try c.decodeIfPresent([Int: Int].self, forKey: .workMinutesB) ?? [:]
         productiveMinutesPerDay = try c.decodeIfPresent(Int.self, forKey: .productiveMinutesPerDay) ?? 0
         weeklyReset = try c.decodeIfPresent(Bool.self, forKey: .weeklyReset) ?? false
+        breakMinutes = try c.decodeIfPresent(Int.self, forKey: .breakMinutes) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -207,6 +210,7 @@ public struct Rules: Codable, Hashable, Sendable {
         try c.encode(workMinutesB, forKey: .workMinutesB)
         try c.encode(productiveMinutesPerDay, forKey: .productiveMinutesPerDay)
         try c.encode(weeklyReset, forKey: .weeklyReset)
+        try c.encode(breakMinutes, forKey: .breakMinutes)
     }
 }
 
@@ -257,6 +261,9 @@ public enum SessionKind: String, Codable, Sendable {
     case ACTIVITY, REWARD
     /// Buying `minutes` of a reward with points. Instant: end equals start.
     case PURCHASE
+    /// A work break the user started (rule 20): rewards may be used from start to end even before
+    /// the day is unlocked. Its end is set when it starts; ending early moves it earlier.
+    case BREAK
 }
 
 public struct Session: Codable, Hashable, Identifiable, Sendable {

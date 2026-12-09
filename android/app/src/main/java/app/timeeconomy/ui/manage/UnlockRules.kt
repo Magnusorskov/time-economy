@@ -38,6 +38,7 @@ import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.ui.common.BackTopBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Work
 import app.timeeconomy.ui.common.AppCard
@@ -70,6 +71,8 @@ data class UnlockRulesForm(
     val thisWeekIsB: Boolean = false,
     val productiveMinutes: String = "",
     val weeklyReset: Boolean = false,
+    /** Work break length in minutes ("0" or blank = no break button). */
+    val breakMinutes: String = "",
 ) {
     companion object {
         fun from(r: Rules, today: LocalDate) = UnlockRulesForm(
@@ -79,6 +82,7 @@ data class UnlockRulesForm(
             thisWeekIsB = r.isWeekB(today),
             productiveMinutes = r.productiveMinutesPerDay.toString(),
             weeklyReset = r.weeklyReset,
+            breakMinutes = r.breakMinutes.toString(),
         )
     }
 }
@@ -111,6 +115,7 @@ data class UnlockRulesScreenState(
             val f = shown ?: return null
             val d = data.data ?: return null
             val productive = f.productiveMinutes.trim().toIntOrNull()?.takeIf { it in 0..1440 } ?: return null
+            val breakMinutes = f.breakMinutes.trim().ifEmpty { "0" }.toIntOrNull()?.takeIf { it in 0..240 } ?: return null
             val weekA = f.weekA.toWeek() ?: return null
             val anchor = if (!f.alternating) null else {
                 val monday = d.today.with(DayOfWeek.MONDAY)
@@ -124,6 +129,7 @@ data class UnlockRulesScreenState(
                 workMinutesB = if (f.alternating) f.weekB.toWeek() ?: return null else d.saved.workMinutesB,
                 productiveMinutesPerDay = productive,
                 weeklyReset = f.weeklyReset,
+                breakMinutes = breakMinutes,
             )
         }
 
@@ -247,6 +253,20 @@ fun UnlockRulesScreenContent(
                             value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
                             label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                }
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Default.Coffee, colors.night)
+                            Text("Work break", style = MaterialTheme.typography.titleMedium)
+                        }
+                        OutlinedTextField(
+                            value = form.breakMinutes, onValueChange = { change(form.copy(breakMinutes = it)) },
+                            label = { Text("Break length (minutes)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            supportingText = { Text("Today shows a Start break button on workdays. During the break you can use rewards before the day is unlocked. Once a day; 0 turns it off.") },
                         )
                     }
                 }

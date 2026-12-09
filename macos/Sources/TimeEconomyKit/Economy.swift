@@ -88,6 +88,12 @@ public struct Snapshot: Sendable {
     public var blackout: Interval?
     public var focus: [FocusStatus]
     public var unlock: UnlockStatus
+    /// The work break running now, if any (rule 20).
+    public var onBreak: Interval? = nil
+    /// Whether a work break was already taken today.
+    public var breakTakenToday = false
+    /// Every work break in the log, so questions about this snapshot see them.
+    public var breaks: [Interval] = []
     /// Balance in milli-points.
     public var points: Millis { state.points }
     /// Bought time left for a reward (prepaid).
@@ -119,14 +125,17 @@ public struct Economy: Sendable {
     /// settings in force when they started, so a later edit never rewrites the past (rule 16).
     /// Empty = `config` has always applied.
     public let history: [ConfigVersion]
+    /// Work breaks taken (rule 20), from the session log; filled in by `snapshot`.
+    public let breaks: [Interval]
     private let calendar: Calendar
 
     public static let horizon: Millis = 48 * 60 * minuteMillis
 
-    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = []) {
+    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = [], breaks: [Interval] = []) {
         self.config = config
         self.timeZone = timeZone
         self.history = history
+        self.breaks = breaks
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         self.calendar = cal
@@ -185,6 +194,11 @@ public struct Economy: Sendable {
         occurrences(w, from: t, to: t + 1).first { $0.contains(t) }
     }
 
+    /// The work break running at `t`, if any.
+    public func breakAt(_ t: Millis) -> Interval? {
+        breaks.filter { t >= $0.start && t < $0.end }.max { $0.end < $1.end }
+    }
+
     public func blackoutAt(_ t: Millis) -> Interval? {
         config.blackouts.compactMap { containing($0.window, t) }.max { $0.end < $1.end }
     }
@@ -195,6 +209,10 @@ public struct Economy: Sendable {
         var next = limit
         let midnight = at(addDays(dayOf(t), 1), minute: 0)
         if midnight < next { next = midnight }
+        for b in breaks {
+            if b.start > t && b.start < next { next = b.start }
+            if b.end > t && b.end < next { next = b.end }
+        }
         for w in config.windows {
             for occ in occurrences(w.window, from: t, to: limit) {
                 if occ.start > t && occ.start < next { next = occ.start }
@@ -209,13 +227,16 @@ public struct Economy: Sendable {
     /// One entry per id (a stopped copy wins, earliest stop wins), sorted, single-active applied.
     public func normalize(_ sessions: [Session]) -> [Session] {
         // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted } }.map { copies in
+        // Only earning can be deleted: spending stays, so a deletion never refunds points.
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && $0.kind == .ACTIVITY } }.map { copies in
             copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
         // Purchases are instant and don't take part in the single-active-session rule.
         let purchases = unique.filter { $0.kind == .PURCHASE }.map { p -> Session in var p = p; p.end = p.start; return p }
-        let sorted = unique.filter { $0.kind != .PURCHASE }.sorted(by: order)
+        // Breaks run alongside sessions and don't take part in the single-active rule either.
+        let breaks = unique.filter { $0.kind == .BREAK && $0.end != nil }
+        let sorted = unique.filter { $0.kind != .PURCHASE && $0.kind != .BREAK }.sorted(by: order)
         let trimmed: [Session] = sorted.enumerated().map { i, s in
             guard i + 1 < sorted.count else { return s }
             let next = sorted[i + 1]
@@ -223,12 +244,14 @@ public struct Economy: Sendable {
             if s.end == nil || s.end! > next.start { s.end = next.start }
             return s
         }
-        return (trimmed + purchases).sorted(by: order)
+        return (trimmed + purchases + breaks).sorted(by: order)
     }
 
     // ---- snapshot ----------------------------------------------------------------------------
 
     public func snapshot(_ sessions: [Session], now: Millis) -> Snapshot {
+        let taken = normalize(sessions).filter { $0.kind == .BREAK && $0.start <= now }.map { Interval(start: $0.start, end: $0.end!) }
+        if taken != breaks { return Economy(config: config, timeZone: timeZone, history: history, breaks: taken).snapshot(sessions, now: now) }
         // A running reward is settled last, so time bought while it runs counts for it. A running
         // activity is settled before purchases made while it runs, so its points can pay for them.
         let all = normalize(sessions).filter { $0.start <= now }
@@ -247,14 +270,17 @@ public struct Economy: Sendable {
         func economyAt(_ t: Millis) -> Economy {
             guard let version = history.last(where: { $0.since <= t }), version.config != config else { return self }
             if let e = past[version.config] { return e }
-            let e = Economy(config: version.config, timeZone: timeZone)
+            let e = Economy(config: version.config, timeZone: timeZone, breaks: breaks)
             past[version.config] = e
             return e
         }
 
+        var last: Millis?
         for s in normalized {
             // Finished sessions use the settings of their time; the running one uses today's.
             let e = s.end == nil ? self : economyAt(s.start)
+            if let from = last { state = e.refundAtSleep(from: from, to: s.start, state: state, settlements: &settlements) }
+            last = s.start
             state = e.rollWeek(state, dayOf(s.start))
             if let end = s.end {
                 let (settlement, after) = e.settle(s, requestedEnd: end, state: state)
@@ -271,14 +297,16 @@ public struct Economy: Sendable {
             }
         }
 
+        if let from = last { state = refundAtSleep(from: from, to: now, state: state, settlements: &settlements) }
         let today = dayOf(now)
         // A session running across Sunday midnight keeps spending last week's points (rule 7).
         if active == nil { state = rollWeek(state, today) }
         let focus: [FocusStatus] = config.focusWindows.compactMap { f in
             containing(f.window, now).map { FocusStatus(focus: f, occurrence: $0, remainingMillis: focusRemaining(f, $0, state)) }
         }
-        return Snapshot(now: now, today: today, state: state, settlements: settlements,
-                        active: active, blackout: blackoutAt(now), focus: focus, unlock: unlockStatus(today, state))
+        return Snapshot(now: now, today: today, state: state, settlements: settlements.filter { $0.session.kind != .BREAK },
+                        active: active, blackout: blackoutAt(now), focus: focus, unlock: unlockStatus(today, state),
+                        onBreak: breakAt(now), breakTakenToday: breaks.contains { dayOf($0.start) == today }, breaks: breaks)
     }
 
     public func eligibleGrants(_ rewardId: String) -> [DailyGrant] {
@@ -292,27 +320,61 @@ public struct Economy: Sendable {
     }
 
     /// Time the reward could run if started now: grants, points at its price, focus cap, unlock rules, bedtime.
+    /// This economy with the snapshot's work breaks, for questions about that snapshot.
+    private func with(_ snap: Snapshot) -> Economy {
+        snap.breaks == breaks ? self : Economy(config: config, timeZone: timeZone, history: history, breaks: snap.breaks)
+    }
+
     public func spendable(_ rewardId: String, _ snap: Snapshot) -> Millis {
+        if snap.breaks != breaks { return with(snap).spendable(rewardId, snap) }
         if snap.blackout != nil { return 0 }
         let probe = Session(id: "~probe", kind: .REWARD, targetId: rewardId, start: snap.now)
         return settle(probe, requestedEnd: snap.now + Self.horizon, state: snap.state).0.durationMillis
     }
 
     /// Prepaid: whole minutes (as millis) of the reward that can be bought now (rule 15).
-    public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { maxPurchase(rewardId, snap.now, snap.state) }
+    public func buyable(_ rewardId: String, _ snap: Snapshot) -> Millis { with(snap).maxPurchase(rewardId, snap.now, snap.state) }
+
+    /// Bought time not used by the time sleep starts is handed back as points (rule 15): for each
+    /// sleep start in (from, to], every reward's whole unused minutes are refunded at its price.
+    private func refundAtSleep(from: Millis, to: Millis, state: LedgerState, settlements: inout [Settlement]) -> LedgerState {
+        guard state.credit.values.contains(where: { $0 >= minuteMillis }) else { return state }
+        let starts = config.blackouts.flatMap { occurrences($0.window, from: from, to: to + 1) }
+            .map(\.start).filter { $0 > from && $0 <= to }
+        guard let bed = starts.min() else { return state }
+        var next = state
+        for (rewardId, millis) in state.credit.sorted(by: { $0.key < $1.key }) {
+            let whole = millis / minuteMillis * minuteMillis
+            guard whole > 0 else { continue }
+            let back = config.reward(rewardId)?.cost.points(for: whole) ?? 0
+            next.points += back
+            next.credit[rewardId] = millis - whole
+            settlements.append(Settlement(
+                session: Session(id: "refund-\(rewardId)-\(bed)", kind: .PURCHASE, targetId: rewardId, start: bed, end: bed),
+                day: dayOf(bed), effectiveEnd: bed, stopReason: .BLACKOUT, earnedPoints: back, purchasedMillis: -whole))
+        }
+        return next
+    }
 
     private func maxPurchase(_ rewardId: String, _ t: Millis, _ state: LedgerState) -> Millis {
         // Bought time always costs points (a free reward needs no buying).
         guard config.rules.prepaid, let reward = config.reward(rewardId), reward.cost.milliPerMinute > 0, blackoutAt(t) == nil else { return 0 }
         let day = dayOf(t)
         let inFocus: [(ScheduleWindow, Interval)] = config.focusWindows.compactMap { f in containing(f.window, t).map { (f, $0) } }
-        if inFocus.isEmpty && !unlockStatus(day, state).unlocked { return 0 }
-        let have = (state.credit[rewardId] ?? 0) + eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
+        let onBreak = breakAt(t)
+        let locked = !unlockStatus(day, state).unlocked
+        if inFocus.isEmpty && onBreak == nil && locked { return 0 }
+        let bought = state.credit[rewardId] ?? 0
+        let have = bought + eligibleGrants(rewardId).reduce(Millis(0)) { $0 + grantRemaining($1, day, state) }
         var room = reward.cost.millis(for: state.points)
-        if let bed = nextBlackoutStart(after: t) { room = min(room, bed - t - have) }
+        // Daily minutes don't count here: unused bought time is refunded at sleep anyway.
+        if let bed = nextBlackoutStart(after: t) { room = min(room, bed - t - bought) }
         if let cap = inFocus.map({ f, occ in
             Millis(f.capMinutes) * minuteMillis - (state.focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
         }).min() { room = min(room, cap - have) }
+        // No cap by the break's end: a break can be ended early, which must not undo a purchase
+        // made during it. Time left over stays bought (and is refunded at sleep).
+        _ = (locked, onBreak)
         return (max(0, room) / minuteMillis) * minuteMillis
     }
 
@@ -366,12 +428,13 @@ public struct Economy: Sendable {
     public func canStartReward(_ rewardId: String, _ snap: Snapshot) -> Bool { spendable(rewardId, snap) > 0 }
 
     public func gate(_ rewardId: String, _ snap: Snapshot) -> Gate {
+        if snap.breaks != breaks { return with(snap).gate(rewardId, snap) }
         if let r = config.reward(rewardId), !r.hardBlock { return .open }
         if let a = snap.active, a.session.kind == .REWARD, a.session.targetId == rewardId, !a.expired(snap.now) { return .open }
         if let b = snap.blackout { return .blackout(endsAt: b.end) }
         let s = spendable(rewardId, snap)
         if s > 0 { return .noSession(spendableMillis: s) }
-        if snap.focus.isEmpty && !snap.unlock.unlocked { return .locked(snap.unlock) }
+        if snap.focus.isEmpty && snap.onBreak == nil && !snap.unlock.unlocked { return .locked(snap.unlock) }
         if let f = snap.focus.filter({ $0.remainingMillis <= 0 }).max(by: { $0.occurrence.end < $1.occurrence.end }) {
             return .focusCapReached(windowEndsAt: f.occurrence.end)
         }
@@ -403,6 +466,8 @@ public struct Economy: Sendable {
             return (Settlement(session: session, day: day, effectiveEnd: end, stopReason: nil, earnedPoints: earned), next)
         case .REWARD:
             return settleReward(session, requestedEnd: end, day: day, state: state)
+        case .BREAK:
+            return (Settlement(session: session, day: day, effectiveEnd: session.end ?? session.start, stopReason: nil), state)
         case .PURCHASE:
             guard config.rules.prepaid, let reward = config.reward(session.targetId) else {
                 return (Settlement(session: session, day: day, effectiveEnd: session.start, stopReason: nil), state)
@@ -437,7 +502,7 @@ public struct Economy: Sendable {
             let capLeft = inFocus.map { f, occ in
                 Millis(f.capMinutes) * minuteMillis - (focusUsed[FocusKey(focusId: f.id, occurrenceStart: occ.start)] ?? 0)
             }.min() ?? .max
-            if inFocus.isEmpty && !unlockStatus(dayOf(t), state).unlocked { reason = .LOCKED; break }
+            if inFocus.isEmpty && breakAt(t) == nil && !unlockStatus(dayOf(t), state).unlocked { reason = .LOCKED; break }
             if capLeft <= 0 { reason = .FOCUS_CAP_REACHED; break }
 
             let boundary = nextBoundary(after: t, limit: requestedEnd)

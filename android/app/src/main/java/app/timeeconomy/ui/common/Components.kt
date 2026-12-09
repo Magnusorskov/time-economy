@@ -173,7 +173,7 @@ fun ProgressLine(label: String, value: String, fraction: Float, color: Color, mo
     }
 }
 
-/** A short coloured note with an icon, e.g. "Bedtime until 06:30". */
+/** A short coloured note with an icon, e.g. "Sleep until 06:30". */
 @Composable
 fun Notice(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier) {
     Row(
@@ -274,6 +274,8 @@ fun ListHint(text: String) {
  */
 @Composable
 fun RateChip(milliPerMinute: Int, earning: Boolean, modifier: Modifier = Modifier) {
+    // Nothing to show for an activity that earns no points, like Work.
+    if (milliPerMinute <= 0) return
     val color = if (earning) MaterialTheme.colorScheme.earn else MaterialTheme.colorScheme.spend
     val value = java.math.BigDecimal(milliPerMinute).movePointLeft(3).stripTrailingZeros().toPlainString()
     Row(

@@ -141,9 +141,9 @@ fun GrantsScreenContent(
     onNavigate: (GrantsNavIntent) -> Unit,
 ) {
     Scaffold(
-        topBar = { BackTopBar("Daily free grants") { onNavigate(GrantsNavIntent.GoBack) } },
+        topBar = { BackTopBar("Daily allowances") { onNavigate(GrantsNavIntent.GoBack) } },
         floatingActionButton = {
-            AddFab("Add grant") { onEvent(GrantsEvent.Add) }
+            AddFab("Add allowance") { onEvent(GrantsEvent.Add) }
         },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
@@ -175,7 +175,7 @@ private fun GrantDialog(state: GrantsScreenState, form: GrantsForm, rewards: Lis
     val change = { f: GrantsForm -> onEvent(GrantsEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(GrantsEvent.Dismiss) },
-        title = { Text(if (form.id == null) "New daily grant" else "Edit daily grant") },
+        title = { Text(if (form.id == null) "New daily allowance" else "Edit daily allowance") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

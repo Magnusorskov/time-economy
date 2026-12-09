@@ -39,6 +39,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.timeeconomy.core.SessionKind
+import androidx.compose.material3.FilterChip
 import app.timeeconomy.core.StopReason
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatMinutes
@@ -61,8 +62,21 @@ data class HistoryScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Session whose "delete?" popup is open. */
     val confirmDelete: Entry? = null,
+    val filter: HistoryFilter = HistoryFilter.ALL,
 ) {
     data class Data(val days: List<Day>)
+
+    /** Days with only the rows the filter keeps, and their totals worked out from those rows. */
+    val shownDays: List<Day>
+        get() = data.data?.days.orEmpty().mapNotNull { day ->
+            val kept = day.entries.filter { filter.keeps(it) }
+            if (kept.isEmpty()) return@mapNotNull null
+            day.copy(
+                earnedPoints = kept.filter { it.isEarning }.sumOf { it.amountPoints },
+                spentPoints = kept.filter { !it.isEarning }.sumOf { it.amountPoints },
+                entries = kept,
+            )
+        }
 
     data class Day(val date: LocalDate, val earnedPoints: Long, val spentPoints: Long, val entries: List<Entry>)
 
@@ -78,7 +92,22 @@ data class HistoryScreenState(
         val note: String?,
         /** Time bought, for purchases. */
         val purchasedMillis: Long = 0,
-    )
+    ) {
+        val isRefund: Boolean get() = kind == SessionKind.PURCHASE && purchasedMillis < 0
+        /** Points came in: earning, or unused bought time refunded at sleep. */
+        val isEarning: Boolean get() = kind == SessionKind.ACTIVITY || isRefund
+    }
+}
+
+enum class HistoryFilter(val label: String) {
+    ALL("All"), EARNED("Earned"), BOUGHT("Bought"), USED("Used");
+
+    fun keeps(e: HistoryScreenState.Entry): Boolean = when (this) {
+        ALL -> true
+        EARNED -> e.kind == SessionKind.ACTIVITY
+        BOUGHT -> e.kind == SessionKind.PURCHASE
+        USED -> e.kind == SessionKind.REWARD
+    }
 }
 
 sealed class HistoryNavIntent
@@ -87,6 +116,7 @@ sealed class HistoryEvent {
     data class AskDelete(val entry: HistoryScreenState.Entry) : HistoryEvent()
     data object ConfirmDelete : HistoryEvent()
     data object Dismiss : HistoryEvent()
+    data class Filter(val filter: HistoryFilter) : HistoryEvent()
 }
 
 @HiltViewModel
@@ -95,10 +125,17 @@ class HistoryViewModel @Inject constructor(
     private val sessions: SessionRepository,
 ) : ViewModel() {
     private val confirmDelete = MutableStateFlow<HistoryScreenState.Entry?>(null)
+    // Kept while the app runs, so coming back to History shows the same filter.
+    private val filter get() = rememberedFilter
+
+    private companion object {
+        val rememberedFilter = MutableStateFlow(HistoryFilter.ALL)
+    }
 
     fun onEvent(event: HistoryEvent) {
         when (event) {
             is HistoryEvent.AskDelete -> confirmDelete.value = event.entry
+            is HistoryEvent.Filter -> filter.value = event.filter
             HistoryEvent.Dismiss -> confirmDelete.value = null
             HistoryEvent.ConfirmDelete -> {
                 val entry = confirmDelete.value ?: return
@@ -135,12 +172,12 @@ class HistoryViewModel @Inject constructor(
                                 start = s.session.start.atZone(zone).toLocalTime(),
                                 end = s.effectiveEnd.atZone(zone).toLocalTime(),
                                 durationMillis = s.durationMillis,
-                                amountPoints = if (isActivity) s.earnedPoints else s.spentPoints,
+                                amountPoints = if (isActivity || s.purchasedMillis < 0) s.earnedPoints else s.spentPoints,
                                 purchasedMillis = s.purchasedMillis,
                                 note = when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
                                     StopReason.FOCUS_CAP_REACHED -> "stopped: focus cap"
-                                    StopReason.BLACKOUT -> "stopped: bedtime"
+                                    StopReason.BLACKOUT -> "stopped: sleep"
                                     StopReason.LOCKED -> "stopped: work break ended"
                                     null -> null
                                 },
@@ -151,8 +188,8 @@ class HistoryViewModel @Inject constructor(
             HistoryScreenState.Data(days)
         }
 
-    val state: StateFlow<HistoryScreenState> = combine(days, confirmDelete) { d, c ->
-        HistoryScreenState(Resource.success(d), c)
+    val state: StateFlow<HistoryScreenState> = combine(days, confirmDelete, filter) { d, c, f ->
+        HistoryScreenState(Resource.success(d), c, f)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryScreenState())
 }
 
@@ -176,14 +213,25 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item { PageHeader("History") }
-                if (data.days.isEmpty()) {
+                item {
+                    Row(ScreenPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HistoryFilter.entries.forEach { f ->
+                            FilterChip(
+                                selected = state.filter == f,
+                                onClick = { onEvent(HistoryEvent.Filter(f)) },
+                                label = { Text(f.label) },
+                            )
+                        }
+                    }
+                }
+                if (state.shownDays.isEmpty()) {
                     item {
                         AppCard(ScreenPadding) {
                             CardRow("No sessions yet", null, Icons.Default.History, colors.onSurfaceVariant)
                         }
                     }
                 }
-                data.days.forEach { day ->
+                state.shownDays.forEach { day ->
                     item(key = day.date.toString()) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
@@ -201,10 +249,18 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 if (i > 0) RowDivider()
                                 val isActivity = entry.kind == SessionKind.ACTIVITY
                                 val isPurchase = entry.kind == SessionKind.PURCHASE
-                                val tint = if (isActivity) colors.earn else colors.spend
+                                // Unused bought time handed back when sleep started.
+                                val isRefund = isPurchase && entry.purchasedMillis < 0
+                                val tint = if (isActivity || isRefund) colors.earn else colors.spend
                                 CardRow(
-                                    title = if (isPurchase) "Bought ${entry.name}" else entry.name,
-                                    subtitle = if (isPurchase) {
+                                    title = when {
+                                        isRefund -> "Refund ${entry.name}"
+                                        isPurchase -> "Bought ${entry.name}"
+                                        else -> entry.name
+                                    },
+                                    subtitle = if (isRefund) {
+                                        "${entry.start.format(TIME)} · ${formatMinutes(-entry.purchasedMillis)} unused at sleep"
+                                    } else if (isPurchase) {
                                         "${entry.start.format(TIME)} · ${formatMinutes(entry.purchasedMillis)}"
                                     } else {
                                         listOfNotNull(
@@ -214,13 +270,14 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                     },
                                     icon = if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
                                     tint = tint,
-                                    onClick = { onEvent(HistoryEvent.AskDelete(entry)) },
+                                    // Only earning can be deleted: deleting spending would hand the points back.
+                                    onClick = if (isActivity) ({ onEvent(HistoryEvent.AskDelete(entry)) }) else null,
                                 ) {
                                     // Using bought time costs no points, so show the time used instead.
                                     val amount = when {
                                         entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L -> "0"
-                                        isActivity -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                        isActivity || isRefund -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                         else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
                                     }
                                     Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)

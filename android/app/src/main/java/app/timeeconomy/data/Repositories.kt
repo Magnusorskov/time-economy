@@ -76,6 +76,7 @@ fun RulesEntity?.toDomain(): Rules = if (this == null) Rules(prepaid = true) els
     workMinutesB = parseWeek(workMinutesB) ?: emptyMap(),
     productiveMinutesPerDay = productiveMinutesPerDay,
     weeklyReset = weeklyReset,
+    breakMinutes = breakMinutes,
     // Reward time is always bought upfront in the app and metered while the reward is in front.
     prepaid = true,
 )
@@ -86,6 +87,7 @@ fun Rules.toEntity() = RulesEntity(
     weekAMonday = weekAMonday?.toString(),
     productiveMinutesPerDay = productiveMinutesPerDay,
     weeklyReset = weeklyReset,
+    breakMinutes = breakMinutes,
 )
 
 fun GrantEntity.toDomain() = DailyGrant(id, name, minutesPerDay, rewardIds)
@@ -191,7 +193,7 @@ class ConfigRepository @Inject constructor(private val dao: ConfigDao, private v
             save(Reward(BROWSING_REWARD_ID, "Browsing", domains = setOf("youtube.com", "youtu.be", "reddit.com"), cost = PointRate(3000)))
         }
         if (dao.rulesNow() != null) return
-        save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true))
+        save(Rules(workMinutes = Rules.sameEveryDay(450), productiveMinutesPerDay = 30, weeklyReset = true, breakMinutes = 30))
         save(Activity(seedId("work"), "Work", PointRate(0), work = true))
     }
 }
@@ -249,6 +251,14 @@ class SessionRepository @Inject constructor(
         dao.insert(Session(id, SessionKind.PURCHASE, rewardId, now, now, minutes).toEntity())
         return true
     }
+
+    /** Records a work break from now for [minutes] (rule 20). Doesn't touch the running session. */
+    suspend fun startBreak(minutes: Int) {
+        val now = clock.now()
+        dao.insert(Session(newId(), SessionKind.BREAK, "break", now, now.plusSeconds(minutes * 60L)).toEntity())
+    }
+
+    suspend fun endBreak() = dao.endBreaks(clock.now().toEpochMilli())
 
     suspend fun stop(id: String, at: Instant) {
         dao.stop(id, at.toEpochMilli())

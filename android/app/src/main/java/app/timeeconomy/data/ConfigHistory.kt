@@ -74,6 +74,7 @@ object ConfigCodec {
             .put("workMinutesB", c.rules.workMinutesB.toWeekText())
             .put("weekAMonday", c.rules.weekAMonday?.toString() ?: JSONObject.NULL)
             .put("productive", c.rules.productiveMinutesPerDay)
+            .put("break", c.rules.breakMinutes)
             .put("weeklyReset", c.rules.weeklyReset)
             .put("prepaid", c.rules.prepaid))
         .put("activities", JSONArray(c.activities.sortedBy { it.id }.map {
@@ -102,6 +103,7 @@ object ConfigCodec {
                 weekAMonday = if (r.isNull("weekAMonday")) null else LocalDate.parse(r.getString("weekAMonday")),
                 workMinutesB = parseWeek(r.getString("workMinutesB")) ?: emptyMap(),
                 productiveMinutesPerDay = r.getInt("productive"),
+                breakMinutes = r.optInt("break"),
                 weeklyReset = r.getBoolean("weeklyReset"),
                 prepaid = r.optBoolean("prepaid", true),
             ),
