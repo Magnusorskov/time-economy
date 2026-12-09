@@ -74,6 +74,6 @@ session log. The reference implementation is `android/core` and its tests.
 20. **Work break button.** `Rules.breakMinutes` (default 30, 0 = off) sets the length of a break
     started with a button on Today, once a day. It is a `BREAK` session from start to start + length
     (ending early moves the end). While it runs, rewards can be bought and used as if the day were
-    unlocked; a purchase then is capped by what's left of the break, and reward sessions stop
+    unlocked (a purchase then isn't capped by the break: ending it early keeps it), and reward sessions stop
     (`LOCKED`) when it ends. Starting it stops a running activity. Fixed-time work breaks (focus
     windows) still work but can no longer be added.

@@ -104,9 +104,16 @@ class PrepaidTest {
         val base = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), brk)
         // Locked before the break: nothing can be bought.
         assertEquals(0, e.buyable(youtube.id, e.snapshot(base, at("2026-12-07T11:59"))))
-        // During the break: buying is capped by what's left of the break.
+        // During the break: buying works (here limited by the 60 points at 3 a minute).
         val during = e.snapshot(base, at("2026-12-07T12:10"))
         assertEquals(20 * MIN, e.buyable(youtube.id, during))
+        // Ending the break early keeps a purchase made during it.
+        val endedEarly = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            brk.copy(end = at("2026-12-07T12:11")),
+            buy("b", youtube, "2026-12-07T12:10", 15),
+        )
+        assertEquals(15 * MIN, e.snapshot(endedEarly, at("2026-12-07T12:20")).credit(youtube.id))
         assertEquals(true, during.breakTakenToday)
         // Using bought time stops when the break ends.
         val used = e.snapshot(
