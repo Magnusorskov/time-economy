@@ -1,0 +1,40 @@
+import Foundation
+
+public enum WebBlocker {
+    /// Domains that must be unreachable right now: every hard-blocked reward's domains,
+    /// unless that reward's gate is open (a valid session for it is running).
+    public static func blockedDomains(_ economy: Economy, _ snap: Snapshot) -> Set<String> {
+        var out = Set<String>()
+        for r in economy.config.rewards where r.hardBlock && !r.archived && !r.domains.isEmpty {
+            if economy.gate(r.id, snap) != .open {
+                for d in r.domains {
+                    var domain = d.trimmingCharacters(in: .whitespaces).lowercased()
+                    if domain.hasPrefix("www.") { domain.removeFirst(4) }
+                    if !domain.isEmpty { out.insert(domain) }
+                }
+            }
+        }
+        return out
+    }
+
+    public static let sharedDirectory = URL(fileURLWithPath: "/Users/Shared/TimeEconomy", isDirectory: true)
+    public static let blocklistURL = sharedDirectory.appendingPathComponent("blocklist")
+    public static let daemonPlist = URL(fileURLWithPath: "/Library/LaunchDaemons/app.timeeconomy.hosts.plist")
+
+    /// True when the root helper is installed (it applies the blocklist to /etc/hosts).
+    public static var helperInstalled: Bool { FileManager.default.fileExists(atPath: daemonPlist.path) }
+
+    /// Writes the blocklist the helper watches. Returns false if the helper isn't installed.
+    @discardableResult
+    public static func write(_ domains: Set<String>) -> Bool {
+        guard helperInstalled else { return false }
+        let text = domains.sorted().joined(separator: "\n") + (domains.isEmpty ? "" : "\n")
+        do {
+            try text.write(to: blocklistURL, atomically: false, encoding: .utf8)
+            return true
+        } catch {
+            NSLog("TimeEconomy: couldn't write blocklist: \(error)")
+            return false
+        }
+    }
+}

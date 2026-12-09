@@ -11,6 +11,7 @@ APP="build/TimeEconomy.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TimeEconomy"
+cp -R helper "$APP/Contents/Resources/helper"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>app.timeeconomy.hosts</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Library/PrivilegedHelperTools/te-hosts-apply.sh</string>
+    </array>
+    <key>WatchPaths</key>
+    <array>
+        <string>/Users/Shared/TimeEconomy/blocklist</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- Re-apply every 5 minutes in case /etc/hosts was edited by hand. -->
+    <key>StartInterval</key>
+    <integer>300</integer>
+</dict>
+</plist>
