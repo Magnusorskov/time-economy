@@ -245,13 +245,21 @@ private struct RewardEditor: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
     @State private var cost = "1"
-    @State private var domains = ""
+    @State private var sites: [String] = []
+    @State private var newSite = ""
     @State private var hardBlock = true
 
     private var isBrowsing: Bool { original?.id == browsingRewardId }
 
-    private var domainSet: Set<String> {
-        Set(domains.split(whereSeparator: { ",\n ".contains($0) }).compactMap { DomainMatcher.host(of: String($0)) })
+    /// What's typed in the add field as a website ("old.reddit.com", "https://x.com/home" -> "x.com").
+    private var newHost: String? {
+        DomainMatcher.host(of: newSite.trimmingCharacters(in: .whitespaces)).flatMap { $0.contains(".") ? $0 : nil }
+    }
+
+    private func addSite() {
+        guard let h = newHost else { return }
+        if !sites.contains(h) { sites.append(h); sites.sort() }
+        newSite = ""
     }
 
     var body: some View {
@@ -261,8 +269,27 @@ private struct RewardEditor: View {
             TextField("Name", text: $name)
             TextField("Costs points per minute (whole number)", text: $cost)
             if isBrowsing {
-                TextField("Blocked websites (comma separated)", text: $domains, axis: .vertical)
-                Text("Browsing time unlocks all of them").font(.caption).foregroundStyle(.secondary)
+                Section {
+                    ForEach(sites, id: \.self) { site in
+                        HStack {
+                            Text(site)
+                            Spacer()
+                            Button { sites.removeAll { $0 == site } } label: { Image(systemName: "minus.circle.fill") }
+                                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                                .help("Stop blocking \(site)")
+                        }
+                    }
+                    HStack {
+                        TextField("Add a website, e.g. old.reddit.com", text: $newSite)
+                            .onSubmit(addSite)
+                        Button("Add", action: addSite).disabled(newHost == nil)
+                    }
+                } header: {
+                    Text("Blocked websites")
+                } footer: {
+                    Text("Browsing time unlocks all of them. A site also blocks its subdomains in Chrome and Safari.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Toggle("Hard block", isOn: $hardBlock)
             }
@@ -273,7 +300,7 @@ private struct RewardEditor: View {
         }
         .onAppear {
             guard let r = original else { return }
-            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); domains = r.domains.sorted().joined(separator: ", ")
+            name = r.name; cost = String(max(1, r.cost.milliPerMinute / 1000)); sites = r.domains.sorted()
             hardBlock = r.hardBlock
         }
     }
@@ -283,7 +310,8 @@ private struct RewardEditor: View {
         var r = original ?? Reward(id: UUID().uuidString.lowercased(), name: "", cost: price,
                                    style: Style(position: model.config.rewards.count))
         r.name = name.trimmingCharacters(in: .whitespaces); r.cost = price
-        r.domains = isBrowsing ? domainSet : []
+        if isBrowsing { addSite() } // a site typed but not added yet still counts
+        r.domains = isBrowsing ? Set(sites) : []
         r.hardBlock = hardBlock || isBrowsing
         model.store.save(reward: r)
         model.configChanged()

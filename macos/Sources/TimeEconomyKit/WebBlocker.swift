@@ -21,7 +21,12 @@ public enum WebBlocker {
         return allDomains(economy)
     }
 
-    /// Every hard-blocked reward's domains, normalised (lowercase, no "www.").
+    /// Common subdomains also listed for each site: the hosts file can't block "every subdomain",
+    /// so e.g. reddit.com also blocks old.reddit.com this way (the helper adds www. and m. itself).
+    public static let commonSubdomains = ["old", "new", "np", "i", "mobile", "amp", "web", "app"]
+
+    /// Every hard-blocked reward's domains, normalised (lowercase, no "www."), with their
+    /// [commonSubdomains].
     public static func allDomains(_ economy: Economy) -> Set<String> {
         var out = Set<String>()
         for r in economy.config.rewards where r.hardBlock && !r.archived && !r.domains.isEmpty {
@@ -29,7 +34,10 @@ public enum WebBlocker {
                 for d in r.domains {
                     var domain = d.trimmingCharacters(in: .whitespaces).lowercased()
                     if domain.hasPrefix("www.") { domain.removeFirst(4) }
-                    if !domain.isEmpty { out.insert(domain) }
+                    if !domain.isEmpty {
+                        out.insert(domain)
+                        for sub in commonSubdomains where !domain.hasPrefix(sub + ".") { out.insert("\(sub).\(domain)") }
+                    }
                 }
             }
         }
