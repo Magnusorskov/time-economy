@@ -82,6 +82,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -101,6 +102,8 @@ data class DashboardScreenState(
     val data: Resource<Data> = Resource.loading(),
     /** Transient message, e.g. why a reward couldn't start. */
     val message: String? = null,
+    /** Reward whose buy dialog is open. */
+    val buying: String? = null,
 ) {
     data class Data(
         /** Balance in milli-points. */
@@ -124,8 +127,17 @@ data class DashboardScreenState(
         val earnedPoints: Long,
     )
 
-    data class RewardItem(val reward: Reward, val grantMillis: Long, val spendableMillis: Long) {
+    data class RewardItem(
+        val reward: Reward,
+        val grantMillis: Long,
+        val spendableMillis: Long,
+        /** Bought time not used yet. */
+        val creditMillis: Long,
+        /** How much more can be bought right now. */
+        val buyableMillis: Long,
+    ) {
         val canStart: Boolean get() = spendableMillis > 0
+        val canBuy: Boolean get() = buyableMillis >= 60_000
     }
 
     data class FocusInfo(val endsAt: LocalTime, val remainingMillis: Long)
@@ -136,6 +148,9 @@ sealed class DashboardEvent {
     data class StartReward(val id: String) : DashboardEvent()
     data object Stop : DashboardEvent()
     data object DismissMessage : DashboardEvent()
+    data class OpenBuy(val rewardId: String) : DashboardEvent()
+    data class Buy(val rewardId: String, val minutes: Int) : DashboardEvent()
+    data object DismissBuy : DashboardEvent()
 }
 
 sealed class DashboardNavIntent {
@@ -151,11 +166,13 @@ class DashboardViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
+    private val buying = MutableStateFlow<String?>(null)
 
     val state: StateFlow<DashboardScreenState> = combine(
         economyRepository.live.filterNotNull(),
         message,
-    ) { live, msg ->
+        buying,
+    ) { live, msg, buyingId ->
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
@@ -187,11 +204,14 @@ class DashboardViewModel @Inject constructor(
                             reward = r,
                             grantMillis = e.eligibleGrants(r.id).sumOf { e.grantRemaining(it.id, snap) },
                             spendableMillis = e.spendable(r.id, snap),
+                            creditMillis = snap.credit(r.id),
+                            buyableMillis = e.buyable(r.id, snap),
                         )
                     },
                 ),
             ),
             message = msg,
+            buying = buyingId,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
 
@@ -203,6 +223,12 @@ class DashboardViewModel @Inject constructor(
             }
             DashboardEvent.Stop -> viewModelScope.launch { controller.stop() }
             DashboardEvent.DismissMessage -> message.value = null
+            is DashboardEvent.OpenBuy -> buying.value = event.rewardId
+            DashboardEvent.DismissBuy -> buying.value = null
+            is DashboardEvent.Buy -> viewModelScope.launch {
+                buying.value = null
+                if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy that time right now."
+            }
         }
     }
 }
@@ -306,11 +332,15 @@ fun DashboardScreenContent(
                         earning = false,
                         icon = iconForName(r.reward.name, isReward = true),
                         tint = colors.spend,
-                        enabled = r.canStart,
-                        onClick = { onEvent(DashboardEvent.StartReward(r.reward.id)) },
+                        enabled = r.canStart || r.canBuy,
+                        onClick = { onEvent(DashboardEvent.OpenBuy(r.reward.id)) },
+                        badge = (r.creditMillis + r.grantMillis).takeIf { it > 0 }?.let { formatMinutes(it) },
                     )
                 }
             }
+        }
+        state.buying?.let { id -> data.rewards.firstOrNull { it.reward.id == id } }?.let { r ->
+            BuyDialog(r, data.points, onEvent)
         }
         Box(
             Modifier
@@ -323,9 +353,10 @@ fun DashboardScreenContent(
 }
 
 private fun rewardDetail(r: DashboardScreenState.RewardItem, unlocked: Boolean): String = when {
+    r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + ${formatMinutes(r.grantMillis)} free"
+    r.creditMillis > 0 -> if (r.reward.id == BROWSING_REWARD_ID) "Bought · all sites" else "Bought · ticks while open"
     r.grantMillis > 0 -> "${formatMinutes(r.grantMillis)} free today"
-    r.canStart && r.reward.id == BROWSING_REWARD_ID -> "All sites · up to ${formatMinutes(r.spendableMillis)}"
-    r.canStart -> "Up to ${formatMinutes(r.spendableMillis)}"
+    r.canBuy -> "Tap to buy"
     !unlocked && r.reward.hardBlock -> "Locked"
     else -> "Not enough points"
 }
@@ -350,7 +381,18 @@ private fun <T> TileRow(items: List<T>, tile: @Composable (T) -> Unit) {
 }
 
 @Composable
-private fun Tile(name: String, detail: String, rate: Int, earning: Boolean, icon: ImageVector, tint: Color, enabled: Boolean, onClick: () -> Unit) {
+private fun Tile(
+    name: String,
+    detail: String,
+    rate: Int,
+    earning: Boolean,
+    icon: ImageVector,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    /** Big time-left label, e.g. "25m", shown in place of the rate. */
+    badge: String? = null,
+) {
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -365,6 +407,9 @@ private fun Tile(name: String, detail: String, rate: Int, earning: Boolean, icon
                 RateChip(rate, earning)
             }
             Column {
+                if (badge != null) {
+                    Text(badge, style = MaterialTheme.typography.headlineSmall, color = tint)
+                }
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -503,4 +548,51 @@ private fun Ring(label: String, detail: String, fraction: Float, color: Color, m
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent: (DashboardEvent) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val max = (r.buyableMillis / 60_000).toInt()
+    val options = listOf(15, 30, 60).filter { it <= max }.ifEmpty { listOfNotNull(max.takeIf { it > 0 }) }
+    AlertDialog(
+        onDismissRequest = { onEvent(DashboardEvent.DismissBuy) },
+        icon = { IconBadge(iconForName(r.reward.name, isReward = true), colors.spend) },
+        title = { Text("Buy ${r.reward.name} time") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    buildList {
+                        if (r.creditMillis > 0) add("${formatMinutes(r.creditMillis)} bought and not used yet.")
+                        if (r.grantMillis > 0) add("${formatMinutes(r.grantMillis)} free today, used first.")
+                        add(
+                            if (r.reward.id == BROWSING_REWARD_ID) "It only counts down while a blocked website is open."
+                            else "It only counts down while ${r.reward.name} is open.",
+                        )
+                        add("You have ${formatPoints(points)}.")
+                    }.joinToString(" "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                if (options.isEmpty()) {
+                    Text(
+                        if (r.buyableMillis <= 0) "Nothing can be bought right now." else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                options.forEach { m ->
+                    Button(
+                        onClick = { onEvent(DashboardEvent.Buy(r.reward.id, m)) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.spend, contentColor = colors.onSecondary),
+                    ) {
+                        Text("$m min", Modifier.weight(1f))
+                        Text("${formatPoints(m.toLong() * r.reward.cost.milliPerMinute)}")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { onEvent(DashboardEvent.DismissBuy) }) { Text("Cancel") } },
+    )
 }

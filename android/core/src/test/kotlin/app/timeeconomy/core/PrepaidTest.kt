@@ -1,0 +1,137 @@
+package app.timeeconomy.core
+
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+private val ZONE: ZoneId = ZoneId.of("Europe/Copenhagen")
+private const val MIN = 60_000L
+private const val P = 1_000L
+
+private fun at(s: String): Instant = LocalDateTime.parse(s).atZone(ZONE).toInstant()
+
+private val coding = Activity("coding", "Coding", PointRate(1000))
+private val youtube = Reward("yt", "YouTube", setOf("com.google.android.youtube"), cost = PointRate(3000))
+private val reddit = Reward("rd", "Reddit", setOf("com.reddit.frontpage"), cost = PointRate(2000))
+
+private fun earn(id: String, from: String, to: String) = Session(id, SessionKind.ACTIVITY, coding.id, at(from), at(to))
+private fun use(id: String, r: Reward, from: String, to: String?) = Session(id, SessionKind.REWARD, r.id, at(from), to?.let(::at))
+private fun buy(id: String, r: Reward, at: String, minutes: Int) = Session(id, SessionKind.PURCHASE, r.id, at(at), at(at), minutes)
+
+class PrepaidTest {
+    private val config = Config(
+        rules = Rules(prepaid = true),
+        activities = listOf(coding),
+        rewards = listOf(youtube, reddit),
+    )
+    private val e = Economy(config, ZONE)
+
+    @Test
+    fun `buying costs points upfront and adds bought time`() {
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 15)),
+            at("2026-12-07T10:05"),
+        )
+        assertEquals((60 - 45) * P, snap.points)
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+        assertEquals(15 * MIN, snap.settlements.last().purchasedMillis)
+    }
+
+    @Test
+    fun `bought time is only used while a reward session runs, and costs no more points`() {
+        val snap = e.snapshot(
+            listOf(
+                earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+                buy("b", youtube, "2026-12-07T10:00", 15),
+                use("u1", youtube, "2026-12-07T10:10", "2026-12-07T10:14"),
+                use("u2", youtube, "2026-12-07T11:00", "2026-12-07T11:03"),
+            ),
+            at("2026-12-07T12:00"),
+        )
+        assertEquals(15 * P, snap.points)
+        assertEquals(8 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
+    fun `a session stops when bought time runs out, and credit is per reward`() {
+        val snap = e.snapshot(
+            listOf(
+                earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+                buy("b", youtube, "2026-12-07T10:00", 5),
+                use("u", youtube, "2026-12-07T10:10", "2026-12-07T10:30"),
+            ),
+            at("2026-12-07T12:00"),
+        )
+        val s = snap.settlements.last()
+        assertEquals(at("2026-12-07T10:15"), s.effectiveEnd)
+        assertEquals(StopReason.BALANCE_EXHAUSTED, s.stopReason)
+        assertEquals(0, snap.credit(youtube.id))
+        assertEquals(0, e.spendable(reddit.id, snap))
+    }
+
+    @Test
+    fun `a purchase is capped by the balance`() {
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T09:30"), buy("b", youtube, "2026-12-07T09:30", 60)),
+            at("2026-12-07T09:31"),
+        )
+        // 30 points buy 10 minutes at 3 pt/min.
+        assertEquals(10 * MIN, snap.credit(youtube.id))
+        assertEquals(0, snap.points)
+    }
+
+    @Test
+    fun `time can't be bought past bedtime`() {
+        val withBed = config.copy(blackouts = listOf(BlackoutWindow("sleep", TimeWindow(LocalTime.of(22, 0), LocalTime.of(6, 0)))))
+        val e = Economy(withBed, ZONE)
+        val sessions = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T21:00"), buy("b", youtube, "2026-12-07T21:40", 60))
+        val snap = e.snapshot(sessions, at("2026-12-07T21:41"))
+        assertEquals(20 * MIN, snap.credit(youtube.id))
+        assertEquals(0, e.buyable(youtube.id, snap))
+    }
+
+    @Test
+    fun `buying more while a session runs extends it`() {
+        val snap = e.snapshot(
+            listOf(
+                earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+                buy("b", youtube, "2026-12-07T10:00", 5),
+                use("u", youtube, "2026-12-07T10:00", null),
+                buy("c", youtube, "2026-12-07T10:03", 5),
+            ),
+            at("2026-12-07T10:04"),
+        )
+        assertEquals(at("2026-12-07T10:10"), snap.active!!.mustStopAt)
+    }
+
+    @Test
+    fun `no bought time but enough points asks for a purchase`() {
+        val snap = e.snapshot(listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00")), at("2026-12-07T10:00"))
+        val gate = e.sessionGate(youtube.id, snap)
+        assertIs<Gate.NeedsPurchase>(gate)
+        assertEquals(20 * MIN, gate.buyableMillis)
+    }
+
+    @Test
+    fun `bought time expires with the weekly reset`() {
+        val weekly = Economy(config.copy(rules = Rules(prepaid = true, weeklyReset = true)), ZONE)
+        val snap = weekly.snapshot(
+            listOf(earn("a", "2026-12-13T09:00", "2026-12-13T10:00"), buy("b", youtube, "2026-12-13T10:00", 10)),
+            at("2026-12-14T09:00"),
+        )
+        assertEquals(0, snap.credit(youtube.id))
+        assertEquals(0, snap.points)
+    }
+
+    @Test
+    fun `purchases don't end the running session`() {
+        val sessions = e.normalize(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T09:30", 5)),
+        )
+        assertEquals(at("2026-12-07T10:00"), sessions.first { it.id == "a" }.end)
+    }
+}

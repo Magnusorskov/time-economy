@@ -44,14 +44,19 @@ data class LockOverlayState(
     val earnLabel: String? = null,
     /** e.g. "Start YouTube (25m available)". */
     val spendLabel: String? = null,
+    /** Prepaid: amounts of time that can be bought right here. */
+    val buyOptions: List<BuyOption> = emptyList(),
 ) {
-    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED }
+    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED, BUY }
+
+    data class BuyOption(val minutes: Int, val label: String)
 }
 
 sealed class LockOverlayAction {
     data object StartEarning : LockOverlayAction()
     data object StartReward : LockOverlayAction()
     data object Close : LockOverlayAction()
+    data class Buy(val minutes: Int) : LockOverlayAction()
 }
 
 @Composable
@@ -76,6 +81,14 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
             Spacer(Modifier.height(12.dp))
             Text(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(32.dp))
+            state.buyOptions.forEach { option ->
+                Button(
+                    onClick = { onAction(LockOverlayAction.Buy(option.minutes)) },
+                    Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.spend, contentColor = colors.onSecondary),
+                ) { Text("Buy ${option.label}") }
+                Spacer(Modifier.height(8.dp))
+            }
             state.spendLabel?.let {
                 Button(
                     onClick = { onAction(LockOverlayAction.StartReward) },

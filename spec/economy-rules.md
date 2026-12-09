@@ -37,3 +37,13 @@ session log. The reference implementation is `android/core` and its tests.
 14. **Browsing.** Websites are not unlocked per reward. A running session of the Browsing reward
     (fixed id `24fa40fe-8ce0-3257-834d-f2fdd82de21c`) unlocks every blocked website at once, in phone
     browsers and on the Mac; a session for an app reward doesn't unlock that reward's websites.
+15. **Prepaid rewards** (`Rules.prepaid`, on in the apps). Reward time is bought upfront: a
+    `PURCHASE` entry for N minutes of a reward costs N × its price in points at that moment and adds
+    N minutes of bought time for that reward. A purchase is capped so it never exceeds the balance,
+    and so bought plus free grant time for that reward never runs past the next bedtime or the
+    current focus window's cap; it needs the day to be unlocked (or a focus window). Reward
+    sessions then use the reward's grants first, then its bought time, and never spend points.
+    The apps start a reward session when the reward's app (or, for Browsing, a blocked website) is
+    in front and stop it when it leaves, so bought time only ticks while it is really used.
+    Bought time expires with the weekly reset. Purchases are instant and don't end the running
+    session (rule 8).

@@ -103,7 +103,7 @@ module Menus {
             menu.addItem(new WatchUi.MenuItem("Stop", Snapshot.activeLine(), :stop, {}));
         }
         menu.addItem(new WatchUi.MenuItem("Earn", "Start an activity", :earn, {}));
-        menu.addItem(new WatchUi.MenuItem("Spend", "Start a reward", :spend, {}));
+        menu.addItem(new WatchUi.MenuItem("Spend", "Buy reward time", :spend, {}));
         WatchUi.pushView(menu, new ActionsDelegate(), WatchUi.SLIDE_UP);
     }
 
@@ -117,7 +117,12 @@ module Menus {
         } else {
             for (var i = 0; i < items.size(); i++) {
                 var row = items[i] as Array;
-                var sub = reward ? Snapshot.minutes(row[2] as Number) + " available" : null;
+                // Rewards: [id, name, seconds bought and left, minutes that can be bought now].
+                var sub = null;
+                if (reward) {
+                    var buyable = row.size() > 3 ? row[3] as Number : 0;
+                    sub = Snapshot.minutes(row[2] as Number) + " left" + (buyable > 0 ? " · buy " + (buyable < 15 ? buyable : 15) + "m" : "");
+                }
                 menu.addItem(new WatchUi.MenuItem(row[1] as String, sub, row, {}));
             }
         }
@@ -155,10 +160,15 @@ class ListDelegate extends WatchUi.Menu2InputDelegate {
         var row = item.getId();
         if (row instanceof Array) {
             var r = row as Array;
-            if (kind.equals("REWARD") && (r[2] as Number) <= 0) {
-                return; // nothing available; the phone would refuse it anyway
+            if (kind.equals("REWARD")) {
+                var buyable = r.size() > 3 ? r[3] as Number : 0;
+                if (buyable <= 0) {
+                    return; // nothing can be bought now; the phone would refuse it anyway
+                }
+                PhoneLink.buy(r[0] as String, buyable < 15 ? buyable : 15);
+            } else {
+                PhoneLink.startSession(kind, r[0] as String, r[1] as String);
             }
-            PhoneLink.startSession(kind, r[0] as String, r[1] as String);
             WatchUi.popView(WatchUi.SLIDE_RIGHT);
             WatchUi.popView(WatchUi.SLIDE_DOWN);
         }

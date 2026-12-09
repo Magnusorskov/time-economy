@@ -205,6 +205,7 @@ private fun rulesFrom(o: JSONObject) = RulesEntity(
 private fun SessionEntity.toJson() = JSONObject()
     .put("id", id).put("kind", kind).put("target_id", targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
+    .put("minutes", minutes)
     .put("device", android.os.Build.MODEL)
 
 private fun activityFrom(o: JSONObject) = ActivityEntity(
@@ -236,4 +237,5 @@ private fun sessionFrom(o: JSONObject) = SessionEntity(
     id = o.getString("id"), kind = o.getString("kind"), targetId = o.getString("target_id"),
     startMillis = parseMillis(o.getString("start_at")),
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
+    minutes = o.optInt("minutes"),
 )

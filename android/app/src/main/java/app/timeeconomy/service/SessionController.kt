@@ -32,6 +32,30 @@ class SessionController @Inject constructor(
 
     suspend fun stop() = sessions.stopRunning()
 
+    /** Stops the running session only if it is a reward (used when its app leaves the screen). */
+    suspend fun stopReward(rewardId: String) {
+        val active = economy.live.value?.snapshot?.active ?: return
+        if (active.session.kind == SessionKind.REWARD && active.session.targetId == rewardId) {
+            sessions.stop(active.session.id, java.time.Instant.now())
+        }
+    }
+
+    /**
+     * Buys [minutes] of a reward with points. The core caps it at what's allowed right now
+     * (balance, bedtime, focus cap); returns false when nothing at all can be bought.
+     */
+    suspend fun buy(rewardId: String, minutes: Int): Boolean {
+        val live = economy.live.value ?: return false
+        if (live.economy.buyable(rewardId, live.snapshot) <= 0) return false
+        return sessions.buy(rewardId, minutes)
+    }
+
+    suspend fun buyFromWatch(id: String, rewardId: String, minutes: Int, at: Instant): Boolean {
+        val live = economy.live.value ?: return false
+        if (live.economy.buyable(rewardId, live.snapshot) <= 0) return false
+        return sessions.buy(rewardId, minutes, id, at)
+    }
+
     /**
      * A start from the watch, with the watch's own session id and start time.
      * Rewards are checked against the rules first; a refused reward is simply not started.

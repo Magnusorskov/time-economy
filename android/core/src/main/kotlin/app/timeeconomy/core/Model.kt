@@ -98,6 +98,13 @@ data class Rules(
      * during the week and spent on the weekend, but never stack up forever.
      */
     val weeklyReset: Boolean = false,
+    /**
+     * Prepaid rewards: minutes are bought upfront with points ([SessionKind.PURCHASE]) and reward
+     * sessions only use bought minutes (and daily grants), never points directly. The apps turn
+     * this on and start/stop reward sessions as the reward's app or site comes to the front, so
+     * bought time only ticks while it is really in use. Off by default for the plain timer model.
+     */
+    val prepaid: Boolean = false,
 )
 
 data class Config(
@@ -119,7 +126,12 @@ data class Config(
  */
 const val BROWSING_REWARD_ID = "24fa40fe-8ce0-3257-834d-f2fdd82de21c"
 
-enum class SessionKind { ACTIVITY, REWARD }
+enum class SessionKind {
+    ACTIVITY,
+    REWARD,
+    /** Buying [Session.minutes] of a reward with points. Instant: its end equals its start. */
+    PURCHASE,
+}
 
 /**
  * A timer session. [id] is a UUID generated on the device that started it, so the same
@@ -131,6 +143,8 @@ data class Session(
     val targetId: String,
     val start: Instant,
     val end: Instant? = null,
+    /** Minutes bought, for [SessionKind.PURCHASE]; 0 otherwise. */
+    val minutes: Int = 0,
 )
 
 /** A concrete occurrence of a [TimeWindow]: [start, end). */

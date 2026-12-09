@@ -25,6 +25,8 @@ data class LedgerState(
     val workByDay: Map<LocalDate, Long> = emptyMap(),
     /** Productive (non-work, point-earning) time logged per day. */
     val productiveByDay: Map<LocalDate, Long> = emptyMap(),
+    /** Prepaid reward time bought and not used yet, per reward id, in millis. */
+    val credit: Map<String, Long> = emptyMap(),
 )
 
 /** What one session actually earned or spent once every rule was applied. */
@@ -43,6 +45,8 @@ data class Settlement(
     val pointsTimeMillis: Long = 0,
     /** Milli-points spent. */
     val spentPoints: Long = 0,
+    /** Prepaid time added by a purchase, in millis. */
+    val purchasedMillis: Long = 0,
 ) {
     val durationMillis: Long get() = Duration.between(session.start, effectiveEnd).toMillis()
 }
@@ -99,6 +103,9 @@ data class Snapshot(
 ) {
     /** Balance in milli-points. */
     val points: Long get() = state.points
+
+    /** Prepaid time left for [rewardId], in millis. */
+    fun credit(rewardId: String): Long = state.credit[rewardId] ?: 0
 }
 
 /** Why a reward's apps and sites are, or aren't, reachable right now. */
@@ -111,6 +118,8 @@ sealed interface Gate {
     data object ZeroBalance : Gate
     /** Time is available, but no session for this reward is running. */
     data class NoSession(val spendableMillis: Long) : Gate
+    /** Prepaid mode: no bought time left, but up to [buyableMillis] can be bought now. */
+    data class NeedsPurchase(val buyableMillis: Long) : Gate
 }
 
 /**
@@ -130,16 +139,21 @@ class Economy(val config: Config, val zone: ZoneId) {
         val unique = sessions.groupBy { it.id }.values.map { copies ->
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
-        val sorted = unique.sortedWith(compareBy<Session> { it.start }.thenBy { it.id })
-        return sorted.mapIndexed { i, s ->
-            val next = sorted.getOrNull(i + 1) ?: return@mapIndexed s
+        val order = compareBy<Session> { it.start }.thenBy { it.id }
+        // Purchases are instant and don't take part in the single-active-session rule.
+        val purchases = unique.filter { it.kind == SessionKind.PURCHASE }.map { it.copy(end = it.start) }
+        val timed = unique.filter { it.kind != SessionKind.PURCHASE }.sortedWith(order)
+        val trimmed = timed.mapIndexed { i, s ->
+            val next = timed.getOrNull(i + 1) ?: return@mapIndexed s
             if (s.end == null || s.end.isAfter(next.start)) s.copy(end = next.start) else s
         }
+        return (trimmed + purchases).sortedWith(order)
     }
 
     /** Replays every session and describes the state at [now]. */
     fun snapshot(sessions: Collection<Session>, now: Instant): Snapshot {
-        val normalized = normalize(sessions).filter { !it.start.isAfter(now) }
+        // The running session (if any) is settled last, so time bought while it runs counts for it.
+        val normalized = normalize(sessions).filter { !it.start.isAfter(now) }.sortedBy { if (it.end == null) 1 else 0 }
         var state = LedgerState()
         val settlements = mutableListOf<Settlement>()
         var active: ActiveStatus? = null
@@ -190,6 +204,13 @@ class Economy(val config: Config, val zone: ZoneId) {
         return settle(probe, snapshot.now.plus(HORIZON), snapshot.state).first.durationMillis
     }
 
+    /**
+     * Prepaid mode: how much time of [rewardId] can be bought right now, in whole minutes (as
+     * millis). Limited by the balance at the reward's price, and so that bought time plus free
+     * grant time never runs past the next bedtime or the current focus window's cap.
+     */
+    fun buyable(rewardId: String, snapshot: Snapshot): Long = maxPurchase(rewardId, snapshot.now, snapshot.state)
+
     fun canStartReward(rewardId: String, snapshot: Snapshot): Boolean = spendable(rewardId, snapshot) > 0
 
     /** Whether [rewardId]'s apps and domains may be used right now. */
@@ -210,7 +231,12 @@ class Economy(val config: Config, val zone: ZoneId) {
         if (spendable > 0) return Gate.NoSession(spendable)
         if (snapshot.focus.isEmpty() && !snapshot.unlock.unlocked) return Gate.Locked(snapshot.unlock)
         val exhaustedFocus = snapshot.focus.filter { it.remainingMillis <= 0 }.maxByOrNull { it.occurrence.end }
-        return if (exhaustedFocus != null) Gate.FocusCapReached(exhaustedFocus.occurrence.end) else Gate.ZeroBalance
+        if (exhaustedFocus != null) return Gate.FocusCapReached(exhaustedFocus.occurrence.end)
+        if (config.rules.prepaid) {
+            val buyable = buyable(rewardId, snapshot)
+            if (buyable > 0) return Gate.NeedsPurchase(buyable)
+        }
+        return Gate.ZeroBalance
     }
 
     /** Work and productive progress for [day] given the replayed [state]. */
@@ -238,8 +264,39 @@ class Economy(val config: Config, val zone: ZoneId) {
         return when (session.kind) {
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
             SessionKind.REWARD -> settleReward(session, end, day, state)
+            SessionKind.PURCHASE -> settlePurchase(session, day, state)
         }
     }
+
+    /** Buys prepaid time: never more than [maxPurchase] allows at that moment (rule 15). */
+    private fun settlePurchase(session: Session, day: LocalDate, state: LedgerState): Pair<Settlement, LedgerState> {
+        val reward = config.reward(session.targetId)
+        if (!config.rules.prepaid || reward == null) return Settlement(session, day, session.start, null) to state
+        val bought = minOf(session.minutes.coerceAtLeast(0) * MINUTE, maxPurchase(reward.id, session.start, state))
+        val cost = reward.cost.pointsFor(bought)
+        val credit = state.credit + (reward.id to ((state.credit[reward.id] ?: 0) + bought))
+        val settlement = Settlement(session, day, session.start, null, spentPoints = cost, purchasedMillis = bought)
+        return settlement to state.copy(points = state.points - cost, credit = credit)
+    }
+
+    private fun maxPurchase(rewardId: String, t: Instant, state: LedgerState): Long {
+        val reward = config.reward(rewardId) ?: return 0
+        if (!config.rules.prepaid || blackoutAt(t) != null) return 0
+        val day = dayOf(t)
+        val inFocus = config.focusWindows.mapNotNull { f -> Windows.containing(f.window, t, zone)?.let { f to it } }
+        if (inFocus.isEmpty() && !unlockStatus(day, state).unlocked) return 0
+        val have = (state.credit[rewardId] ?: 0) + eligibleGrants(rewardId).sumOf { grantRemaining(it, day, state) }
+        var room = reward.cost.millisFor(state.points)
+        nextBlackoutStart(t)?.let { bed -> room = minOf(room, Duration.between(t, bed).toMillis() - have) }
+        inFocus.minOfOrNull { (f, occ) -> f.capMinutes * MINUTE - (state.focusUsed[FocusKey(f.id, occ.start)] ?: 0) }
+            ?.let { cap -> room = minOf(room, cap - have) }
+        return (room.coerceAtLeast(0) / MINUTE) * MINUTE
+    }
+
+    /** Start of the next blackout after [t], within [HORIZON]. */
+    private fun nextBlackoutStart(t: Instant): Instant? =
+        config.blackouts.flatMap { Windows.occurrences(it.window, t, t.plus(HORIZON), zone) }
+            .map { it.start }.filter { it.isAfter(t) }.minOrNull()
 
     private fun settleActivity(
         session: Session,
@@ -269,7 +326,9 @@ class Economy(val config: Config, val zone: ZoneId) {
         val cost = config.reward(session.targetId)?.cost ?: PointRate.ONE
         val grants = eligibleGrants(session.targetId)
         // Time left to run: free grant minutes first, then what the balance buys at this reward's price.
-        var balance = saturatingAdd(grants.sumOf { grantRemaining(it, day, state) }, cost.millisFor(state.points))
+        val prepaid = config.rules.prepaid
+        val paidTime = if (prepaid) state.credit[session.targetId] ?: 0 else cost.millisFor(state.points)
+        var balance = saturatingAdd(grants.sumOf { grantRemaining(it, day, state) }, paidTime)
         val focusUsed = state.focusUsed.toMutableMap()
         var t = session.start
         var reason: StopReason? = null
@@ -317,6 +376,12 @@ class Economy(val config: Config, val zone: ZoneId) {
                 grantUsed[key] = (grantUsed[key] ?: 0) + take
                 toCharge -= take
             }
+        }
+        if (prepaid) {
+            // Bought time was paid for at purchase; using it costs no more points.
+            val left = ((state.credit[session.targetId] ?: 0) - toCharge).coerceAtLeast(0)
+            val settlement = Settlement(session, day, t, reason, grantSpend = grantSpend, pointsTimeMillis = toCharge)
+            return settlement to state.copy(credit = state.credit + (session.targetId to left), grantUsed = grantUsed, focusUsed = focusUsed)
         }
         val spent = cost.pointsFor(toCharge).coerceAtMost(state.points.coerceAtLeast(0))
         val settlement = Settlement(
@@ -367,7 +432,8 @@ class Economy(val config: Config, val zone: ZoneId) {
     private fun rollWeek(state: LedgerState, day: LocalDate): LedgerState {
         if (!config.rules.weeklyReset) return state
         val week = mondayOf(day)
-        return if (state.pointsWeek == week) state else state.copy(points = 0, pointsWeek = week)
+        // Bought time was paid with this week's points, so it expires with them.
+        return if (state.pointsWeek == week) state else state.copy(points = 0, pointsWeek = week, credit = emptyMap())
     }
 
     private fun Map<LocalDate, Long>.plus(day: LocalDate, millis: Long) = this + (day to ((this[day] ?: 0) + millis))

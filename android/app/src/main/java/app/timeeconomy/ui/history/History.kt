@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import app.timeeconomy.ui.common.AppCard
@@ -62,9 +63,11 @@ data class HistoryScreenState(val data: Resource<Data> = Resource.loading()) {
         val start: LocalTime,
         val end: LocalTime,
         val durationMillis: Long,
-        /** Milli-points earned (activity) or spent (reward). */
+        /** Milli-points earned (activity) or spent (reward, purchase). */
         val amountPoints: Long,
         val note: String?,
+        /** Time bought, for purchases. */
+        val purchasedMillis: Long = 0,
     )
 }
 
@@ -98,6 +101,7 @@ class HistoryViewModel @Inject constructor(economyRepository: EconomyRepository)
                                 end = s.effectiveEnd.atZone(zone).toLocalTime(),
                                 durationMillis = s.durationMillis,
                                 amountPoints = if (isActivity) s.earnedPoints else s.spentPoints,
+                                purchasedMillis = s.purchasedMillis,
                                 note = when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
                                     StopReason.FOCUS_CAP_REACHED -> "stopped: focus cap"
@@ -158,21 +162,28 @@ fun HistoryScreenContent(state: HistoryScreenState, onNavigate: (HistoryNavInten
                             day.entries.forEachIndexed { i, entry ->
                                 if (i > 0) RowDivider()
                                 val isActivity = entry.kind == SessionKind.ACTIVITY
+                                val isPurchase = entry.kind == SessionKind.PURCHASE
                                 val tint = if (isActivity) colors.earn else colors.spend
                                 CardRow(
-                                    title = entry.name,
-                                    subtitle = listOfNotNull(
-                                        "${entry.start.format(TIME)}–${entry.end.format(TIME)} · ${formatMinutes(entry.durationMillis)}",
-                                        entry.note,
-                                    ).joinToString(" · "),
-                                    icon = iconForName(entry.name, isReward = !isActivity),
+                                    title = if (isPurchase) "Bought ${entry.name}" else entry.name,
+                                    subtitle = if (isPurchase) {
+                                        "${entry.start.format(TIME)} · ${formatMinutes(entry.purchasedMillis)}"
+                                    } else {
+                                        listOfNotNull(
+                                            "${entry.start.format(TIME)}–${entry.end.format(TIME)} · ${formatMinutes(entry.durationMillis)}",
+                                            entry.note,
+                                        ).joinToString(" · ")
+                                    },
+                                    icon = if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
                                     tint = tint,
                                 ) {
-                                    Text(
-                                        (if (isActivity) "+" else "-") + formatPoints(entry.amountPoints).removeSuffix(" pts"),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = tint,
-                                    )
+                                    // Using bought time costs no points, so show the time used instead.
+                                    val amount = when {
+                                        isActivity -> "+" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                        entry.amountPoints == 0L && !isPurchase -> formatMinutes(entry.durationMillis)
+                                        else -> "-" + formatPoints(entry.amountPoints).removeSuffix(" pts")
+                                    }
+                                    Text(amount, style = MaterialTheme.typography.titleMedium, color = tint)
                                 }
                             }
                         }

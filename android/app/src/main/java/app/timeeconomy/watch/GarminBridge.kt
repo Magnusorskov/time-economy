@@ -90,6 +90,13 @@ class GarminBridge @Inject constructor(
                     val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
                     controller.startFromWatch(id, kind, target, at)
                 }
+                "buy" -> {
+                    val id = msg["id"] as? String ?: return@launch
+                    val target = msg["target"] as? String ?: return@launch
+                    val minutes = (msg["minutes"] as? Number)?.toInt() ?: return@launch
+                    val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
+                    controller.buyFromWatch(id, target, minutes, at)
+                }
                 "stop" -> {
                     val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
                     controller.stopFromWatch(at)
@@ -125,14 +132,15 @@ class GarminBridge @Inject constructor(
             "pts" to (snap.points / 1000).toInt(),
             "acts" to config.activities.filterNot { it.archived }.map { listOf(it.id, it.name) },
             "rews" to config.rewards.filterNot { it.archived }.map {
-                listOf(it.id, it.name, (eco.spendable(it.id, snap) / 1000).toInt())
+                // Seconds of bought (or free) time left, and whole minutes that can be bought now.
+                listOf(it.id, it.name, (eco.spendable(it.id, snap) / 1000).toInt(), (eco.buyable(it.id, snap) / 60_000).toInt())
             },
         )
         snap.active?.let { active ->
             val s = active.session
             val name = when (s.kind) {
                 SessionKind.ACTIVITY -> config.activity(s.targetId)?.name
-                SessionKind.REWARD -> config.reward(s.targetId)?.name
+                SessionKind.REWARD, SessionKind.PURCHASE -> config.reward(s.targetId)?.name
             } ?: "?"
             out["act"] = buildMap<String, Any> {
                 put("kind", s.kind.name)
@@ -157,7 +165,7 @@ class GarminBridge @Inject constructor(
     private fun Map<String, Any>.signature(): List<Any?> = listOf(
         this["pts"],
         this["acts"],
-        (this["rews"] as List<List<Any>>).map { listOf(it[0], it[1], (it[2] as Int) / 60) },
+        (this["rews"] as List<List<Any>>).map { listOf(it[0], it[1], (it[2] as Int) / 60, it[3]) },
         (this["act"] as? Map<String, Any>)?.let { listOf(it["kind"], it["name"], it["start"], it["stop"]) },
         this["bed"],
         this["lock"],
