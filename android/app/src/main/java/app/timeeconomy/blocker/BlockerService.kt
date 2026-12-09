@@ -7,6 +7,7 @@ import app.timeeconomy.R
 import app.timeeconomy.core.Block
 import app.timeeconomy.core.Enforcer
 import app.timeeconomy.core.Foreground
+import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.Gate
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.EconomyRepository
@@ -41,6 +42,8 @@ class BlockerService : AccessibilityService() {
     private var foreground: Foreground? = null
     private var lockedRewardId: String? = null
     private var earnActivityId: String? = null
+    /** Class of the current Settings screen, e.g. "...UsageAccessSettingsActivity". */
+    private var windowClass: String? = null
 
     override fun onServiceConnected() {
         overlay = OverlayController(this)
@@ -57,7 +60,10 @@ class BlockerService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg in ignored) return
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> foreground = read(pkg)
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                windowClass = event.className?.toString()
+                foreground = read(pkg)
+            }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // Only browsers (the URL changes) and guarded screens need a closer look.
                 if (pkg != foreground?.packageName || (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES)) return
@@ -81,7 +87,9 @@ class BlockerService : AccessibilityService() {
         val url = BROWSER_URL_IDS[pkg]?.let { ids ->
             ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString() }
         }
-        val tamper = pkg in GUARDED_PACKAGES &&
+        // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
+        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true
+        val tamper = pkg in GUARDED_PACKAGES && !usageAccessScreen &&
             root?.findAccessibilityNodeInfosByText(getString(R.string.app_name))?.isNotEmpty() == true
         return Foreground(pkg, url, tamper)
     }
@@ -115,7 +123,8 @@ class BlockerService : AccessibilityService() {
             }
             is Block.LockedReward -> {
                 lockedRewardId = block.reward.id
-                val name = block.reward.name
+                // Blocked websites are all unlocked by one Browsing session.
+                val name = if (block.reward.id == BROWSING_REWARD_ID) "This website" else block.reward.name
                 when (val gate = block.gate) {
                     is Gate.Blackout -> LockOverlayState(
                         LockOverlayState.Kind.BEDTIME, "Bedtime", "$name is locked until ${time(gate.endsAt, live)}. Sleep well.",
@@ -140,9 +149,10 @@ class BlockerService : AccessibilityService() {
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
-                        "Start a session to use $name. You have ${formatMinutes(gate.spendableMillis)} available.",
+                        (if (block.reward.id == BROWSING_REWARD_ID) "Start Browsing to unlock all blocked websites." else "Start a session to use $name.") +
+                            " You have ${formatMinutes(gate.spendableMillis)} available.",
                         earnLabel = earnLabel,
-                        spendLabel = "Start $name (${formatMinutes(gate.spendableMillis)})",
+                        spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
                     )
                     Gate.Open -> return
                 }

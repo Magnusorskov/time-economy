@@ -150,18 +150,20 @@ final class SyncParsingTests: XCTestCase {
 }
 
 final class WebBlockerTests: XCTestCase {
-    func testBlocksLockedRewardsOnly() {
+    func testBrowsingUnlocksAllSitesAndSiteSessionsDont() {
         let tz = TimeZone(identifier: "Europe/Copenhagen")!
         let yt = Reward(id: "yt", name: "YouTube", domains: ["www.YouTube.com"])
         let rd = Reward(id: "rd", name: "Reddit", domains: ["reddit.com"])
         let soft = Reward(id: "soft", name: "News", domains: ["news.com"], hardBlock: false)
-        let e = Economy(config: Config(activities: [Activity(id: "c", name: "Coding", earn: PointRate(1000))], rewards: [yt, rd, soft]), timeZone: tz)
+        let browsing = Reward(id: browsingRewardId, name: "Browsing", hardBlock: false)
+        let e = Economy(config: Config(activities: [Activity(id: "c", name: "Coding", earn: PointRate(1000))],
+                                       rewards: [yt, rd, soft, browsing]), timeZone: tz)
         let now: Millis = 1_796_823_980_000
-        let sessions = [
-            Session(id: "a", kind: .ACTIVITY, targetId: "c", start: now - 3_600_000, end: now - 1_800_000),
-            Session(id: "r", kind: .REWARD, targetId: "yt", start: now - 60_000),
-        ]
-        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot(sessions, now: now)), ["reddit.com"])
+        let earn = Session(id: "a", kind: .ACTIVITY, targetId: "c", start: now - 3_600_000, end: now - 1_800_000)
+        let ytSession = Session(id: "r", kind: .REWARD, targetId: "yt", start: now - 60_000)
+        let browse = Session(id: "b", kind: .REWARD, targetId: browsingRewardId, start: now - 60_000)
+        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([earn, ytSession], now: now)), ["youtube.com", "reddit.com"])
+        XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([earn, browse], now: now)), [])
         XCTAssertEqual(WebBlocker.blockedDomains(e, e.snapshot([], now: now)), ["youtube.com", "reddit.com"])
     }
 }

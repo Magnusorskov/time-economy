@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
@@ -41,6 +42,7 @@ sealed class ManageNavIntent {
     data object Rewards : ManageNavIntent()
     data object Grants : ManageNavIntent()
     data object UnlockRules : ManageNavIntent()
+    data object Suggestions : ManageNavIntent()
     data object Schedules : ManageNavIntent()
     data object Protection : ManageNavIntent()
     data object Account : ManageNavIntent()
@@ -70,6 +72,7 @@ fun ManageScreenContent(state: ManageScreenState, onNavigate: (ManageNavIntent) 
                 Entry(Icons.Default.Today, "Daily free grants", "Free minutes each day for chosen rewards", locked) { onNavigate(ManageNavIntent.Grants) }
                 Entry(Icons.Default.LockClock, "Unlock rules", "Work and productive time first, weekly reset", locked) { onNavigate(ManageNavIntent.UnlockRules) }
                 Entry(Icons.Default.Schedule, "Schedules", "Sleep blackouts and focus window caps", locked) { onNavigate(ManageNavIntent.Schedules) }
+                Entry(Icons.Default.Insights, "Block suggestions", "Your most-used apps that aren't rewards yet", locked) { onNavigate(ManageNavIntent.Suggestions) }
                 Entry(Icons.Default.Shield, "Blocking & protection", "Setup, strict mode and emergency unlock", false) { onNavigate(ManageNavIntent.Protection) }
                 Entry(Icons.Default.CloudSync, "Sync account", "Keep your phone and Mac in step", false) { onNavigate(ManageNavIntent.Account) }
             }

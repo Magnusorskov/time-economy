@@ -91,6 +91,8 @@ struct SettingsView: View {
             } header: { Text("Schedules") }
 
             Section { RulesEditor(saved: c.rules) } header: { Text("Unlock rules") }
+
+            Section { ChromeSuggestions() } header: { Text("Block suggestions from Chrome") }
         }
         .sheet(item: $editing) { e in
             switch e {
@@ -111,6 +113,63 @@ struct SettingsView: View {
             Spacer()
             Button("Edit", action: edit)
         }
+    }
+}
+
+/// The sites you spent most time on in Chrome this week that aren't blocked yet.
+private struct ChromeSuggestions: View {
+    @EnvironmentObject var model: AppModel
+    @State private var sites: [SiteUsage]?
+
+    var body: some View {
+        let c = model.config
+        let blocked = c.rewards.flatMap(\.domains)
+        let open = (sites ?? []).filter { s in !blocked.contains { DomainMatcher.matches(host: s.domain, domain: $0) } }
+            .filter { $0.millis >= 5 * minuteMillis || $0.visits >= 20 }
+            .prefix(12)
+        if sites == nil {
+            Button("Scan the last 7 days of Chrome history") { scan() }
+            Text("Read on this Mac only. Nothing is uploaded.").font(.caption).foregroundStyle(.secondary)
+        } else if open.isEmpty {
+            Text(ChromeHistory.historyFiles().isEmpty ? "Chrome history wasn't found on this Mac." : "Nothing to suggest right now.")
+                .foregroundStyle(.secondary)
+            Button("Scan again") { scan() }
+        } else {
+            ForEach(Array(open), id: \.domain) { s in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(s.domain)
+                        Text("\(formatMinutes(s.millis)) in 7 days · \(s.visits) visits").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Menu("Block") {
+                        Button("As its own reward") { add(s.domain, to: nil) }
+                        ForEach(c.rewards.filter { !$0.archived && !$0.domains.isEmpty }) { r in
+                            Button("Add to \(r.name)") { add(s.domain, to: r) }
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+            Button("Scan again") { scan() }
+        }
+    }
+
+    private func scan() {
+        Task.detached {
+            let found = ChromeHistory.topSites()
+            await MainActor.run { sites = found }
+        }
+    }
+
+    private func add(_ domain: String, to reward: Reward?) {
+        if var r = reward {
+            r.domains.insert(domain)
+            model.store.save(reward: r)
+        } else {
+            model.store.save(reward: Reward(id: UUID().uuidString.lowercased(), name: domain, domains: [domain], cost: PointRate(3000)))
+        }
+        model.configChanged()
     }
 }
 

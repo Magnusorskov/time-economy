@@ -34,3 +34,6 @@ session log. The reference implementation is `android/core` and its tests.
     cap; a reward started there stops when the window ends if the day is still locked.
 13. **Emergency unlock.** A trusted person's password lifts enforcement for 1 hour. Without it, a
     fallback request lifts enforcement for 1 hour after an 8-hour wait.
+14. **Browsing.** Websites are not unlocked per reward. A running session of the Browsing reward
+    (fixed id `24fa40fe-8ce0-3257-834d-f2fdd82de21c`) unlocks every blocked website at once, in phone
+    browsers and on the Mac; a session for an app reward doesn't unlock that reward's websites.

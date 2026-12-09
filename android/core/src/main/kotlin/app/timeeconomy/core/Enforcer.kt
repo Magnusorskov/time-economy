@@ -31,11 +31,19 @@ object Enforcer {
         if (foreground.tamperScreen && protection.strict) return Block.Tamper
 
         val matcher = RewardMatcher(economy.config.rewards)
-        val reward = matcher.forPackage(foreground.packageName)
-            ?: foreground.url?.let { matcher.forUrl(it) }
-            ?: return null
-        if (!reward.hardBlock) return null
-        val gate = economy.gate(reward.id, snapshot)
-        return if (gate == Gate.Open) null else Block.LockedReward(reward, gate)
+        val app = matcher.forPackage(foreground.packageName)
+        if (app != null) {
+            if (!app.hardBlock) return null
+            val gate = economy.gate(app.id, snapshot)
+            return if (gate == Gate.Open) null else Block.LockedReward(app, gate)
+        }
+
+        // A website: blocked sites are unlocked all at once by a Browsing session, not per site.
+        val site = foreground.url?.let { matcher.forUrl(it) } ?: return null
+        if (!site.hardBlock) return null
+        val browsing = economy.config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }
+            ?: return economy.gate(site.id, snapshot).let { if (it == Gate.Open) null else Block.LockedReward(site, it) }
+        val gate = economy.sessionGate(browsing.id, snapshot)
+        return if (gate == Gate.Open) null else Block.LockedReward(browsing, gate)
     }
 }

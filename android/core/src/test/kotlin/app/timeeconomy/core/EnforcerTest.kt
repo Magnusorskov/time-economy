@@ -48,6 +48,25 @@ class EnforcerTest {
     }
 
     @Test
+    fun `websites unlock all at once with Browsing, and an app session doesn't unlock its site`() {
+        val browsing = Reward(BROWSING_REWARD_ID, "Browsing", hardBlock = false)
+        val e = Economy(economy.config.copy(rewards = listOf(yt, reading, browsing)), zone)
+        val earned = Session("a", SessionKind.ACTIVITY, "c", noon.minusSeconds(3600), noon.minusSeconds(1800))
+        val chrome = Foreground("com.android.chrome", "m.youtube.com/watch")
+
+        val appSession = listOf(earned, Session("r", SessionKind.REWARD, "yt", noon.minusSeconds(60)))
+        val locked = Enforcer.decide(e, e.snapshot(appSession, noon), chrome, Protection())
+        assertEquals(browsing, (locked as Block.LockedReward).reward)
+
+        val browse = listOf(earned, Session("b", SessionKind.REWARD, BROWSING_REWARD_ID, noon.minusSeconds(60)))
+        assertNull(Enforcer.decide(e, e.snapshot(browse, noon), chrome, Protection()))
+        // Browsing doesn't unlock the YouTube app.
+        assertIs<Block.LockedReward>(Enforcer.decide(e, e.snapshot(browse, noon), Foreground("com.google.android.youtube"), Protection()))
+        // Normal sites stay usable.
+        assertNull(Enforcer.decide(e, e.snapshot(emptyList(), noon), Foreground("com.android.chrome", "wikipedia.org"), Protection()))
+    }
+
+    @Test
     fun `shows bedtime during a blackout`() {
         val block = Enforcer.decide(economy, snap(night), Foreground("com.google.android.youtube"), Protection())
         assertIs<Gate.Blackout>((block as Block.LockedReward).gate)
