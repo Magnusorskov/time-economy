@@ -134,4 +134,43 @@ class PrepaidTest {
         )
         assertEquals(at("2026-12-07T10:00"), sessions.first { it.id == "a" }.end)
     }
+
+    @Test
+    fun `nothing can be bought while the day is locked, except in the work break up to its cap`() {
+        val gated = config.copy(
+            rules = Rules(prepaid = true, workMinutes = Rules.sameEveryDay(60)),
+            focusWindows = listOf(FocusWindow("break", TimeWindow(LocalTime.of(12, 0), LocalTime.of(13, 0)), capMinutes = 20)),
+        )
+        val e = Economy(gated, ZONE)
+        val sessions = listOf(earn("a", "2026-12-07T08:00", "2026-12-07T10:00"))
+        assertEquals(0, e.buyable(youtube.id, e.snapshot(sessions, at("2026-12-07T11:00"))))
+        assertEquals(20 * MIN, e.buyable(youtube.id, e.snapshot(sessions, at("2026-12-07T12:10"))))
+        val bought = e.snapshot(sessions + buy("b", youtube, "2026-12-07T12:10", 60), at("2026-12-07T12:11"))
+        assertEquals(20 * MIN, bought.credit(youtube.id))
+        assertEquals(0, e.buyable(youtube.id, bought))
+    }
+
+    @Test
+    fun `daily grant minutes are used before bought time`() {
+        val e = Economy(config.copy(grants = listOf(DailyGrant("g", "YT", 5, setOf(youtube.id)))), ZONE)
+        val snap = e.snapshot(
+            listOf(
+                earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+                buy("b", youtube, "2026-12-07T10:00", 10),
+                use("u", youtube, "2026-12-07T10:10", "2026-12-07T10:18"),
+            ),
+            at("2026-12-07T11:00"),
+        )
+        assertEquals(0, e.grantRemaining("g", snap))
+        assertEquals(7 * MIN, snap.credit(youtube.id))
+    }
+
+    @Test
+    fun `the warning fires 5 minutes before bought time runs out`() {
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 10), use("u", youtube, "2026-12-07T10:00", null)),
+            at("2026-12-07T10:01"),
+        )
+        assertEquals(at("2026-12-07T10:05"), snap.active!!.warnAt)
+    }
 }

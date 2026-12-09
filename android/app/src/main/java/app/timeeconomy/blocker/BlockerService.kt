@@ -9,6 +9,8 @@ import app.timeeconomy.core.Enforcer
 import app.timeeconomy.core.Foreground
 import app.timeeconomy.core.BROWSING_REWARD_ID
 import app.timeeconomy.core.Gate
+import app.timeeconomy.core.Meter
+import app.timeeconomy.core.MeterAction
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
@@ -267,17 +269,20 @@ class BlockerService : AccessibilityService() {
         val snap = live.snapshot
         if (!economy.config.rules.prepaid || protectionRepository.protection.value.emergencyUnlocked) return false
         val target = fg?.let { rewardInFront(economy.config, it) }
-        val active = snap.active?.takeIf { it.session.kind == SessionKind.REWARD && !it.expired(snap.now) }
         // In a browser whose address bar can't be read right now, keep things as they are.
         val unknown = fg != null && fg.packageName in BROWSER_URL_IDS && fg.url == null
-        if (active != null && !unknown && active.session.targetId != target) {
-            scope.launch { sessionController.stopReward(active.session.targetId) }
+        return when (val action = Meter.decide(economy, snap, target, unknown, sessionController.localRewardSessionId)) {
+            MeterAction.None -> false
+            is MeterAction.Stop -> {
+                scope.launch { sessionController.stopReward(snap.active?.session?.targetId ?: return@launch) }
+                false
+            }
+            is MeterAction.Start -> {
+                if (overlay.isShowing) overlay.hide()
+                scope.launch { sessionController.startReward(action.rewardId) }
+                true
+            }
         }
-        if (target == null || active?.session?.targetId == target) return false
-        if (economy.spendable(target, snap) <= 0) return false
-        if (overlay.isShowing) overlay.hide()
-        scope.launch { sessionController.startReward(target) }
-        return true
     }
 
     /** The reward whose time is used by what's in front: an app's reward, or Browsing for a blocked site. */

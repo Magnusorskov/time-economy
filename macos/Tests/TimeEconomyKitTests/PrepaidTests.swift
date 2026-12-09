@@ -111,4 +111,36 @@ final class PrepaidTests: XCTestCase {
         let s = e.normalize([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T09:30", 5)])
         XCTAssertEqual(s.first { $0.id == "a" }?.end, at("2026-12-07T10:00"))
     }
+
+    func testNoBuyingWhileLockedExceptInWorkBreak() {
+        var c = config
+        c.rules = Rules(workMinutes: Rules.sameEveryDay(60), prepaid: true)
+        c.windows = [ScheduleWindow(id: "break", type: .FOCUS, window: TimeWindow(startMinute: 12 * 60, endMinute: 13 * 60), capMinutes: 20)]
+        let e = Economy(config: c, timeZone: cph)
+        let sessions = [earn("a", "2026-12-07T08:00", "2026-12-07T10:00")]
+        XCTAssertEqual(e.buyable(youtube.id, e.snapshot(sessions, now: at("2026-12-07T11:00"))), 0)
+        XCTAssertEqual(e.buyable(youtube.id, e.snapshot(sessions, now: at("2026-12-07T12:10"))), 20 * MIN)
+        let bought = e.snapshot(sessions + [buy("b", youtube, "2026-12-07T12:10", 60)], now: at("2026-12-07T12:11"))
+        XCTAssertEqual(bought.credit(youtube.id), 20 * MIN)
+        XCTAssertEqual(e.buyable(youtube.id, bought), 0)
+    }
+
+    func testGrantsUsedBeforeBoughtTime() {
+        var c = config
+        c.grants = [DailyGrant(id: "g", name: "YT", minutesPerDay: 5, rewardIds: [youtube.id])]
+        let e = Economy(config: c, timeZone: cph)
+        let snap = e.snapshot([
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T10:00", 10),
+            use("u", youtube, "2026-12-07T10:10", "2026-12-07T10:18"),
+        ], now: at("2026-12-07T11:00"))
+        XCTAssertEqual(e.grantRemaining("g", snap), 0)
+        XCTAssertEqual(snap.credit(youtube.id), 7 * MIN)
+    }
+
+    func testWarningFiveMinutesBeforeEnd() {
+        let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:00", 10),
+                               use("u", youtube, "2026-12-07T10:00", nil)], now: at("2026-12-07T10:01"))
+        XCTAssertEqual(snap.active?.warnAt, at("2026-12-07T10:05"))
+    }
 }

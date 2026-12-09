@@ -38,6 +38,9 @@ class SessionController @Inject constructor(
     private val prefs by lazy { context.getSharedPreferences("metering", Context.MODE_PRIVATE) }
     private fun startedHere(id: String) = prefs.getString(KEY_LOCAL_REWARD, null) == id
 
+    /** Id of the last reward session started on this phone (see [stopReward]). */
+    val localRewardSessionId: String? get() = prefs.getString(KEY_LOCAL_REWARD, null)
+
     suspend fun stop() = sessions.stopRunning()
 
     /** Stops the running reward session if this phone started it (used when its app leaves the screen). */

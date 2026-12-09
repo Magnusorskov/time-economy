@@ -174,17 +174,17 @@ final class AppModel: ObservableObject {
         case .browser(_, nil): siteInFront = nil // can't tell: keep things as they are
         case .browser(_, let url?): siteInFront = SiteMeter.isBlocked(url, WebBlocker.allDomains(economy))
         }
-        let active = snapshot.active.flatMap { $0.session.kind == .REWARD && !$0.expired(now) ? $0 : nil }
-        if let a = active, a.session.targetId == browsingRewardId, a.session.id == meteredSessionId, siteInFront == false {
-            store.stop(a.session.id, at: now)
+        switch Meter.decide(economy, snapshot, inFront: siteInFront == true ? browsingRewardId : nil,
+                            unknown: siteInFront == nil, startedHere: meteredSessionId) {
+        case .none: return
+        case .stop(let id):
+            store.stop(id, at: now)
             afterChange()
-            return
-        }
-        guard siteInFront == true, active?.session.targetId != browsingRewardId,
-              economy.spendable(browsingRewardId, snapshot) > 0 else { return }
-        if let started = store.start(.REWARD, browsingRewardId, now: now) {
-            meteredSessionId = started.id
-            afterChange()
+        case .start(let rewardId):
+            if let started = store.start(.REWARD, rewardId, now: now) {
+                meteredSessionId = started.id
+                afterChange()
+            }
         }
     }
 

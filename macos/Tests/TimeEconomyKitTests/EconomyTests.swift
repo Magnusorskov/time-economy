@@ -280,4 +280,41 @@ extension EconomyTests {
         let snap = e.snapshot([act("c", coding, "2026-12-12T10:00", "2026-12-12T10:30")], now: at("2026-12-12T11:00"))
         XCTAssertTrue(snap.unlock.unlocked)
     }
+
+    func testGrantsResetAtMidnight() {
+        var c = base
+        c.grants = [DailyGrant(id: "g", name: "Docs", minutesPerDay: 30, rewardIds: [docs.id])]
+        let e = Economy(config: c, timeZone: cph)
+        let sessions = [rew("r", docs, "2026-12-07T20:00", "2026-12-07T20:20")]
+        XCTAssertEqual(e.grantRemaining("g", e.snapshot(sessions, now: at("2026-12-07T21:00"))), 10 * MIN)
+        XCTAssertEqual(e.grantRemaining("g", e.snapshot(sessions, now: at("2026-12-08T09:00"))), 30 * MIN)
+    }
+
+    func testBlackoutOnlyOnItsDays() {
+        var c = base
+        c.windows = [window("sleep", .BLACKOUT, 22 * 60 + 30, 6 * 60 + 30, days: [7])]
+        let e = Economy(config: c, timeZone: cph)
+        XCTAssertNil(e.blackoutAt(at("2026-12-07T23:00")))
+        XCTAssertEqual(e.blackoutAt(at("2026-12-07T01:00"))?.end, at("2026-12-07T06:30"))
+    }
+
+    func testGateOpenOnlyForRunningRewardWithTime() {
+        let e = Economy(config: base, timeZone: cph)
+        let sessions = [act("a", coding, "2026-12-07T09:00", "2026-12-07T09:30"), rew("r", youtube, "2026-12-07T10:00", nil)]
+        let snap = e.snapshot(sessions, now: at("2026-12-07T10:05"))
+        XCTAssertEqual(e.gate(youtube.id, snap), .open)
+        if case .noSession = e.gate(reddit.id, snap) {} else { XCTFail("expected noSession") }
+        XCTAssertEqual(e.gate(reading.id, snap), .open)
+        let later = e.snapshot(sessions, now: at("2026-12-07T10:15"))
+        XCTAssertTrue(later.active!.expired(later.now))
+        XCTAssertEqual(e.gate(youtube.id, later), .zeroBalance)
+    }
+
+    func testBalanceNeverNegative() {
+        let e = Economy(config: base, timeZone: cph)
+        let snap = e.snapshot([rew("r1", youtube, "2026-12-07T10:00", "2026-12-07T11:00"),
+                               rew("r2", reddit, "2026-12-07T11:00", "2026-12-07T12:00")], now: at("2026-12-07T13:00"))
+        XCTAssertEqual(snap.points, 0)
+        XCTAssertTrue(snap.settlements.allSatisfy { $0.spentPoints == 0 && $0.grantSpend.isEmpty })
+    }
 }

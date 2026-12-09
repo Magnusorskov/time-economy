@@ -27,6 +27,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.timeeconomy.core.Hours
 import app.timeeconomy.core.Rules
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.ui.common.BackTopBar
@@ -77,21 +78,9 @@ data class UnlockRulesForm(
     }
 }
 
-/** 378 -> "6:18"; 0 -> "". */
-fun formatHours(minutes: Int): String = if (minutes <= 0) "" else "%d:%02d".format(minutes / 60, minutes % 60)
+fun formatHours(minutes: Int): String = Hours.format(minutes)
 
-/** "6:18" or "6.3" (hours) -> minutes; blank = 0; null when it can't be read. */
-fun parseHours(text: String): Int? {
-    val t = text.trim()
-    if (t.isEmpty()) return 0
-    val parts = t.split(":")
-    if (parts.size == 2) {
-        val h = parts[0].toIntOrNull() ?: return null
-        val m = parts[1].toIntOrNull() ?: return null
-        return if (h in 0..24 && m in 0..59) h * 60 + m else null
-    }
-    return t.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..24.0 }?.let { Math.round(it * 60).toInt() }
-}
+fun parseHours(text: String): Int? = Hours.parse(text)
 
 private fun List<String>.toWeek(): Map<DayOfWeek, Int>? {
     val minutes = map { parseHours(it) ?: return null }

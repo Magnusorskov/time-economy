@@ -446,17 +446,6 @@ private struct RulesEditor: View {
 
 private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-/// "6:18" or "6.3" (hours) -> minutes; empty = 0.
-func parseHours(_ text: String) -> Int? {
-    let t = text.trimmingCharacters(in: .whitespaces)
-    if t.isEmpty { return 0 }
-    let parts = t.split(separator: ":", omittingEmptySubsequences: false)
-    if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), h >= 0, (0..<60).contains(m), h <= 24 { return h * 60 + m }
-    guard parts.count == 1, let h = Double(t.replacingOccurrences(of: ",", with: ".")), h >= 0, h <= 24 else { return nil }
-    return Int((h * 60).rounded())
-}
+func parseHours(_ text: String) -> Int? { Hours.parse(text) }
 
-/// 378 -> "6:18"; 0 -> "".
-func formatHours(_ minutes: Int) -> String {
-    minutes <= 0 ? "" : String(format: "%d:%02d", minutes / 60, minutes % 60)
-}
+func formatHours(_ minutes: Int) -> String { Hours.format(minutes) }
