@@ -255,7 +255,10 @@ class DashboardViewModel @Inject constructor(
                         it > 0 && snap.onBreak == null && !snap.breakTakenToday && snap.blackout == null &&
                             snap.unlock.workDay && !snap.unlock.unlocked
                     } ?: 0,
-                    activities = e.config.activities.filter { !it.archived },
+                    // With no work hours set (the Work rule switched off), Work isn't shown.
+                    activities = e.config.activities.filter {
+                        !it.archived && !(it.work && e.config.rules.workMinutesInWeek(false) + e.config.rules.workMinutesInWeek(true) == 0)
+                    },
                     rewards = e.config.rewards.filter { !it.archived }.map { r ->
                         DashboardScreenState.RewardItem(
                             reward = r,
@@ -773,7 +776,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
         title = { Text("Buy ${r.reward.name} time") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     Pill(formatPoints(points), colors.earn)
                     if (r.creditMillis + r.grantMillis > 0) Pill("${formatMinutes(r.creditMillis + r.grantMillis)} left", colors.spend)
                 }

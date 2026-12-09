@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -73,6 +74,10 @@ data class UnlockRulesForm(
     val weeklyReset: Boolean = false,
     /** Work break length in minutes ("0" or blank = no break button). */
     val breakMinutes: String = "",
+    /** Each rule's switch. Off = the rule's value is saved as 0 (the typed values are kept while editing). */
+    val workOn: Boolean = true,
+    val productiveOn: Boolean = true,
+    val breakOn: Boolean = true,
 ) {
     companion object {
         fun from(r: Rules, today: LocalDate) = UnlockRulesForm(
@@ -80,9 +85,12 @@ data class UnlockRulesForm(
             weekB = DayOfWeek.entries.map { formatHours(r.workMinutesB[it] ?: 0) },
             alternating = r.weekAMonday != null,
             thisWeekIsB = r.isWeekB(today),
-            productiveMinutes = r.productiveMinutesPerDay.toString(),
             weeklyReset = r.weeklyReset,
-            breakMinutes = r.breakMinutes.toString(),
+            breakMinutes = r.breakMinutes.takeIf { it > 0 }?.toString() ?: "30",
+            productiveMinutes = r.productiveMinutesPerDay.takeIf { it > 0 }?.toString() ?: "30",
+            workOn = r.workMinutes.values.any { it > 0 } || r.workMinutesB.values.any { it > 0 },
+            productiveOn = r.productiveMinutesPerDay > 0,
+            breakOn = r.breakMinutes > 0,
         )
     }
 }
@@ -114,8 +122,15 @@ data class UnlockRulesScreenState(
         get() {
             val f = shown ?: return null
             val d = data.data ?: return null
-            val productive = f.productiveMinutes.trim().toIntOrNull()?.takeIf { it in 0..1440 } ?: return null
-            val breakMinutes = f.breakMinutes.trim().ifEmpty { "0" }.toIntOrNull()?.takeIf { it in 0..240 } ?: return null
+            val productive = if (!f.productiveOn) 0 else f.productiveMinutes.trim().toIntOrNull()?.takeIf { it in 1..1440 } ?: return null
+            // The work break lives under Work: no work rule, no break.
+            val breakMinutes = if (!f.breakOn || !f.workOn) 0 else f.breakMinutes.trim().toIntOrNull()?.takeIf { it in 1..240 } ?: return null
+            if (!f.workOn) {
+                return d.saved.copy(
+                    workMinutes = emptyMap(), workMinutesB = emptyMap(), weekAMonday = null,
+                    productiveMinutesPerDay = productive, weeklyReset = f.weeklyReset, breakMinutes = breakMinutes,
+                )
+            }
             val weekA = f.weekA.toWeek() ?: return null
             val anchor = if (!f.alternating) null else {
                 val monday = d.today.with(DayOfWeek.MONDAY)
@@ -205,10 +220,8 @@ fun UnlockRulesScreenContent(
             ) {
                 AppCard(ScreenPadding) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            IconBadge(Icons.Default.Work, colors.earn)
-                            Text("Work", style = MaterialTheme.typography.titleMedium)
-                        }
+                        RuleHeader(Icons.Default.Work, colors.earn, "Work hours", form.workOn) { change(form.copy(workOn = it)) }
+                        if (form.workOn) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Alternating weeks (A/B)", Modifier.weight(1f))
                             Switch(checked = form.alternating, onCheckedChange = { change(form.copy(alternating = it)) })
@@ -241,32 +254,23 @@ fun UnlockRulesScreenContent(
                                 Text(state.total(form.weekB)?.let(::formatHours)?.ifEmpty { "0:00" } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                             }
                         }
-                    }
-                }
-                AppCard(ScreenPadding) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            IconBadge(Icons.Default.Bolt, colors.earn)
-                            Text("Productive time", style = MaterialTheme.typography.titleMedium)
-                        }
-                        OutlinedTextField(
-                            value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
-                            label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
-                    }
-                }
-                AppCard(ScreenPadding) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            IconBadge(Icons.Default.Coffee, colors.night)
-                            Text("Work break", style = MaterialTheme.typography.titleMedium)
-                        }
-                        OutlinedTextField(
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        RuleHeader(Icons.Default.Coffee, colors.night, "Work break", form.breakOn) { change(form.copy(breakOn = it)) }
+                        if (form.breakOn) OutlinedTextField(
                             value = form.breakMinutes, onValueChange = { change(form.copy(breakMinutes = it)) },
                             label = { Text("Break length (minutes)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            supportingText = { Text("Today shows a Start break button on workdays. During the break you can use rewards before the day is unlocked. Once a day; 0 turns it off.") },
+                        )
+                        }
+                    }
+                }
+                AppCard(ScreenPadding) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RuleHeader(Icons.Default.Bolt, colors.earn, "Productive time", form.productiveOn) { change(form.copy(productiveOn = it)) }
+                        if (form.productiveOn) OutlinedTextField(
+                            value = form.productiveMinutes, onValueChange = { change(form.copy(productiveMinutes = it)) },
+                            label = { Text("Minutes per day") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
                     }
                 }
@@ -283,6 +287,22 @@ fun UnlockRulesScreenContent(
                 }
             }
         }
+    }
+}
+
+/** A rule's title with its on/off switch; the rule's settings only show while it's on. */
+@Composable
+private fun RuleHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    title: String,
+    on: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        IconBadge(icon, tint)
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = onChange)
     }
 }
 

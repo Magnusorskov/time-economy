@@ -413,6 +413,11 @@ private struct RulesEditor: View {
     @State private var thisWeekIsB = false
     @State private var productive = ""
     @State private var weeklyReset = false
+    @State private var breakLength = ""
+    /// Each rule's switch; off saves it as 0 and hides its fields.
+    @State private var workOn = true
+    @State private var productiveOn = true
+    @State private var breakOn = true
 
     private var thisMonday: Day { model.economy.mondayOf(model.economy.dayOf(.now())) }
 
@@ -426,15 +431,32 @@ private struct RulesEditor: View {
     }
 
     private var parsed: Rules? {
-        guard let a = byDay(weekA), let p = Int(productive), p >= 0 else { return nil }
-        guard alternating else { return Rules(workMinutes: a, productiveMinutesPerDay: p, weeklyReset: weeklyReset) }
+        // Start from the saved rules so settings not edited here (prepaid, ...) are kept.
+        var rules = saved
+        rules.weeklyReset = weeklyReset
+        if productiveOn {
+            guard let p = Int(productive), (1...1440).contains(p) else { return nil }
+            rules.productiveMinutesPerDay = p
+        } else { rules.productiveMinutesPerDay = 0 }
+        if breakOn && workOn {
+            guard let b = Int(breakLength), (1...240).contains(b) else { return nil }
+            rules.breakMinutes = b
+        } else { rules.breakMinutes = 0 }
+        guard workOn else {
+            rules.workMinutes = [:]; rules.workMinutesB = [:]; rules.weekAMonday = nil
+            return rules
+        }
+        guard let a = byDay(weekA) else { return nil }
+        rules.workMinutes = a
+        guard alternating else { rules.weekAMonday = nil; return rules }
         guard let b = byDay(weekB) else { return nil }
         // Keep the saved anchor if it already gives this week the chosen letter.
-        let anchor: Day = {
+        rules.weekAMonday = {
             if let old = saved.weekAMonday, model.economy.isWeekB(thisMonday) == thisWeekIsB { return old }
             return thisWeekIsB ? model.economy.addingDays(thisMonday, 7) : thisMonday
         }()
-        return Rules(workMinutes: a, weekAMonday: anchor, workMinutesB: b, productiveMinutesPerDay: p, weeklyReset: weeklyReset)
+        rules.workMinutesB = b
+        return rules
     }
 
     private func total(_ texts: [String]) -> String {
@@ -442,6 +464,25 @@ private struct RulesEditor: View {
     }
 
     var body: some View {
+        Group {
+            Toggle("Work hours", isOn: $workOn).font(.headline)
+            if workOn { workFields }
+            Toggle("Productive time", isOn: $productiveOn).font(.headline)
+            if productiveOn { TextField("Minutes per day", text: $productive) }
+            Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
+            HStack {
+                Spacer()
+                Button("Save rules") {
+                    if let r = parsed { model.store.save(rules: r); model.configChanged() }
+                }
+                .disabled(parsed == nil || parsed == saved)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: saved) { load() }
+    }
+
+    @ViewBuilder private var workFields: some View {
         Group {
             Toggle("Alternating weeks (A/B)", isOn: $alternating)
             if alternating {
@@ -470,18 +511,9 @@ private struct RulesEditor: View {
                     if alternating { Text(total(weekB)).font(.callout.weight(.semibold)) }
                 }
             }
-            TextField("Productive minutes per day", text: $productive)
-            Toggle("Points expire every Monday 00:00", isOn: $weeklyReset)
-            HStack {
-                Spacer()
-                Button("Save rules") {
-                    if let r = parsed { model.store.save(rules: r); model.configChanged() }
-                }
-                .disabled(parsed == nil || parsed == saved)
-            }
+            Toggle("Work break", isOn: $breakOn)
+            if breakOn { TextField("Break length (minutes)", text: $breakLength) }
         }
-        .onAppear(perform: load)
-        .onChange(of: saved) { load() }
     }
 
     private func load() {
@@ -489,7 +521,12 @@ private struct RulesEditor: View {
         weekB = (1...7).map { formatHours(saved.workMinutesB[$0] ?? 0) }
         alternating = saved.weekAMonday != nil
         thisWeekIsB = saved.weekAMonday != nil && model.economy.isWeekB(thisMonday)
-        productive = String(saved.productiveMinutesPerDay); weeklyReset = saved.weeklyReset
+        weeklyReset = saved.weeklyReset
+        workOn = saved.workMinutesInWeek(weekB: false) + saved.workMinutesInWeek(weekB: true) > 0
+        productiveOn = saved.productiveMinutesPerDay > 0
+        productive = String(saved.productiveMinutesPerDay > 0 ? saved.productiveMinutesPerDay : 30)
+        breakOn = saved.breakMinutes > 0
+        breakLength = String(saved.breakMinutes > 0 ? saved.breakMinutes : 30)
     }
 }
 

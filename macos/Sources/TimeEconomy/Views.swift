@@ -49,7 +49,9 @@ struct MenuContent: View {
                 }
 
                 SectionLabel("Earn")
-                ForEach(model.config.activities.filter { !$0.archived }) { a in
+                // With no work hours set (the Work rule switched off), Work isn't shown.
+                let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
+                ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
                     Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
                         subtitle: a.work ? "Work" : "Productive", rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
