@@ -194,7 +194,7 @@ final class AppModel: ObservableObject {
         case .zeroBalance:
             info = BlockedInfo(host: host, title: "Out of points", message: "You have \(formatPoints(snapshot.points)). Start an activity from the menu bar to earn more.", buyOptions: [], cost: cost)
         case .needsPurchase:
-            info = BlockedInfo(host: host, title: "Buy Browsing time", message: "You have \(formatPoints(snapshot.points)). Time only counts while a blocked site is in front.", buyOptions: buyOptions(browsingRewardId), cost: cost)
+            info = BlockedInfo(host: host, title: "Buy Browsing time", message: "You have \(formatPoints(snapshot.points)).", buyOptions: buyOptions(browsingRewardId), cost: cost)
         }
         blockedPanel.show(info, onBuy: { [weak self] minutes in
             self?.buy(browsingRewardId, minutes: minutes)

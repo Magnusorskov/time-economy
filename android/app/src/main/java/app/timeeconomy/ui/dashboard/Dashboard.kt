@@ -2,6 +2,7 @@ package app.timeeconomy.ui.dashboard
 
 import app.timeeconomy.ui.common.Coin
 import app.timeeconomy.ui.common.CoinText
+import app.timeeconomy.ui.common.Pill
 import app.timeeconomy.ui.common.tintFor
 import app.timeeconomy.ui.common.iconFor
 import app.timeeconomy.ui.common.rememberAppIcon
@@ -772,15 +773,10 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
         title = { Text("Buy ${r.reward.name} time") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CoinText(
-                    buildList {
-                        if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
-                        add(formatPoints(points))
-                        if (!r.reward.isManual) add("only counts while open")
-                    }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(formatPoints(points), colors.earn)
+                    if (r.creditMillis + r.grantMillis > 0) Pill("${formatMinutes(r.creditMillis + r.grantMillis)} left", colors.spend)
+                }
                 if (max <= 0) Text("Can't buy now", style = MaterialTheme.typography.bodyMedium)
                 // Nothing to watch for these (e.g. Reading), so they're started by hand.
                 if (r.reward.isManual && r.canStart) {
