@@ -8,10 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Toll
+import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.FilledIconButton
@@ -189,7 +190,7 @@ fun DayPicker(selected: Set<DayOfWeek>, onToggle: (DayOfWeek) -> Unit) {
 @Composable
 fun PageHeader(title: String, overline: String? = null, action: @Composable (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -260,8 +261,9 @@ fun RateChip(milliPerMinute: Int, earning: Boolean, modifier: Modifier = Modifie
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.size(16.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Toll, contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(11.dp))
+        // A small coin: a filled disc with a thin inner ring.
+        Box(Modifier.size(14.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(8.dp).border(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), CircleShape))
         }
         Text(
             (if (earning) "+" else "") + value,
