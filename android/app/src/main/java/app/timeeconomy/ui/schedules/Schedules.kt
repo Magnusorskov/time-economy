@@ -247,7 +247,7 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
     val change = { f: SchedulesForm -> onEvent(SchedulesEvent.FormChanged(f)) }
     AlertDialog(
         onDismissRequest = { onEvent(SchedulesEvent.Dismiss) },
-        title = { Text(if (form.type == WindowType.BLACKOUT) "Sleep blackout" else "Focus window") },
+        title = { Text(if (form.type == WindowType.BLACKOUT) "Bedtime" else "Work break") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -216,7 +216,7 @@ class BlockerService : AccessibilityService() {
                     )
                     Gate.ZeroBalance -> LockOverlayState(
                         LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
-                        running?.let { "${it.name} is running" } ?: "",
+                        running?.let { "${it.name} is running" } ?: "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
                     )
                     is Gate.NeedsPurchase -> LockOverlayState(

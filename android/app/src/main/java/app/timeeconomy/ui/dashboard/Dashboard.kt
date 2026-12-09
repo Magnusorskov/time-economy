@@ -364,7 +364,7 @@ private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScre
     !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
     !r.canStart && !r.canBuy && data.focus.isEmpty() && !data.unlock.unlocked -> "Locked"
     r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + ${formatMinutes(r.grantMillis)} free"
-    r.creditMillis > 0 -> if (r.reward.id == BROWSING_REWARD_ID) "Bought · all sites" else "Bought · ticks while open"
+    r.creditMillis > 0 -> if (r.reward.id == BROWSING_REWARD_ID) "Bought · all sites" else if (r.reward.isManual) "Bought" else "Bought · ticks while open"
     r.grantMillis > 0 -> "${formatMinutes(r.grantMillis)} free today"
     r.canBuy -> "Tap to buy"
     else -> "Not enough points"
@@ -566,7 +566,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                     buildList {
                         if (r.creditMillis + r.grantMillis > 0) add("${formatMinutes(r.creditMillis + r.grantMillis)} left")
                         add(formatPoints(points))
-                        add("only counts while open")
+                        if (!r.reward.isManual) add("only counts while open")
                     }.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,

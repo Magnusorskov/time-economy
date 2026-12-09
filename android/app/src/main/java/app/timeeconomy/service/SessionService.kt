@@ -88,7 +88,7 @@ class SessionService : LifecycleService() {
         if (warnAt != null && !snap.now.isBefore(warnAt) && warnedSessionId != session.id) {
             warnedSessionId = session.id
             val why = if (active.mustStopReason == StopReason.BLACKOUT) "Bedtime soon" else ""
-            Notifications.alert(this, "5 min left on $name", why)
+            Notifications.alert(this, "${formatMinutes(left)} left on $name", why)
         }
     }
 

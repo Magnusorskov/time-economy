@@ -174,12 +174,12 @@ fun RewardsScreenContent(
                             if (i > 0) RowDivider()
                             val detail = buildList {
                                 if (r.id == BROWSING_REWARD_ID) {
-                                    add(if (r.domains.isEmpty()) "no sites blocked yet" else r.domains.sorted().joinToString())
+                                    add(if (r.domains.isEmpty()) "No sites blocked yet" else r.domains.sorted().joinToString())
                                 } else {
                                     if (r.packages.isNotEmpty()) add(if (r.packages.size == 1) "1 app" else "${r.packages.size} apps")
                                     if (!r.hardBlock) add("not blocked")
                                 }
-                            }.joinToString(" · ").ifEmpty { "Nothing blocked yet" }.replaceFirstChar { it.uppercase() }
+                            }.joinToString(" · ").ifEmpty { "nothing blocked yet" }.let { if (r.id == BROWSING_REWARD_ID) it else it.replaceFirstChar { c -> c.uppercase() } }
                             CardRow(
                                 title = if (r.archived) "${r.name} (archived)" else r.name,
                                 subtitle = detail,
