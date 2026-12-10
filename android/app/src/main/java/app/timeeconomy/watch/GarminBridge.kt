@@ -81,24 +81,31 @@ class GarminBridge @Inject constructor(
 
     private fun onMessage(device: IQDevice, raw: Any?) {
         val msg = raw as? Map<*, *> ?: return
+        // The watch stamps "sent" when it transmits. If its clock still differs from ours by more
+        // than delivery lag, shift its times onto our clock (never into the future).
+        val receivedAt = Instant.now()
+        val sent = (msg["sent"] as? Number)?.toLong()
+        val skew = if (sent != null && kotlin.math.abs(receivedAt.epochSecond - sent) > MAX_LAG_SECONDS) receivedAt.epochSecond - sent else 0L
+        fun watchTime(key: String): Instant =
+            (msg[key] as? Number)?.let { minOf(Instant.ofEpochSecond(it.toLong() + skew), receivedAt) } ?: receivedAt
         appScope.launch {
             when (msg["t"]) {
                 "start" -> {
                     val id = msg["id"] as? String ?: return@launch
                     val kind = runCatching { SessionKind.valueOf(msg["kind"] as String) }.getOrNull() ?: return@launch
                     val target = msg["target"] as? String ?: return@launch
-                    val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
+                    val at = watchTime("at")
                     controller.startFromWatch(id, kind, target, at)
                 }
                 "buy" -> {
                     val id = msg["id"] as? String ?: return@launch
                     val target = msg["target"] as? String ?: return@launch
                     val minutes = (msg["minutes"] as? Number)?.toInt() ?: return@launch
-                    val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
+                    val at = watchTime("at")
                     controller.buyFromWatch(id, target, minutes, at)
                 }
                 "stop" -> {
-                    val at = (msg["at"] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) } ?: Instant.now()
+                    val at = watchTime("at")
                     controller.stopFromWatch(at)
                 }
             }
@@ -183,7 +190,8 @@ class GarminBridge @Inject constructor(
         appScope.launch(Dispatchers.Main) {
             runCatching {
                 if (ciq.getDeviceStatus(device) != IQDevice.IQDeviceStatus.CONNECTED) return@runCatching
-                ciq.sendMessage(device, app, snap) { _, _, status ->
+                // Stamp our clock at send time, so the watch can line its clock up with the phone's.
+                ciq.sendMessage(device, app, snap + ("now" to Instant.now().epochSecond.toInt())) { _, _, status ->
                     if (status != ConnectIQ.IQMessageStatus.SUCCESS) Log.d(TAG, "Snapshot not delivered: $status")
                 }
             }.onFailure { Log.d(TAG, "Send failed", it) }
@@ -192,6 +200,8 @@ class GarminBridge @Inject constructor(
 
     companion object {
         private const val TAG = "GarminBridge"
+        /** Watch times within this many seconds of ours count as the same clock. */
+        private const val MAX_LAG_SECONDS = 3L
         /** Must match the id in garmin/manifest.xml. */
         const val WATCH_APP_ID = "ddc1af88b617448595d52fc3c9a7a8dc"
     }
