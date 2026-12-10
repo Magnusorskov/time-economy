@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import app.timeeconomy.data.SessionRepository
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.timeeconomy.core.SessionKind
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import app.timeeconomy.core.StopReason
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.formatMinutes
@@ -66,13 +68,15 @@ data class HistoryScreenState(
     /** Session whose "delete?" popup is open. */
     val confirmDelete: Entry? = null,
     val filter: HistoryFilter = HistoryFilter.ALL,
+    /** Deleted a moment ago: hidden, and really deleted once its Undo snackbar closes. */
+    val undoDelete: Entry? = null,
 ) {
     data class Data(val days: List<Day>)
 
     /** Days with only the rows the filter keeps, and their totals worked out from those rows. */
     val shownDays: List<Day>
         get() = data.data?.days.orEmpty().mapNotNull { day ->
-            val kept = day.entries.filter { filter.keeps(it) }
+            val kept = day.entries.filter { filter.keeps(it) && it.id != undoDelete?.id }
             if (kept.isEmpty()) return@mapNotNull null
             day.copy(
                 earnedPoints = kept.filter { it.isEarning }.sumOf { it.amountPoints },
@@ -120,14 +124,28 @@ sealed class HistoryEvent {
     data object ConfirmDelete : HistoryEvent()
     data object Dismiss : HistoryEvent()
     data class Filter(val filter: HistoryFilter) : HistoryEvent()
+    data object Undo : HistoryEvent()
+    /** The Undo snackbar closed without Undo: delete for real. */
+    data object UndoExpired : HistoryEvent()
 }
 
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
     economyRepository: EconomyRepository,
     private val sessions: SessionRepository,
+    private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel() {
     private val confirmDelete = MutableStateFlow<HistoryScreenState.Entry?>(null)
+    private val undoDelete = MutableStateFlow<HistoryScreenState.Entry?>(null)
+
+    /** Deletes the session waiting on Undo; runs in the app's scope so leaving History still deletes it. */
+    private fun commitDelete() {
+        val entry = undoDelete.value ?: return
+        undoDelete.value = null
+        appScope.launch { sessions.delete(entry.id) }
+    }
+
+    override fun onCleared() = commitDelete()
     // Kept while the app runs, so coming back to History shows the same filter.
     private val filter get() = rememberedFilter
 
@@ -143,8 +161,11 @@ class HistoryViewModel @Inject constructor(
             HistoryEvent.ConfirmDelete -> {
                 val entry = confirmDelete.value ?: return
                 confirmDelete.value = null
-                viewModelScope.launch { sessions.delete(entry.id) }
+                commitDelete()
+                undoDelete.value = entry
             }
+            HistoryEvent.Undo -> undoDelete.value = null
+            HistoryEvent.UndoExpired -> commitDelete()
         }
     }
 
@@ -208,8 +229,8 @@ class HistoryViewModel @Inject constructor(
             HistoryScreenState.Data(days)
         }
 
-    val state: StateFlow<HistoryScreenState> = combine(days, confirmDelete, filter) { d, c, f ->
-        HistoryScreenState(Resource.success(d), c, f)
+    val state: StateFlow<HistoryScreenState> = combine(days, confirmDelete, filter, undoDelete) { d, c, f, u ->
+        HistoryScreenState(Resource.success(d), c, f, u)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryScreenState())
 }
 
@@ -225,7 +246,7 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 @Composable
 fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> Unit, onNavigate: (HistoryNavIntent) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column {
+    Box {
         ScreenResourceNotNull(state.data) { data ->
             LazyColumn(
                 Modifier.fillMaxSize().statusBarsPadding(),
@@ -240,6 +261,13 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 selected = state.filter == f,
                                 onClick = { onEvent(HistoryEvent.Filter(f)) },
                                 label = { Text(f.label) },
+                                // Earning filters in the earn colour, spending ones in the spend colour.
+                                colors = (if (f == HistoryFilter.ALL || f == HistoryFilter.EARNED) colors.earn else colors.spend).let { c ->
+                                    FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = c.copy(alpha = 0.16f),
+                                        selectedLabelColor = c,
+                                    )
+                                },
                             )
                         }
                     }
@@ -313,6 +341,15 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                 }
             }
         }
+        app.timeeconomy.ui.common.CoinSnackbar(
+            state.undoDelete?.let { "Deleted ${it.name}" },
+            onShown = {},
+            modifier = Modifier.align(Alignment.BottomCenter),
+            actionLabel = "Undo",
+            onAction = { onEvent(HistoryEvent.Undo) },
+            onDismissed = { onEvent(HistoryEvent.UndoExpired) },
+            key = state.undoDelete?.id,
+        )
     }
     state.confirmDelete?.let { entry ->
         AlertDialog(

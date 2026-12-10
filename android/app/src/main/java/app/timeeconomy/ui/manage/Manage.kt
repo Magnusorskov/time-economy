@@ -109,7 +109,7 @@ fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit
                 }
                 SectionTitle("Blocking")
                 AppCard(ScreenPadding) {
-                    CardRow("Schedules", icon = Icons.Default.Schedule, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Schedules) }) { Chevron() }
+                    CardRow("Sleep", icon = Icons.Default.Schedule, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Schedules) }) { Chevron() }
                     RowDivider()
                     CardRow("Block suggestions", icon = Icons.Default.Insights, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Suggestions) }) { Chevron() }
                     RowDivider()
@@ -119,7 +119,7 @@ fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit
                 AppCard(ScreenPadding) {
                     CardRow("Appearance", icon = Icons.Default.Palette, tint = colors.earn, onClick = { onNavigate(ManageNavIntent.Appearance) }) { Chevron() }
                     RowDivider()
-                    CardRow("Sync account", icon = Icons.Default.CloudSync, tint = colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
+                    CardRow("Account & sync", icon = Icons.Default.CloudSync, tint = colors.onSurfaceVariant, onClick = { onNavigate(ManageNavIntent.Account) }) { Chevron() }
                 }
                 if (state.devTools) {
                     SectionTitle("Developer")

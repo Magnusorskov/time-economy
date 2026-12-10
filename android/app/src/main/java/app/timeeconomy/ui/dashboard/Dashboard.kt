@@ -155,6 +155,8 @@ data class DashboardScreenState(
         /** Break length when the "Start break" button applies (locked workday, not taken yet); else 0. */
         val breakOffer: Int = 0,
         val activities: List<Activity>,
+        /** Time spent on each activity today (finished sessions plus the running one). */
+        val todayMillis: Map<String, Long> = emptyMap(),
         val rewards: List<RewardItem>,
         /** The blocker is switched on but Android isn't running it (e.g. after an update). */
         val blockerStuck: Boolean = false,
@@ -180,6 +182,8 @@ data class DashboardScreenState(
         val creditMillis: Long,
         /** How much more can be bought right now. */
         val buyableMillis: Long,
+        /** An app reward none of whose apps is on this phone. */
+        val notInstalled: Boolean = false,
     ) {
         val canStart: Boolean get() = spendableMillis > 0
         val canBuy: Boolean get() = buyableMillis >= 60_000
@@ -220,7 +224,15 @@ class DashboardViewModel @Inject constructor(
     private val controller: SessionController,
     private val configRepository: ConfigRepository,
     private val deviceStatus: DeviceStatus,
+    installedApps: app.timeeconomy.data.InstalledApps,
 ) : ViewModel() {
+
+    /** Launchable apps on this phone; null until loaded (then nothing shows as missing). */
+    private val installed = MutableStateFlow<Set<String>?>(null)
+
+    init {
+        viewModelScope.launch { installed.value = installedApps.launchablePackages() }
+    }
 
     private val message = MutableStateFlow<String?>(null)
     private val buying = MutableStateFlow<String?>(null)
@@ -272,6 +284,11 @@ class DashboardViewModel @Inject constructor(
                     activities = e.config.activities.filter {
                         !it.archived && !(it.work && e.config.rules.workMinutesInWeek(false) + e.config.rules.workMinutesInWeek(true) == 0)
                     },
+                    todayMillis = (snap.settlements.filter { it.day == snap.today && it.session.kind == SessionKind.ACTIVITY }
+                        .map { it.session.targetId to it.durationMillis } +
+                        listOfNotNull(snap.active?.takeIf { it.session.kind == SessionKind.ACTIVITY }
+                            ?.let { it.session.targetId to Duration.between(it.session.start, snap.now).toMillis() }))
+                        .groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.sum() },
                     rewards = e.config.rewards.filter { !it.archived }.map { r ->
                         DashboardScreenState.RewardItem(
                             reward = r,
@@ -279,6 +296,9 @@ class DashboardViewModel @Inject constructor(
                             spendableMillis = e.spendable(r.id, snap),
                             creditMillis = snap.credit(r.id),
                             buyableMillis = e.buyable(r.id, snap),
+                            notInstalled = installed.value?.let { apps ->
+                                r.id != BROWSING_REWARD_ID && r.domains.isEmpty() && r.packages.isNotEmpty() && r.packages.none { it in apps }
+                            } == true,
                         )
                     },
                     blockerStuck = blockerOn && !blockerRunning,
@@ -426,8 +446,8 @@ fun DashboardScreenContent(
                 full {
                     AppCard(ScreenPadding) {
                         CardRow(
-                            title = "Start break",
-                            subtitle = "Use rewards for ${data.breakOffer} min, once today",
+                            title = "Start ${data.breakOffer} min break",
+                            subtitle = null,
                             icon = Icons.Default.Coffee,
                             tint = colors.night,
                             onClick = { onEvent(DashboardEvent.StartBreak) },
@@ -465,7 +485,7 @@ fun DashboardScreenContent(
                                 data.unlock.workMet -> "Done today"
                                 else -> "${formatMinutes(data.unlock.workLeftMillis)} left"
                             }
-                            else -> "Productive"
+                            else -> data.todayMillis[a.id]?.takeIf { it >= 60_000 }?.let { "${formatMinutes(it)} today" } ?: ""
                         },
                         rate = a.earn.milliPerMinute,
                         earning = true,
@@ -540,8 +560,11 @@ fun DashboardScreenContent(
 
 private fun rewardDetail(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data): String = when {
     // Why time that is there can't be used right now comes first.
+    r.notInstalled -> "Not installed"
     data.blackoutEndsAt != null -> "Sleep until ${data.blackoutEndsAt.format(TIME)}"
     !r.canStart && !r.canBuy && data.focus.any { it.remainingMillis <= 0 } -> "Break limit reached"
+    // A daily allowance that the unlock rules still hold back: the badge shows its minutes.
+    r.grantMillis > 0 && !r.canStart && !data.unlock.unlocked && data.breakEndsAt == null -> "After unlock"
     !r.canStart && !r.canBuy && data.focus.isEmpty() && data.breakEndsAt == null && !data.unlock.unlocked -> "Locked"
     // The badge shows the minutes; keep this short so it fits the tile.
     r.creditMillis > 0 && r.grantMillis > 0 -> "Bought + daily"
@@ -711,11 +734,14 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () ->
         Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                CoinText(
-                    if (isReward) "${active.name} · spending" else "${active.name} · +${formatPoints(active.earnedPoints)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (isReward) "${active.name} · spending" else "${active.name} · ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    if (!isReward) CoinText("+${formatPoints(active.earnedPoints)}", style = MaterialTheme.typography.bodySmall, color = colors.earn)
+                }
                 Text(
                     if (isReward && active.leftMillis != null) "${formatClock(active.leftMillis)} left" else formatClock(active.elapsedMillis),
                     style = MaterialTheme.typography.headlineSmall,

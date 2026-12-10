@@ -16,6 +16,16 @@ class SessionController @Inject constructor(
     private val sessions: SessionRepository,
     private val economy: EconomyRepository,
 ) {
+    /** The activity used most recently (still in the list), for one-tap "Start Coding" buttons. */
+    fun lastActivity(): app.timeeconomy.core.Activity? {
+        val live = economy.live.value ?: return null
+        val config = live.economy.config
+        return live.snapshot.settlements.asReversed().asSequence()
+            .filter { it.session.kind == SessionKind.ACTIVITY }
+            .mapNotNull { config.activity(it.session.targetId) }
+            .firstOrNull { !it.archived }
+    }
+
     suspend fun startActivity(activityId: String) {
         sessions.start(SessionKind.ACTIVITY, activityId)
         SessionService.startIfNeeded(context)

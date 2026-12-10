@@ -149,7 +149,7 @@ fun AccountScreenContent(
     onEvent: (AccountEvent) -> Unit,
     onNavigate: (AccountNavIntent) -> Unit,
 ) {
-    Scaffold(topBar = { BackTopBar("Sync account") { onNavigate(AccountNavIntent.GoBack) } }) { padding ->
+    Scaffold(topBar = { BackTopBar("Account & sync") { onNavigate(AccountNavIntent.GoBack) } }) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
             Column(Modifier.padding(padding).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -21,6 +21,7 @@ struct TimeEconomyApp: App {
                 .themed()
         } label: {
             MenuBarLabel(snapshot: model.snapshot)
+                .onAppear { applyAppearanceMode() }
         }
         .menuBarExtraStyle(.window)
 

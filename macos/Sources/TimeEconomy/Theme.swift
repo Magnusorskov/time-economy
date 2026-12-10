@@ -11,7 +11,7 @@ enum Palette: String, CaseIterable, Identifiable {
         switch self {
         case .mint: return ((0x0B7A55, 0x3DDC97), (0x9A5200, 0xFFB454), (0x4F4BC9, 0xA5A2FF))
         case .ocean: return ((0x0B63B6, 0x6CB6FF), (0xB3401A, 0xFF9F7A), (0x6B45C2, 0xC3ABFF))
-        case .sunset: return ((0xB93C0B, 0xFF8A5B), (0xAD1F63, 0xFF7AB8), (0x3949AB, 0x9FA8FF))
+        case .sunset: return ((0xB93C0B, 0xFF8A5B), (0x6B45C2, 0xC3ABFF), (0x0B63B6, 0x6CB6FF))
         case .plum: return ((0x7339BD, 0xC9A2FF), (0x9A5200, 0xFFB454), (0x14708C, 0x7FD3F0))
         case .forest: return ((0x2E6B30, 0x8BD08F), (0x7A5C00, 0xE6C35C), (0x3F5866, 0xB0C4CE))
         }
@@ -152,11 +152,31 @@ struct Ring: View {
     }
 }
 
+enum AppearanceMode: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
+
+/// Applies the Light/Dark/System choice to every window and the menu.
+func applyAppearanceMode() {
+    let mode = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .system
+    NSApp?.appearance = switch mode {
+    case .system: nil
+    case .light: NSAppearance(named: .aqua)
+    case .dark: NSAppearance(named: .darkAqua)
+    }
+}
+
 struct AppearanceView: View {
     @AppStorage("palette") private var palette = Palette.mint.rawValue
+    @AppStorage("appearanceMode") private var mode = AppearanceMode.system
 
     var body: some View {
         Form {
+            Section("Mode") {
+                Picker("Mode", selection: $mode) {
+                    ForEach(AppearanceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .onChange(of: mode) { applyAppearanceMode() }
+            }
             Section("Colour theme") {
                 ForEach(Palette.allCases) { p in
                     Button { palette = p.rawValue } label: {

@@ -201,7 +201,7 @@ final class AppModel: ObservableObject {
         case .locked:
             info = BlockedInfo(host: host, title: "Not yet", message: "Do today's work first, or start your break.", buyOptions: [], cost: cost)
         case .zeroBalance:
-            info = BlockedInfo(host: host, title: "Out of points", message: "You have \(formatPoints(snapshot.points)). Start an activity from the menu bar to earn more.", buyOptions: [], cost: cost)
+            info = BlockedInfo(host: host, title: "Out of points", message: "You have \(formatPoints(snapshot.points)).", buyOptions: [], cost: cost)
         case .needsPurchase:
             info = BlockedInfo(host: host, title: "Buy Browsing time", message: "You have \(formatPoints(snapshot.points)).", buyOptions: buyOptions(browsingRewardId), cost: cost)
         }

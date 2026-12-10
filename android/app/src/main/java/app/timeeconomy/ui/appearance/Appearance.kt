@@ -177,7 +177,7 @@ private fun BackgroundRow(background: LightBackground, selected: Boolean, onClic
                 .border(1.dp, background.line, RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(width = 26.dp, height = 14.dp).clip(RoundedCornerShape(4.dp)).background(background.card)) }
-        Text(background.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        RadioButton(selected = selected, onClick = null)
+        Text(background.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (selected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
     }
 }

@@ -58,7 +58,7 @@ struct SettingsView: View {
         List {
             Section {
                 ForEach(c.activities.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { a in
-                    row(a.name, a.work ? "Work hours" : a.productive ? "Productive" : "Not productive",
+                    row(a.name, a.work ? workWeek(c.rules) : a.productive ? "Productive" : "Not productive",
                         symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
@@ -92,8 +92,8 @@ struct SettingsView: View {
                         w.type == .BLACKOUT ? range : "\(range), max \(w.capMinutes) min of rewards",
                         symbol: w.type == .BLACKOUT ? "moon.fill" : "briefcase.fill", tint: theme.night) { editing = .window(w) }
                 }
-                Button("Add schedule") { editing = .window(nil) }
-            } header: { Text("Schedules") }
+                Button("Add sleep time") { editing = .window(nil) }
+            } header: { Text("Sleep") }
 
             Section { RulesEditor(saved: c.rules) } header: { Text("Unlock rules") }
 
@@ -290,7 +290,7 @@ struct RewardEditor: View {
                     Text("Blocked websites")
                 }
             } else {
-                Toggle("Hard block", isOn: $hardBlock)
+                Toggle("Block", isOn: $hardBlock)
             }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
@@ -374,7 +374,7 @@ struct WindowEditor: View {
     }
 
     var body: some View {
-        EditorFrame(title: original == nil ? "New sleep schedule" : "Edit schedule", canSave: valid, onSave: save,
+        EditorFrame(title: original == nil ? "New sleep time" : original?.type == .FOCUS ? "Fixed break" : "Sleep", canSave: valid, onSave: save,
                     onDelete: original.map { w in { model.store.deleteWindow(w.id); model.configChanged() } }) {
             // New schedules are sleep only, as on the phone: the work break is a button now
             // (Unlock rules). Older fixed break windows can still be edited or deleted.
@@ -384,8 +384,8 @@ struct WindowEditor: View {
                     Text("Fixed break").tag(WindowType.FOCUS)
                 }
             }
-            TextField(type == .BLACKOUT ? "Bedtime" : "Starts", text: $start)
-            TextField(type == .BLACKOUT ? "Wake up" : "Ends", text: $end)
+            DatePicker(type == .BLACKOUT ? "Bedtime" : "Starts", selection: timeBinding($start), displayedComponents: .hourAndMinute)
+            DatePicker(type == .BLACKOUT ? "Wake up" : "Ends", selection: timeBinding($end), displayedComponents: .hourAndMinute)
             LabeledContent("Starts on") { DayPicker(days: $days) }
             if type == .FOCUS { TextField("Max minutes of rewards", text: $cap) }
         }
@@ -511,8 +511,8 @@ struct RulesEditor: View {
                 ForEach(0..<7, id: \.self) { i in
                     GridRow {
                         Text(weekdayNames[i])
-                        TextField("0:00", text: $weekA[i]).frame(width: 70)
-                        if alternating { TextField("0:00", text: $weekB[i]).frame(width: 70) }
+                        HoursStepper(text: $weekA[i])
+                        if alternating { HoursStepper(text: $weekB[i]) }
                     }
                 }
                 GridRow {
@@ -540,11 +540,44 @@ struct RulesEditor: View {
     }
 }
 
+/// "37h 30m a week" for the Work row.
+func workWeek(_ rules: Rules) -> String {
+    let m = rules.workMinutesInWeek(weekB: false)
+    return m > 0 ? "\(formatMinutes(Millis(m) * 60_000)) a week" : "No work hours set"
+}
+
 private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 func parseHours(_ text: String) -> Int? { Hours.parse(text) }
 
 func formatHours(_ minutes: Int) -> String { Hours.format(minutes) }
+
+/// An "HH:MM" text as a Date today, for DatePicker; picking writes "HH:MM" back.
+func timeBinding(_ text: Binding<String>) -> Binding<Date> {
+    Binding(
+        get: {
+            let m = parseHM(text.wrappedValue) ?? 0
+            return Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) ?? Date()
+        },
+        set: { d in
+            let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+            text.wrappedValue = hm((c.hour ?? 0) * 60 + (c.minute ?? 0))
+        }
+    )
+}
+
+/// Work hours for one day: hours and minutes steppers in 15-minute steps.
+struct HoursStepper: View {
+    @Binding var text: String
+    var body: some View {
+        let m = parseHours(text) ?? 0
+        Stepper(value: Binding(get: { m }, set: { text = formatHours(max(0, min(24 * 60, $0))) }), in: 0...(24 * 60), step: 15) {
+            Text(m == 0 ? "–" : formatHours(m)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                .foregroundStyle(parseHours(text) == nil ? .red : .primary)
+        }
+        .fixedSize()
+    }
+}
 
 /// A labelled minutes field: in a List the TextField's own title is only a placeholder, so a
 /// filled-in value would show without saying what it is.

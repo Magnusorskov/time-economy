@@ -197,7 +197,7 @@ fun SchedulesScreenContent(
     onNavigate: (SchedulesNavIntent) -> Unit,
 ) {
     Scaffold(
-        topBar = { BackTopBar("Schedules") { onNavigate(SchedulesNavIntent.GoBack) } },
+        topBar = { BackTopBar("Sleep") { onNavigate(SchedulesNavIntent.GoBack) } },
     ) { padding ->
         ScreenResourceNotNull(state.data, Modifier.padding(padding)) { data ->
             val colors = MaterialTheme.colorScheme
@@ -261,21 +261,17 @@ private fun WindowDialog(state: SchedulesScreenState, form: SchedulesForm, onEve
                     Text("Older fixed-time break. Breaks now start with the button on Today.", style = MaterialTheme.typography.bodySmall)
                 }
                 val sleep = form.type == WindowType.BLACKOUT
-                Text(
-                    if (sleep) "Rewards are blocked from bedtime until you wake up."
-                    else "A break in your workday (like lunch) when you may use rewards before the day is unlocked.",
+                if (!sleep) Text(
+                    "A break in your workday (like lunch) when you may use rewards before the day is unlocked.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(form.start, { change(form.copy(start = it)) }, Modifier.weight(1f), label = { Text(if (sleep) "Bedtime" else "Break starts") }, singleLine = true)
-                    OutlinedTextField(form.end, { change(form.copy(end = it)) }, Modifier.weight(1f), label = { Text(if (sleep) "Wake up" else "Break ends") }, singleLine = true)
+                    app.timeeconomy.ui.common.TimeField(form.start, parseMinute(form.start), { change(form.copy(start = formatMinute(it))) },
+                        Modifier.weight(1f), label = if (sleep) "Bedtime" else "Break starts")
+                    app.timeeconomy.ui.common.TimeField(form.end, parseMinute(form.end), { change(form.copy(end = formatMinute(it))) },
+                        Modifier.weight(1f), label = if (sleep) "Wake up" else "Break ends")
                 }
                 state.timeError?.let { Text(it) }
-                val s = parseMinute(form.start)
-                val e = parseMinute(form.end)
-                if (s != null && e != null && e < s) {
-                    Text("Ends next day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 DayPicker(form.days) { d -> change(form.copy(days = if (d in form.days) form.days - d else form.days + d)) }
                 state.daysError?.let { Text(it) }
                 if (form.type == WindowType.FOCUS) {

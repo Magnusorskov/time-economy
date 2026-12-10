@@ -313,18 +313,22 @@ fun CoinSnackbar(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: () -> Unit = {},
+    /** Called when it closes without the action. */
+    onDismissed: () -> Unit = {},
+    /** Shows again when this changes, even with the same text. */
+    key: Any? = message,
 ) {
     val host = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
-    androidx.compose.runtime.LaunchedEffect(message) {
+    androidx.compose.runtime.LaunchedEffect(key) {
         if (message == null) return@LaunchedEffect
-        val result = host.showSnackbar(message, actionLabel = actionLabel, duration = androidx.compose.material3.SnackbarDuration.Short)
-        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction()
+        val result = host.showSnackbar(message, actionLabel = actionLabel, duration = if (actionLabel != null) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short)
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction() else onDismissed()
         onShown()
     }
     androidx.compose.material3.SnackbarHost(host, modifier.padding(16.dp)) { data ->
         androidx.compose.material3.Snackbar(
             action = data.visuals.actionLabel?.let { label ->
-                { androidx.compose.material3.TextButton(onClick = { data.performAction() }) { Text(label) } }
+                { androidx.compose.material3.TextButton(onClick = { data.performAction() }) { Text(label, color = MaterialTheme.colorScheme.inversePrimary) } }
             },
         ) { CoinText(data.visuals.message, color = MaterialTheme.colorScheme.inverseOnSurface, ring = MaterialTheme.colorScheme.inverseSurface) }
     }
