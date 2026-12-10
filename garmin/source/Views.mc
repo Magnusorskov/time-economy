@@ -1,9 +1,11 @@
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Timer;
+import Toybox.Attention;
 import Toybox.WatchUi;
 
-// Main screen: balance, the running session and its timer. Tap (or press START) for actions.
+// Main screen: balance, the running session and its timer. Tap for actions; START pauses and
+// resumes a running activity (or opens the actions when nothing runs).
 class MainView extends WatchUi.View {
     var timer as Timer.Timer?;
 
@@ -85,7 +87,22 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
         BehaviorDelegate.initialize();
     }
 
+    // The top-right (start/stop) button pauses and resumes a running activity, like Garmin's
+    // own activity apps. Otherwise, and on a tap, it opens the menu (Stop is there).
     function onSelect() as Boolean {
+        var act = Snapshot.active();
+        if (act != null && "ACTIVITY".equals(act["kind"] as Object?)) {
+            if (Snapshot.isPaused(act)) {
+                PhoneLink.resumeSession();
+            } else {
+                PhoneLink.pauseSession();
+            }
+            if (Attention has :vibrate) {
+                Attention.vibrate([new Attention.VibeProfile(50, 120)]);
+            }
+            WatchUi.requestUpdate();
+            return true;
+        }
         Menus.openActions();
         return true;
     }
