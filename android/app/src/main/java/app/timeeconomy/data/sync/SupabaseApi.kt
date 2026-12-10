@@ -94,6 +94,9 @@ class SupabaseApi @Inject constructor(@ApplicationContext context: Context) {
         prefs.getString("access_token", null)!!
     }
 
+    /** A valid access token for the Realtime socket (refreshed when it's about to expire). */
+    suspend fun realtimeToken(): String = accessToken()
+
     private fun saveTokens(obj: JSONObject) {
         val user = obj.optJSONObject("user")
         prefs.edit {

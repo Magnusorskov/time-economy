@@ -32,6 +32,11 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.tick() }
         }
         Task { await sync.syncNow() }
+        sync.startRealtime()
+        // After sleep the socket is dead: reconnect and catch up straight away.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.sync.reconnectRealtime() }
+        }
     }
 
     /// For offscreen screenshots (`--render-screens`): the given store only, with no sync,

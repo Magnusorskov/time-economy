@@ -59,6 +59,7 @@ class SyncManager @Inject constructor(
     private val eventDao: EventDao,
     private val configRepository: ConfigRepository,
     private val appScope: CoroutineScope,
+    private val realtime: Realtime,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -70,9 +71,14 @@ class SyncManager @Inject constructor(
 
     val pendingCount = sessionDao.pendingCount()
 
-    /** Starts syncing: right away, after local changes, and every 30 seconds. Safe to call twice. */
+    /**
+     * Starts syncing: right away, after local changes, when another device changes something
+     * (Realtime), and every 30 seconds as a backup. Safe to call twice.
+     */
     fun start() {
         if (loop != null) return
+        // Changes made on other devices arrive within a second or two.
+        realtime.start(::requestSync)
         loop = appScope.launch {
             // Push soon after any local change.
             launch {
@@ -81,7 +87,7 @@ class SyncManager @Inject constructor(
             while (true) {
                 if (api.account.value != null) syncNow()
                 withTimeoutOrNull(PERIOD_MS) { nudges.receive() }
-                delay(1_000) // let bursts of edits settle
+                delay(300) // let bursts of edits settle
             }
         }
     }

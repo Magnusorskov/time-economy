@@ -77,6 +77,16 @@ public actor SupabaseClient {
         saveTokens(obj)
     }
 
+    /// A valid access token for the Realtime socket (refreshed when it's about to expire).
+    public func realtimeToken() async throws -> String { try await accessToken() }
+
+    public nonisolated var realtimeURL: URL {
+        var comps = URLComponents(url: config.url.appendingPathComponent("realtime/v1/websocket"), resolvingAgainstBaseURL: false)!
+        comps.scheme = "wss"
+        comps.queryItems = [URLQueryItem(name: "apikey", value: config.key), URLQueryItem(name: "vsn", value: "1.0.0")]
+        return comps.url!
+    }
+
     private func saveTokens(_ obj: [String: Any]) {
         defaults.set(obj["access_token"] as? String, forKey: "sb.access")
         defaults.set(obj["refresh_token"] as? String, forKey: "sb.refresh")
@@ -157,6 +167,21 @@ public final class SyncEngine: ObservableObject {
 
     public let client: SupabaseClient
     private let store: Store
+    private var again = false
+    private var realtime: RealtimeListener?
+
+    /// Live updates: changes on other devices arrive within a second or two. The poll stays as the backup.
+    public func startRealtime() {
+        guard realtime == nil else { return }
+        let listener = RealtimeListener(client: client) { [weak self] in
+            Task { @MainActor in await self?.syncNow() }
+        }
+        realtime = listener
+        listener.start()
+    }
+
+    /// Reconnects the live connection at once, e.g. after the Mac wakes from sleep.
+    public func reconnectRealtime() { realtime?.reconnect() }
 
     public init(store: Store, client: SupabaseClient = SupabaseClient()) {
         self.store = store
@@ -169,6 +194,7 @@ public final class SyncEngine: ObservableObject {
         else { try await client.signIn(email: email, password: password) }
         self.email = client.signedInEmail
         store.update { $0.cursors = [:] }
+        realtime?.reconnect()
         await syncNow()
     }
 
@@ -183,9 +209,14 @@ public final class SyncEngine: ObservableObject {
     }
 
     public func syncNow() async {
-        guard email != nil, !running else { return }
+        guard email != nil else { return }
+        // A sync asked for while one runs (e.g. a live update mid-pull) runs right after it.
+        guard !running else { again = true; return }
         running = true
-        defer { running = false }
+        defer {
+            running = false
+            if again { again = false; Task { await syncNow() } }
+        }
         do {
             try await push()
             try await pull()
