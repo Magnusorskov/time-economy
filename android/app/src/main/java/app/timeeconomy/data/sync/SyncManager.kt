@@ -148,7 +148,7 @@ class SyncManager @Inject constructor(
         val (bonus, sessions) = sessionDao.unsynced().partition { it.kind == SessionKind.BONUS.name }
         api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
         val now = System.currentTimeMillis()
-        (sessions + bonus).forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
+        (sessions + bonus).forEach { sessionDao.markSynced(it.id, it.endMillis, it.pausedMillis, it.pausedAt, now) }
 
         // Events only go up; ids make a retried batch harmless. A failure here (e.g. the events
         // table isn't there yet) must not stop the rest of sync, so it's retried next time.
@@ -250,6 +250,7 @@ private fun SessionEntity.toJson() = JSONObject()
     .put("id", id).put("kind", kind).put("target_id", targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
     .put("minutes", minutes).put("deleted", deleted)
+    .put("paused_ms", pausedMillis).put("paused_at", pausedAt?.let(::iso) ?: JSONObject.NULL)
     .put("device", android.os.Build.MODEL)
 
 private fun activityFrom(o: JSONObject) = ActivityEntity(
@@ -289,6 +290,8 @@ private fun sessionFrom(o: JSONObject) = SessionEntity(
     startMillis = parseMillis(o.getString("start_at")),
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
     minutes = o.optInt("minutes"), deleted = o.optBoolean("deleted"),
+    pausedMillis = o.optLong("paused_ms"),
+    pausedAt = if (o.isNull("paused_at")) null else parseMillis(o.getString("paused_at")),
 )
 
 private fun EventEntity.toJson() = JSONObject()

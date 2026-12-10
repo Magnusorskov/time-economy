@@ -33,6 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -172,6 +175,8 @@ data class DashboardScreenState(
         val leftMillis: Long?,
         /** Milli-points earned so far (activities). */
         val earnedPoints: Long,
+        /** An activity on pause: its clock is frozen until resumed. */
+        val paused: Boolean = false,
     )
 
     data class RewardItem(
@@ -198,6 +203,8 @@ sealed class DashboardEvent {
     data class StartActivity(val id: String) : DashboardEvent()
     data class StartReward(val id: String) : DashboardEvent()
     data object Stop : DashboardEvent()
+    data object Pause : DashboardEvent()
+    data object Resume : DashboardEvent()
     data object DismissMessage : DashboardEvent()
     data object SnackbarShown : DashboardEvent()
     data class OpenBuy(val rewardId: String) : DashboardEvent()
@@ -256,9 +263,11 @@ class DashboardViewModel @Inject constructor(
             DashboardScreenState.ActiveSession(
                 name = name ?: "Session",
                 kind = s.kind,
-                elapsedMillis = Duration.between(s.start, snap.now).toMillis(),
+                // Running time only: a pause freezes the clock.
+                elapsedMillis = a.soFar.durationMillis,
                 leftMillis = a.mustStopAt?.let { Duration.between(snap.now, it).toMillis().coerceAtLeast(0) },
                 earnedPoints = a.soFar.earnedPoints,
+                paused = s.paused,
             )
         }
         DashboardScreenState(
@@ -287,7 +296,7 @@ class DashboardViewModel @Inject constructor(
                     todayMillis = (snap.settlements.filter { it.day == snap.today && it.session.kind == SessionKind.ACTIVITY }
                         .map { it.session.targetId to it.durationMillis } +
                         listOfNotNull(snap.active?.takeIf { it.session.kind == SessionKind.ACTIVITY }
-                            ?.let { it.session.targetId to Duration.between(it.session.start, snap.now).toMillis() }))
+                            ?.let { it.session.targetId to it.soFar.durationMillis }))
                         .groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.sum() },
                     rewards = e.config.rewards.filter { !it.archived }.map { r ->
                         DashboardScreenState.RewardItem(
@@ -327,6 +336,8 @@ class DashboardViewModel @Inject constructor(
                 if (!controller.startReward(event.id)) message.value = "Can't start now"
             }
             DashboardEvent.Stop -> viewModelScope.launch { controller.stop() }
+            DashboardEvent.Pause -> viewModelScope.launch { controller.pause() }
+            DashboardEvent.Resume -> viewModelScope.launch { controller.resume() }
             DashboardEvent.DismissMessage -> message.value = null
             is DashboardEvent.OpenBuy -> buying.value = event.rewardId
             DashboardEvent.DismissBuy -> buying.value = null
@@ -403,7 +414,7 @@ fun DashboardScreenContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            full { Hero(data, onStop = { onEvent(DashboardEvent.Stop) }) }
+            full { Hero(data, onEvent) }
             state.message?.let { msg ->
                 full {
                     AppCard(ScreenPadding, color = colors.errorContainer) {
@@ -693,7 +704,7 @@ private fun Tile(
 }
 
 @Composable
-private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
+private fun Hero(data: DashboardScreenState.Data, onEvent: (DashboardEvent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier
@@ -722,12 +733,12 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
             if (data.blackoutEndsAt != null) add("sleep until ${data.blackoutEndsAt.format(TIME)}")
         }.joinToString(" · ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-        data.active?.let { ActiveCard(it, onStop) }
+        data.active?.let { ActiveCard(it, onEvent) }
     }
 }
 
 @Composable
-private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () -> Unit) {
+private fun ActiveCard(active: DashboardScreenState.ActiveSession, onEvent: (DashboardEvent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val isReward = active.kind == SessionKind.REWARD
     val accent = if (isReward) colors.spend else colors.earn
@@ -743,13 +754,35 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onStop: () ->
                     )
                     if (!isReward) CoinText("+${formatPoints(active.earnedPoints)}", style = MaterialTheme.typography.bodySmall, color = colors.earn)
                 }
-                Text(
-                    if (isReward && active.leftMillis != null) "${formatClock(active.leftMillis)} left" else formatClock(active.elapsedMillis),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        if (isReward && active.leftMillis != null) "${formatClock(active.leftMillis)} left" else formatClock(active.elapsedMillis),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    if (active.paused) {
+                        Text(
+                            "Paused",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (!isReward) {
+                // Pause keeps the session: the clock freezes and carries on from there on Resume.
+                FilledTonalIconButton(
+                    onClick = { onEvent(if (active.paused) DashboardEvent.Resume else DashboardEvent.Pause) },
+                    modifier = Modifier.padding(end = 8.dp).size(44.dp),
+                ) {
+                    Icon(
+                        if (active.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = if (active.paused) "Resume" else "Pause",
+                    )
+                }
             }
             Button(
-                onClick = onStop,
+                onClick = { onEvent(DashboardEvent.Stop) },
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = colors.surface),
                 modifier = Modifier.height(44.dp),
             ) {

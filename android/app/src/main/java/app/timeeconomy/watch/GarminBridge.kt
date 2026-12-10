@@ -108,6 +108,8 @@ class GarminBridge @Inject constructor(
                     val at = watchTime("at")
                     controller.stopFromWatch(at)
                 }
+                "pause" -> controller.pause(watchTime("at"))
+                "resume" -> controller.resume(watchTime("at"))
             }
             // Always answer, so the watch replaces its optimistic state with the real one,
             // including when a reward was refused.
@@ -154,7 +156,10 @@ class GarminBridge @Inject constructor(
             out["act"] = buildMap<String, Any> {
                 put("kind", s.kind.name)
                 put("name", name)
-                put("start", s.start.epochSecond.toInt())
+                // The watch counts up from "start", so pauses are shifted out of it; while paused,
+                // "paused" holds the frozen running time in seconds.
+                put("start", (s.start.toEpochMilli() + s.pausedMillis).div(1000).toInt())
+                if (s.paused) put("paused", (active.soFar.durationMillis / 1000).toInt())
                 active.mustStopAt?.let { put("stop", it.epochSecond.toInt()) }
             }
         }
@@ -175,7 +180,7 @@ class GarminBridge @Inject constructor(
         this["pts"],
         this["acts"],
         (this["rews"] as List<List<Any>>).map { listOf(it[0], it[1], (it[2] as Int) / 60, it[3]) },
-        (this["act"] as? Map<String, Any>)?.let { listOf(it["kind"], it["name"], it["start"], it["stop"]) },
+        (this["act"] as? Map<String, Any>)?.let { listOf(it["kind"], it["name"], it["start"], it["stop"], it["paused"]) },
         this["bed"],
         this["lock"],
     )

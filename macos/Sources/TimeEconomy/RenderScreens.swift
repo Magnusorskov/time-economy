@@ -66,6 +66,13 @@ func renderScreens(to dir: URL) {
     for (name, info) in cards {
         shot("blocked_\(name)", width: 420, BlockedCard(info: info, onBuy: { _ in }, onClose: {}).padding(10))
     }
+    // A running activity, then the same one paused (last, so the other screens stay as they were).
+    store.start(.ACTIVITY, "coding", now: .now() - 25 * 60_000)
+    model.reloadSnapshot()
+    shot("menu_running", width: 320, MenuContent())
+    store.pause(now: .now() - 5 * 60_000)
+    model.reloadSnapshot()
+    shot("menu_paused", width: 320, MenuContent())
     try? FileManager.default.removeItem(at: storeURL)
 }
 

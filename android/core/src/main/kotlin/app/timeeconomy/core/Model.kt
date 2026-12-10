@@ -219,7 +219,39 @@ data class Session(
     val minutes: Int = 0,
     /** Deleted by the user: ignored everywhere (rule 18). */
     val deleted: Boolean = false,
-)
+    /** Activities: paused time from earlier pauses that have been resumed, in millis. */
+    val pausedMillis: Long = 0,
+    /** Activities: when the current pause began; null while not paused. */
+    val pausedAt: Instant? = null,
+) {
+    /** True while a running session is paused. */
+    val paused: Boolean get() = pausedAt != null && end == null
+
+    /** Paused time between [start] and [t], in millis. */
+    fun pausedBy(t: Instant): Long {
+        val current = pausedAt?.let { maxOf(0, t.toEpochMilli() - it.toEpochMilli()) } ?: 0
+        return (pausedMillis + current).coerceIn(0, maxOf(0, t.toEpochMilli() - start.toEpochMilli()))
+    }
+
+    /** Time actually running between [start] and [t] (pauses left out), in millis. */
+    fun activeMillis(t: Instant): Long = maxOf(0, t.toEpochMilli() - start.toEpochMilli()) - pausedBy(t)
+
+    /**
+     * Pause states only move forward: paused time only grows, and a pause comes after the resume
+     * before it. So two copies of a session merge by keeping the later pause state; between two
+     * open pauses the earlier one wins (it counts less time).
+     */
+    fun withPauseOf(other: Session): Session {
+        val mine = compareValuesBy(this, other, { it.pausedMillis }, { it.pausedAt != null })
+        val later = when {
+            mine > 0 -> this
+            mine < 0 -> other
+            pausedAt != null && other.pausedAt != null && other.pausedAt.isBefore(pausedAt) -> other
+            else -> this
+        }
+        return copy(pausedMillis = later.pausedMillis, pausedAt = later.pausedAt)
+    }
+}
 
 /** A concrete occurrence of a [TimeWindow]: [start, end). */
 data class Interval(val start: Instant, val end: Instant) {

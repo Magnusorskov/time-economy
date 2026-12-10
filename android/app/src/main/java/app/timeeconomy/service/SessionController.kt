@@ -58,6 +58,11 @@ class SessionController @Inject constructor(
 
     suspend fun stop() = sessions.stopRunning()
 
+    /** Pauses the running activity: its clock freezes and it earns nothing until resumed. */
+    suspend fun pause(at: Instant = Instant.now()) = sessions.pause(at)
+
+    suspend fun resume(at: Instant = Instant.now()) = sessions.resume(at)
+
     /** Stops the running reward session if this phone started it (used when its app leaves the screen). */
     suspend fun stopReward(rewardId: String) {
         val active = economy.live.value?.snapshot?.active ?: return
@@ -96,7 +101,7 @@ class SessionController @Inject constructor(
         if (running != null) sessions.stopRunning()
         sessions.startBreak(minutes)
         if (running == null) return BreakStarted()
-        val ranMillis = java.time.Duration.between(running.session.start, live.snapshot.now).toMillis()
+        val ranMillis = running.soFar.durationMillis
         return BreakStarted(
             stoppedName = live.economy.config.activity(running.session.targetId)?.name ?: "Activity",
             earnedPoints = running.soFar.earnedPoints.takeIf { ranMillis >= 60_000 },

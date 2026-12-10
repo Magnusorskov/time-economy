@@ -38,7 +38,8 @@ public struct Settlement: Hashable, Sendable {
     /// Prepaid time added by a purchase.
     public var purchasedMillis: Millis = 0
 
-    public var durationMillis: Millis { effectiveEnd - session.start }
+    /// Time the session ran, pauses left out.
+    public var durationMillis: Millis { session.activeMillis(effectiveEnd) }
 }
 
 public struct ActiveStatus: Sendable {
@@ -229,7 +230,8 @@ public struct Economy: Sendable {
         // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
         // Only earning can be deleted: spending stays, so a deletion never refunds points.
         let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && $0.kind == .ACTIVITY } }.map { copies in
-            copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
+            let chosen = copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
+            return copies.reduce(chosen) { $0.withPause(of: $1) }
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
         // Purchases are instant and don't take part in the single-active-session rule.
@@ -453,7 +455,8 @@ public struct Economy: Sendable {
         switch session.kind {
         case .ACTIVITY:
             let activity = config.activity(session.targetId)
-            let duration = end - session.start
+            // Paused time earns nothing and isn't logged as work or productive time.
+            let duration = session.activeMillis(end)
             // Points come in whole numbers, per full minute (rule 17).
             let earned = (activity?.earn.points(for: duration / minuteMillis * minuteMillis) ?? 0) / 1000 * 1000
             var next = state

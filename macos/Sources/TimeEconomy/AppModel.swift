@@ -99,6 +99,10 @@ final class AppModel: ObservableObject {
             && snap.unlock.workDay && !snap.unlock.unlocked ? minutes : 0
     }
 
+    /// Pauses the running activity (its clock freezes) or resumes it.
+    func pause() { store.pause(); afterChange() }
+    func resume() { store.resume(); afterChange() }
+
     func stop() {
         store.stopRunning()
         afterChange()
@@ -126,6 +130,9 @@ final class AppModel: ObservableObject {
 
     /// After an edit in Settings: recompute, re-apply blocking and push the change.
     func configChanged() { afterChange() }
+
+    /// Re-reads the snapshot without syncing (for the screen renders).
+    func reloadSnapshot() { snapshot = store.snapshot() }
 
     private func afterChange() {
         snapshot = store.snapshot()

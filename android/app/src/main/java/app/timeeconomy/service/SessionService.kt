@@ -35,7 +35,7 @@ class SessionService : LifecycleService() {
     @Inject lateinit var sessionRepository: SessionRepository
 
     private var observing = false
-    private var lastNotification: Pair<String, String>? = null
+    private var lastNotification: Triple<String, String, Boolean?>? = null
     private var warnedSessionId: String? = null
     private var lastMinuteWarnedId: String? = null
     private var seenSessionId: String? = null
@@ -43,11 +43,13 @@ class SessionService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         // Keep the current text if the service is already showing a session.
-        val (title, text) = lastNotification ?: ("Time Economy" to "Starting…")
-        goForeground(title, text)
+        val (title, text, paused) = lastNotification ?: Triple("Time Economy", "Starting…", null)
+        goForeground(title, text, paused)
 
-        if (intent?.action == ACTION_STOP) {
-            lifecycleScope.launch { sessionRepository.stopRunning() }
+        when (intent?.action) {
+            ACTION_STOP -> lifecycleScope.launch { sessionRepository.stopRunning() }
+            ACTION_PAUSE -> lifecycleScope.launch { sessionRepository.pause() }
+            ACTION_RESUME -> lifecycleScope.launch { sessionRepository.resume() }
         }
         if (!observing) {
             observing = true
@@ -71,8 +73,10 @@ class SessionService : LifecycleService() {
 
         if (session.kind == SessionKind.ACTIVITY) {
             val name = config.activity(session.targetId)?.name ?: "Activity"
-            val elapsed = Duration.between(session.start, snap.now).toMillis()
-            update(name, "${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)} total")
+            // Running time only: a pause freezes the clock.
+            val elapsed = active.soFar.durationMillis
+            val state = if (session.paused) "Paused · " else ""
+            update(name, "$state${formatClock(elapsed)} · +${formatPoints(active.soFar.earnedPoints)} · ${formatPoints(snap.points)} total", session.paused)
             return
         }
 
@@ -114,19 +118,21 @@ class SessionService : LifecycleService() {
     }
 
     /** Only touch the notification when its text changes, to stay under Android's update rate limit. */
-    private fun update(title: String, text: String) {
-        if (lastNotification == title to text) return
-        lastNotification = title to text
-        goForeground(title, text)
+    private fun update(title: String, text: String, paused: Boolean? = null) {
+        if (lastNotification == Triple(title, text, paused)) return
+        lastNotification = Triple(title, text, paused)
+        goForeground(title, text, paused)
     }
 
-    private fun goForeground(title: String, text: String) {
+    private fun goForeground(title: String, text: String, paused: Boolean?) {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, Notifications.ID_SESSION, Notifications.session(this, title, text), type)
+        ServiceCompat.startForeground(this, Notifications.ID_SESSION, Notifications.session(this, title, text, paused), type)
     }
 
     companion object {
         const val ACTION_STOP = "app.timeeconomy.STOP"
+        const val ACTION_PAUSE = "app.timeeconomy.PAUSE"
+        const val ACTION_RESUME = "app.timeeconomy.RESUME"
 
         /** Starts the service; it stops itself straight away when no session is running. */
         fun startIfNeeded(context: Context) {

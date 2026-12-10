@@ -276,13 +276,47 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
     public var minutes: Int = 0
     /// Deleted by the user: ignored everywhere (rule 18).
     public var deleted: Bool = false
+    /// Activities: paused time from earlier pauses that have been resumed.
+    public var pausedMillis: Millis = 0
+    /// Activities: when the current pause began; nil while not paused.
+    public var pausedAt: Millis?
 
-    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil, minutes: Int = 0, deleted: Bool = false) {
+    public init(id: String, kind: SessionKind, targetId: String, start: Millis, end: Millis? = nil, minutes: Int = 0, deleted: Bool = false,
+                pausedMillis: Millis = 0, pausedAt: Millis? = nil) {
         self.id = id; self.kind = kind; self.targetId = targetId; self.start = start; self.end = end; self.minutes = minutes
-        self.deleted = deleted
+        self.deleted = deleted; self.pausedMillis = pausedMillis; self.pausedAt = pausedAt
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, targetId, start, end, minutes, deleted }
+    /// True while a running session is paused.
+    public var paused: Bool { pausedAt != nil && end == nil }
+
+    /// Paused time between `start` and `t`.
+    public func pausedBy(_ t: Millis) -> Millis {
+        let current = pausedAt.map { max(0, t - $0) } ?? 0
+        return min(max(pausedMillis + current, 0), max(0, t - start))
+    }
+
+    /// Time actually running between `start` and `t` (pauses left out).
+    public func activeMillis(_ t: Millis) -> Millis { max(0, t - start) - pausedBy(t) }
+
+    /// Pause states only move forward: paused time only grows, and a pause comes after the resume
+    /// before it. So two copies merge by keeping the later pause state; between two open pauses
+    /// the earlier one wins (it counts less time). Same as Session.withPauseOf on the phone.
+    public func withPause(of other: Session) -> Session {
+        let mine = (pausedMillis, pausedAt != nil ? 1 : 0), theirs = (other.pausedMillis, other.pausedAt != nil ? 1 : 0)
+        var later = self
+        if theirs > mine {
+            later = other
+        } else if mine == theirs, let a = pausedAt, let b = other.pausedAt, b < a {
+            later = other
+        }
+        var merged = self
+        merged.pausedMillis = later.pausedMillis
+        merged.pausedAt = later.pausedAt
+        return merged
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, kind, targetId, start, end, minutes, deleted, pausedMillis, pausedAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -293,6 +327,8 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
         end = try c.decodeIfPresent(Millis.self, forKey: .end)
         minutes = try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+        pausedMillis = try c.decodeIfPresent(Millis.self, forKey: .pausedMillis) ?? 0
+        pausedAt = try c.decodeIfPresent(Millis.self, forKey: .pausedAt)
     }
 }
 

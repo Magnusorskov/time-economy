@@ -260,7 +260,8 @@ public final class SyncEngine: ObservableObject {
             pushedEvents = []
         }
 
-        let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.end) })
+        // A session stopped, paused or resumed while being pushed still needs pushing.
+        let pushedSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
         store.update { s in
             s.dirtyConfigIds.subtract(dirty)
             let grantIds = Set(deletedGrants.map(\.id)), windowIds = Set(deletedWindows.map(\.id))
@@ -268,7 +269,9 @@ public final class SyncEngine: ObservableObject {
             s.deletedWindows?.removeAll { windowIds.contains($0.id) }
             if rulesDirty && s.config.rules == rules { s.rulesDirty = nil }
             s.pendingEvents?.removeAll { pushedEvents.contains($0.id) }
-            for (id, end) in pushedSessions where s.sessions.first(where: { $0.id == id })?.end == end {
+            for (id, pushed) in pushedSessions where s.sessions.first(where: { $0.id == id }).map({
+                $0.end == pushed.end && $0.pausedMillis == pushed.pausedMillis && $0.pausedAt == pushed.pausedAt
+            }) == true {
                 s.unsyncedSessionIds.remove(id)
             }
         }
@@ -349,7 +352,9 @@ public final class SyncEngine: ObservableObject {
 
     static func json(_ s: Session) -> [String: Any] {
         ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
-         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "deleted": s.deleted, "device": Host.current().localizedName ?? "Mac"]
+         "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "deleted": s.deleted,
+         "paused_ms": s.pausedMillis, "paused_at": s.pausedAt.map { iso($0) as Any } ?? NSNull(),
+         "device": Host.current().localizedName ?? "Mac"]
     }
 
     static func json(_ e: AppEvent) -> [String: Any] {
@@ -414,6 +419,8 @@ public final class SyncEngine: ObservableObject {
               let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
         return Session(id: id.lowercased(), kind: kind, targetId: target.lowercased(), start: start,
                        end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0,
-                       deleted: o["deleted"] as? Bool ?? false)
+                       deleted: o["deleted"] as? Bool ?? false,
+                       pausedMillis: (o["paused_ms"] as? NSNumber)?.int64Value ?? 0,
+                       pausedAt: (o["paused_at"] as? String).flatMap(parse))
     }
 }

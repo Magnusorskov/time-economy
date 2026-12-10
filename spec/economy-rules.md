@@ -77,3 +77,9 @@ session log. The reference implementation is `android/core` and its tests.
     unlocked (a purchase then isn't capped by the break: ending it early keeps it), and reward sessions stop
     (`LOCKED`) when it ends. Starting it stops a running activity. Fixed-time work breaks (focus
     windows) still work but can no longer be added.
+21. **Pausing an activity.** A running activity can be paused and resumed, on any device. The
+    session keeps `pausedMillis` (time from resumed pauses) and `pausedAt` (when the current pause
+    began). Paused time earns nothing and doesn't count as work or productive time; the timer
+    shows running time only, so it freezes while paused and carries on from there. Stopping a
+    paused session (or starting another session) ends it where its pause began. Copies merge to
+    the later pause state: paused time only grows, and a pause follows the resume before it.
