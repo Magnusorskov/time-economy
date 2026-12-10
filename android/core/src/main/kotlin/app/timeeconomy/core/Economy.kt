@@ -168,9 +168,10 @@ class Economy(
      */
     fun normalize(sessions: Collection<Session>): List<Session> {
         // A deleted copy wins, so a deletion synced from any device removes the session. Only
-        // earning can be deleted (rule 18): spending stays, so a deletion never refunds points.
+        // earning (activities and test points) can be deleted (rule 18): spending stays, so a
+        // deletion never refunds points.
         val unique = sessions.groupBy { it.id }.values
-            .filter { copies -> copies.none { it.deleted && it.kind == SessionKind.ACTIVITY } }.map { copies ->
+            .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS) } }.map { copies ->
             copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
