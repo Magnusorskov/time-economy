@@ -285,7 +285,7 @@ fun ProtectionScreenContent(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBadge(Icons.Default.Key, colors.night)
                             Text(
-                                if (data.passwordSet) "Password set" else "Have someone you trust set it",
+                                if (data.passwordSet) "Password set" else "No password yet",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )

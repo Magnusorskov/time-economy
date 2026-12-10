@@ -316,9 +316,9 @@ private fun RuleHeader(
 
 @Composable
 private fun HoursField(value: String, modifier: Modifier, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value, onValueChange = onChange, singleLine = true, modifier = modifier,
-        placeholder = { Text("0:00") }, isError = parseHours(value) == null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    // Picked as hours and minutes; values from before (like "6.3") still show and can be re-picked.
+    app.timeeconomy.ui.common.TimeField(
+        text = value, minutes = parseHours(value), onPick = { onChange(formatHours(it)) }, modifier = modifier,
+        placeholder = "0:00", dialogTitle = "Work hours", duration = true, isError = parseHours(value) == null,
     )
 }

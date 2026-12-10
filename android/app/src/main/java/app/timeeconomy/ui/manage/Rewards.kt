@@ -263,11 +263,11 @@ fun RewardsScreenContent(
                         val detail = if (r.id == BROWSING_REWARD_ID) {
                             if (r.domains.isEmpty()) "No sites blocked yet" else r.domains.sorted().joinToString()
                         } else {
-                            val names = r.packages.map { state.appNames[it] ?: it }.sorted()
+                            val names = r.packages.mapNotNull { state.appNames[it] }.sorted()
                             listOfNotNull(
-                                names.joinToString().ifEmpty { "No apps" },
+                                names.joinToString().ifEmpty { if (r.packages.isEmpty()) "No apps" else if (state.appNames.isEmpty()) "" else "Not installed" },
                                 "not blocked".takeIf { !r.hardBlock },
-                            ).joinToString(" · ")
+                            ).filter { it.isNotEmpty() }.joinToString(" · ")
                         }
                         CardRow(
                             title = r.name,
@@ -280,7 +280,6 @@ fun RewardsScreenContent(
                         ) { RateChip(r.cost.milliPerMinute, earning = false) }
                     }
                 }
-                item { DragHint() }
             }
         }
     }
@@ -326,7 +325,7 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                         value = form.domains, onValueChange = { change(form.copy(domains = it)) },
                         label = { Text("Blocked websites") }, minLines = 3, isError = state.domainError != null,
                         placeholder = { Text("youtube.com") },
-                        supportingText = { Text(state.domainError ?: "Browsing time unlocks all of them") },
+                        supportingText = state.domainError?.let { { Text(it) } },
                     )
                 } else {
                     Text("Apps", style = MaterialTheme.typography.labelLarge)
@@ -339,7 +338,7 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     }
                     OutlinedButton(onClick = { onEvent(RewardsEvent.OpenPicker) }, modifier = Modifier.fillMaxWidth()) { Text("Choose apps") }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Hard block", Modifier.weight(1f))
+                        Text("Block", Modifier.weight(1f))
                         Switch(checked = form.hardBlock, onCheckedChange = { change(form.copy(hardBlock = it)) })
                     }
                 }
@@ -349,17 +348,21 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     defaultTint = MaterialTheme.colorScheme.spend,
                     onIcon = { change(form.copy(icon = it)) }, onColor = { change(form.copy(color = it)) },
                 )
-                // Browsing is built in and can't be deleted.
-                val existing = state.data.data?.rewards?.firstOrNull { it.id == form.id }
-                if (existing != null && existing.id != BROWSING_REWARD_ID) {
-                    TextButton(onClick = { onEvent(RewardsEvent.AskDelete(existing)) }) {
-                        Text("Delete reward", color = MaterialTheme.colorScheme.error)
-                    }
-                }
             }
         },
         confirmButton = { TextButton(enabled = state.isFormValid, onClick = { onEvent(RewardsEvent.Save) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = { onEvent(RewardsEvent.Dismiss) }) { Text("Cancel") } },
+        dismissButton = {
+            // Browsing is built in and can't be deleted.
+            val existing = state.data.data?.rewards?.firstOrNull { it.id == form.id }
+            Row {
+                if (existing != null && existing.id != BROWSING_REWARD_ID) {
+                    TextButton(onClick = { onEvent(RewardsEvent.AskDelete(existing)) }) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = { onEvent(RewardsEvent.Dismiss) }) { Text("Cancel") }
+            }
+        },
     )
 }
 

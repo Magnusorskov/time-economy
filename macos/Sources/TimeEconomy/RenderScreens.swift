@@ -58,7 +58,7 @@ func renderScreens(to dir: URL) {
     let cost = PointRate(3000)
     let cards: [(String, BlockedInfo)] = [
         ("buy", BlockedInfo(host: "reddit.com", title: "Buy Browsing time", message: "You have 128 pts.", buyOptions: [5, 15, 30], cost: cost)),
-        ("out", BlockedInfo(host: "news.ycombinator.com", title: "Out of points", message: "You have 0 pts. Start an activity from the menu bar to earn more.", buyOptions: [], cost: cost)),
+        ("out", BlockedInfo(host: "news.ycombinator.com", title: "Out of points", message: "You have 0 pts.", buyOptions: [], cost: cost)),
         ("sleep", BlockedInfo(host: "youtube.com", title: "Sleep", message: "Sites open again at 06:30.", buyOptions: [], cost: cost)),
         ("locked", BlockedInfo(host: "reddit.com", title: "Not yet", message: "Do today's work first, or start your break.", buyOptions: [], cost: cost)),
         ("break", BlockedInfo(host: "x.com", title: "Break used up", message: "You've used all the time this break allows.", buyOptions: [], cost: cost)),

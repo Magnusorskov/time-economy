@@ -53,7 +53,7 @@ struct MenuContent: View {
                 let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
                 ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
                     Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
-                        subtitle: a.work ? workLeft(snap.unlock) : "Productive", rate: a.earn.milliPerMinute, earning: true,
+                        subtitle: a.work ? workLeft(snap.unlock) : todayMinutes(a.id, snap), rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
                 }
                 if model.config.activities.isEmpty {
@@ -68,7 +68,10 @@ struct MenuContent: View {
                     let left = model.timeLeft(r.id)
                     let options = model.buyOptions(r.id)
                     let isBrowsing = r.id == browsingRewardId
-                    let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
+                    // Time that the unlock rules still hold back (e.g. a daily allowance before work is done).
+                    let waiting = left > 0 && economy.spendable(r.id, snap) == 0 && !snap.unlock.unlocked && snap.onBreak == nil && snap.blackout == nil
+                    let subtitle = waiting ? "\(formatMinutes(left)) · after unlock"
+                        : left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
                         : snap.blackout != nil ? "Sleep" : options.isEmpty ? "Locked" : "Buy time"
                     Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
@@ -228,11 +231,19 @@ struct MainWindow: View {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
             SettingsView().tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
             BlockingView().tabItem { Label("Website blocking", systemImage: "hand.raised") }
-            AccountView().tabItem { Label("Sync account", systemImage: "icloud") }
+            AccountView().tabItem { Label("Account & sync", systemImage: "icloud") }
             AppearanceView().tabItem { Label("Appearance", systemImage: "paintpalette") }
         }
         .padding()
     }
+}
+
+/// "25m today" for an activity (finished sessions plus the running one); blank under a minute.
+func todayMinutes(_ id: String, _ snap: Snapshot) -> String {
+    var ms = snap.settlements.filter { $0.day == snap.today && $0.session.kind == .ACTIVITY && $0.session.targetId == id }
+        .reduce(Millis(0)) { $0 + $1.durationMillis }
+    if let a = snap.active, a.session.kind == .ACTIVITY, a.session.targetId == id { ms += snap.now - a.session.start }
+    return ms >= 60_000 ? "\(formatMinutes(ms)) today" : ""
 }
 
 /// One line in History: a settled session or a work break.
@@ -247,11 +258,15 @@ struct HistoryRow: Identifiable {
     let tone: Tone
     let earned: Millis
     let spent: Millis
+    let kind: SessionKind
 }
+
+enum HistoryFilter: String, CaseIterable { case all = "All", earned = "Earned", bought = "Bought", used = "Used" }
 
 struct HistoryView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.theme) private var theme
+    @AppStorage("historyFilter") private var filter = HistoryFilter.all
 
     private func rows() -> [Day: [HistoryRow]] {
         let config = model.config
@@ -282,13 +297,13 @@ struct HistoryView: View {
                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)
             out[s.day, default: []].append(HistoryRow(
                 id: s.session.id, start: s.session.start, title: name ?? "Deleted", subtitle: subtitle, amount: amount,
-                symbol: symbol, tone: isActivity || isRefund ? .earn : .spend, earned: s.earnedPoints, spent: s.spentPoints))
+                symbol: symbol, tone: isActivity || isRefund ? .earn : .spend, earned: s.earnedPoints, spent: s.spentPoints, kind: kind))
         }
         for b in model.snapshot.breaks where b.start <= model.snapshot.now {
             out[model.economy.dayOf(b.start), default: []].append(HistoryRow(
                 id: "break-\(b.start)", start: b.start, title: "Break",
                 subtitle: "\(formatTime(b.start))–\(formatTime(b.end))", amount: formatMinutes(b.end - b.start),
-                symbol: "cup.and.saucer.fill", tone: .night, earned: 0, spent: 0))
+                symbol: "cup.and.saucer.fill", tone: .night, earned: 0, spent: 0, kind: .BREAK))
         }
         return out
     }
@@ -301,9 +316,22 @@ struct HistoryView: View {
         }
     }
 
+    private func keeps(_ r: HistoryRow) -> Bool {
+        switch filter {
+        case .all: return true
+        case .earned: return r.tone == .earn
+        case .bought: return r.kind == .PURCHASE && r.tone == .spend
+        case .used: return r.kind == .REWARD
+        }
+    }
+
     var body: some View {
-        let days = rows().sorted { $0.key > $1.key }
+        let days = rows().mapValues { $0.filter(keeps) }.filter { !$0.value.isEmpty }.sorted { $0.key > $1.key }
         List {
+            Picker("Show", selection: $filter) {
+                ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
                 Section {
@@ -331,6 +359,7 @@ struct AccountView: View {
     @EnvironmentObject var model: AppModel
     @State private var email = ""
     @State private var password = ""
+    @State private var showPassword = false
     @State private var busy = false
     @State private var error: String?
     @State private var newPassword = ""
@@ -355,9 +384,17 @@ struct AccountView: View {
                         .disabled(busy || newPassword.count < 6)
                 }
             } else {
-                Text("Use the same account as on your phone.")
                 TextField("Email", text: $email)
-                SecureField("Password", text: $password)
+                HStack {
+                    if showPassword {
+                        TextField("Password", text: $password)
+                    } else {
+                        SecureField("Password", text: $password)
+                    }
+                    Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                        .buttonStyle(.borderless)
+                        .help(showPassword ? "Hide password" : "Show password")
+                }
                 if let error { Text(error).foregroundStyle(.red) }
                 HStack {
                     Button("Sign in") { submit(create: false) }.keyboardShortcut(.defaultAction)

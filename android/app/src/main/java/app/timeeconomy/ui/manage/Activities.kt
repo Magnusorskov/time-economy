@@ -1,6 +1,7 @@
 package app.timeeconomy.ui.manage
 
 import app.timeeconomy.ui.common.tintFor
+import app.timeeconomy.formatMinutes
 import app.timeeconomy.ui.common.iconFor
 import app.timeeconomy.ui.common.StylePicker
 import app.timeeconomy.parseWholeRate
@@ -94,7 +95,7 @@ data class ActivitiesScreenState(
     /** Activity waiting for "delete?" confirmation. */
     val confirmDelete: Activity? = null,
 ) {
-    data class Data(val activities: List<Activity>)
+    data class Data(val activities: List<Activity>, val workMinutesPerWeek: Int = 0)
 
     val nameError: String? get() = form?.let { if (it.name.isBlank()) "Name is required" else null }
     val rateError: String?
@@ -126,7 +127,7 @@ class ActivitiesViewModel @Inject constructor(private val repo: ConfigRepository
     val state: StateFlow<ActivitiesScreenState> = combine(repo.config, form, confirmDelete) { config, f, del ->
         ActivitiesScreenState(
             // Deleted activities are kept (past sessions still count) but not shown.
-            data = Resource.success(ActivitiesScreenState.Data(config.activities.filter { !it.archived })),
+            data = Resource.success(ActivitiesScreenState.Data(config.activities.filter { !it.archived }, config.rules.workMinutesInWeek(false))),
             form = f,
             confirmDelete = del,
         )
@@ -214,7 +215,7 @@ fun ActivitiesScreenContent(
                     ) { a, handle ->
                         CardRow(
                             title = a.name,
-                            subtitle = if (a.work) "Work" else if (a.productive) "Productive" else "Not productive",
+                            subtitle = if (a.work) (if (data.workMinutesPerWeek > 0) "${formatMinutes(data.workMinutesPerWeek * 60_000L)} a week" else "No work hours set") else if (a.productive) "Productive" else "Not productive",
                             icon = iconFor(a.style, a.name, isReward = false, work = a.work),
                             tint = tintFor(a.style, colors.earn),
                             onClick = { onEvent(ActivitiesEvent.Edit(a)) },
@@ -222,7 +223,6 @@ fun ActivitiesScreenContent(
                         ) { RateChip(a.earn.milliPerMinute, earning = true) }
                     }
                 }
-                item { DragHint() }
             }
         }
     }

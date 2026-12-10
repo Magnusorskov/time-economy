@@ -38,6 +38,7 @@ import app.timeeconomy.ui.common.Appearance
 import app.timeeconomy.ui.common.BuyPicker
 import app.timeeconomy.ui.common.Pill
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Row
 
 /** Everything the lock screen shows. Built by the blocker from a [app.timeeconomy.core.Block]. */
 data class LockOverlayState(
@@ -46,6 +47,8 @@ data class LockOverlayState(
     val message: String,
     /** e.g. "Start a Coding session to earn time". */
     val earnLabel: String? = null,
+    /** e.g. "Start Coding": the last activity, started right from the lock. */
+    val startLastLabel: String? = null,
     /** e.g. "Start YouTube (25m available)". */
     val spendLabel: String? = null,
     /** Prepaid: the most minutes that can be bought right here (0 = none). */
@@ -61,6 +64,7 @@ data class LockOverlayState(
 
 sealed class LockOverlayAction {
     data object StartEarning : LockOverlayAction()
+    data object StartLast : LockOverlayAction()
     data object StartReward : LockOverlayAction()
     data object Close : LockOverlayAction()
     data class Buy(val minutes: Int) : LockOverlayAction()
@@ -113,11 +117,24 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
                 Spacer(Modifier.height(8.dp))
             }
             state.earnLabel?.let {
-                Button(
-                    onClick = { onAction(LockOverlayAction.StartEarning) },
-                    Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.earn, contentColor = colors.onPrimary),
-                ) { Text(it) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.startLastLabel?.let { last ->
+                        Button(
+                            onClick = { onAction(LockOverlayAction.StartLast) },
+                            Modifier.weight(1f).height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.earn, contentColor = colors.onPrimary),
+                        ) { Text(last, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                    }
+                    Button(
+                        onClick = { onAction(LockOverlayAction.StartEarning) },
+                        Modifier.weight(1f).height(52.dp),
+                        colors = if (state.startLastLabel != null) {
+                            ButtonDefaults.buttonColors(containerColor = colors.earn.copy(alpha = 0.14f), contentColor = colors.earn)
+                        } else {
+                            ButtonDefaults.buttonColors(containerColor = colors.earn, contentColor = colors.onPrimary)
+                        },
+                    ) { Text(it) }
+                }
                 Spacer(Modifier.height(8.dp))
             }
             OutlinedButton(onClick = { onAction(LockOverlayAction.Close) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Close") }

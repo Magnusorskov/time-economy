@@ -268,6 +268,7 @@ class BlockerService : AccessibilityService() {
         // "Earn time" opens the app on Today to pick an activity; not while one is running.
         val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
         val earnLabel = if (running != null) null else "Earn time"
+        val startLastLabel = if (running != null) null else sessionController.lastActivity()?.let { "Start ${it.name}" }
         // A break on a locked day: bought time beyond it waits until the day unlocks.
         val breakOnLockedDay = snap.onBreak?.takeIf { snap.blackout == null && !snap.unlock.unlocked }
 
@@ -296,6 +297,7 @@ class BlockerService : AccessibilityService() {
                         LockOverlayState.Kind.FOCUS_CAP, "Break used up",
                         "Until ${time(gate.windowEndsAt, live)}",
                         earnLabel = earnLabel,
+                        startLastLabel = startLastLabel,
                     )
                     is Gate.Locked -> LockOverlayState(
                         LockOverlayState.Kind.LOCKED, "Not yet",
@@ -304,16 +306,19 @@ class BlockerService : AccessibilityService() {
                             if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} productive")
                         }.joinToString(" · ") + " left",
                         earnLabel = earnLabel,
+                        startLastLabel = startLastLabel,
                     )
                     Gate.ZeroBalance -> LockOverlayState(
                         LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
                         running?.let { "${it.name} is running" } ?: "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
+                        startLastLabel = startLastLabel,
                     )
                     is Gate.NeedsPurchase -> LockOverlayState(
                         LockOverlayState.Kind.BUY, "$name is locked",
                         "You have ${formatPoints(snap.points)}",
                         earnLabel = earnLabel,
+                        startLastLabel = startLastLabel,
                         buyMaxMinutes = (gate.buyableMillis / 60_000).toInt(),
                         buyMilliPerMinute = block.reward.cost.milliPerMinute,
                         breakLeftMinutes = breakOnLockedDay?.let { (java.time.Duration.between(snap.now, it.end).toMillis() / 60_000).toInt() },
@@ -323,6 +328,7 @@ class BlockerService : AccessibilityService() {
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",
                         "${formatMinutes(gate.spendableMillis)} available",
                         earnLabel = earnLabel,
+                        startLastLabel = startLastLabel,
                         spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
                     )
                     Gate.Open -> return
@@ -376,6 +382,13 @@ class BlockerService : AccessibilityService() {
                     Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
                 )
+            }
+            LockOverlayAction.StartLast -> {
+                val id = sessionController.lastActivity()?.id ?: return
+                scope.launch {
+                    sessionController.startActivity(id)
+                    leave()
+                }
             }
             LockOverlayAction.StartReward -> {
                 val id = lockedRewardId ?: return

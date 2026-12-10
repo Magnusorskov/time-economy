@@ -66,7 +66,7 @@ private val iconsByKey = IconChoices.toMap()
 
 /** Colours to pick from (ARGB); readable with white icons on both themes. */
 val ColorChoices: List<Long> = listOf(
-    0xFF0B7A55, 0xFF2E7D32, 0xFF00838F, 0xFF0B63B6, 0xFF3949AB, 0xFF6B45C2,
+    0xFF0B7A55, 0xFF795548, 0xFF00838F, 0xFF0B63B6, 0xFF3949AB, 0xFF6B45C2,
     0xFFAD1F63, 0xFFC62E2E, 0xFFB93C0B, 0xFF9A5200, 0xFF6D6A00, 0xFF5D6670,
 )
 
@@ -91,13 +91,13 @@ fun StylePicker(
     val tint = color?.let { Color(it) } ?: defaultTint
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Icon", style = MaterialTheme.typography.labelLarge)
-        LazyHorizontalGrid(
-            rows = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxWidth().height(148.dp),
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(IconChoices, key = { it.first }) { (key, vector) ->
+            IconChoices.forEach { (key, vector) ->
                 val selected = key == icon || (icon == null && vector == defaultIcon)
                 Box(
                     Modifier
@@ -110,7 +110,8 @@ fun StylePicker(
             }
         }
         Text("Colour", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // First swatch: the theme's own colour.
             Swatch(defaultTint, color == null, "Theme colour") { onColor(null) }
             ColorChoices.forEach { c -> Swatch(Color(c), color == c, "Colour") { onColor(c) } }

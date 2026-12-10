@@ -30,7 +30,8 @@ enum class Palette(
     // Light-mode accents are dark enough for text on white (4.5:1).
     MINT("Mint", Color(0xFF0B7A55), Color(0xFF3DDC97), Color(0xFF9A5200), Color(0xFFFFB454), Color(0xFF4F4BC9), Color(0xFFA5A2FF)),
     OCEAN("Ocean", Color(0xFF0B63B6), Color(0xFF6CB6FF), Color(0xFFB3401A), Color(0xFFFF9F7A), Color(0xFF6B45C2), Color(0xFFC3ABFF)),
-    SUNSET("Sunset", Color(0xFFB93C0B), Color(0xFFFF8A5B), Color(0xFFAD1F63), Color(0xFFFF7AB8), Color(0xFF3949AB), Color(0xFF9FA8FF)),
+    // Earn orange vs spend violet: different hues, not just shades of red.
+    SUNSET("Sunset", Color(0xFFB93C0B), Color(0xFFFF8A5B), Color(0xFF6B45C2), Color(0xFFC3ABFF), Color(0xFF0B63B6), Color(0xFF6CB6FF)),
     PLUM("Plum", Color(0xFF7339BD), Color(0xFFC9A2FF), Color(0xFF9A5200), Color(0xFFFFB454), Color(0xFF14708C), Color(0xFF7FD3F0)),
     FOREST("Forest", Color(0xFF2E6B30), Color(0xFF8BD08F), Color(0xFF7A5C00), Color(0xFFE6C35C), Color(0xFF3F5866), Color(0xFFB0C4CE)),
 }
