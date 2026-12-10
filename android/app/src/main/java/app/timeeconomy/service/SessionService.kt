@@ -33,6 +33,7 @@ class SessionService : LifecycleService() {
 
     @Inject lateinit var economyRepository: EconomyRepository
     @Inject lateinit var sessionRepository: SessionRepository
+    @Inject lateinit var sessionController: SessionController
 
     private var observing = false
     private var lastNotification: Triple<String, String, Boolean?>? = null
@@ -79,9 +80,13 @@ class SessionService : LifecycleService() {
 
         val name = config.reward(session.targetId)?.name ?: "Reward"
         val mustStopAt = active.mustStopAt ?: return
+        // Only the device that started a reward stops it: another device's balance can differ a
+        // little, and stopping its session would restart it there every few seconds.
         if (active.expired(snap.now)) {
-            sessionRepository.stop(session.id, mustStopAt)
-            Notifications.alert(this, "$name stopped", stopMessage(active.mustStopReason))
+            if (session.id == sessionController.localRewardSessionId) {
+                sessionRepository.stop(session.id, mustStopAt)
+                Notifications.alert(this, "$name stopped", stopMessage(active.mustStopReason))
+            }
             return
         }
         val left = Duration.between(snap.now, mustStopAt).toMillis()

@@ -226,6 +226,21 @@ public struct Config: Codable, Hashable, Sendable {
         self.rules = rules; self.activities = activities; self.rewards = rewards; self.grants = grants; self.windows = windows
     }
 
+    /// This config plus the activities and rewards of `current` it doesn't have. Each device records
+    /// config versions when it sees a change, so a version saved before an activity synced to this
+    /// device lacks it, though the other device already earned with it. Using today's definition for
+    /// such items keeps every device's balance the same.
+    public func withItems(from current: Config) -> Config {
+        let acts = Set(activities.map(\.id)), rews = Set(rewards.map(\.id))
+        let missingActs = current.activities.filter { !acts.contains($0.id) }
+        let missingRews = current.rewards.filter { !rews.contains($0.id) }
+        if missingActs.isEmpty && missingRews.isEmpty { return self }
+        var c = self
+        c.activities += missingActs
+        c.rewards += missingRews
+        return c
+    }
+
     private enum CodingKeys: String, CodingKey { case rules, activities, rewards, grants, windows }
 
     public init(from decoder: Decoder) throws {

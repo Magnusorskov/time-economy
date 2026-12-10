@@ -154,6 +154,21 @@ data class Rules(
     }
 }
 
+/**
+ * This config plus the activities and rewards of [current] it doesn't have. Each device records
+ * config versions when it sees a change, so a version saved before an activity synced to this
+ * device lacks it, though the other device already earned with it. Using today's definition for
+ * such items keeps every device's balance the same.
+ */
+fun Config.withItemsFrom(current: Config): Config {
+    val acts = activities.map { it.id }.toSet()
+    val rews = rewards.map { it.id }.toSet()
+    val missingActs = current.activities.filter { it.id !in acts }
+    val missingRews = current.rewards.filter { it.id !in rews }
+    if (missingActs.isEmpty() && missingRews.isEmpty()) return this
+    return copy(activities = activities + missingActs, rewards = rewards + missingRews)
+}
+
 data class Config(
     val rules: Rules = Rules(),
     val activities: List<Activity> = emptyList(),
