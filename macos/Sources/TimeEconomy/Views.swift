@@ -36,6 +36,22 @@ struct MenuContent: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 UnlockRings(unlock: snap.unlock)
+                // The daily work break (rule 20), as on the phone.
+                if let b = snap.onBreak, snap.blackout == nil {
+                    HStack {
+                        Label("On break until \(formatTime(b.end))", systemImage: "cup.and.saucer.fill")
+                            .foregroundStyle(theme.night)
+                        Spacer()
+                        Button("End") { model.endBreak() }.controlSize(.small)
+                    }
+                    .font(.callout)
+                } else if model.breakOffer > 0 {
+                    Button { model.startBreak() } label: {
+                        Label("Start \(model.breakOffer) min break", systemImage: "cup.and.saucer.fill")
+                    }
+                    .controlSize(.small)
+                    .focusEffectDisabled()
+                }
                 ForEach(snap.focus, id: \.focus.id) { f in
                     Label("Break until \(formatTime(f.occurrence.end)) · \(formatMinutes(f.remainingMillis)) left",
                           systemImage: "briefcase").font(.caption).foregroundStyle(theme.night)
@@ -52,7 +68,7 @@ struct MenuContent: View {
                 // With no work hours set (the Work rule switched off), Work isn't shown.
                 let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
                 ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
-                    Row(symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, title: a.name,
+                    Row(symbol: symbolFor(a.style, a.name, reward: false, work: a.work), tint: tintFor(a.style, theme.earn), title: a.name,
                         subtitle: a.work ? workLeft(snap.unlock) : todayMinutes(a.id, snap), rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
                 }
@@ -74,7 +90,7 @@ struct MenuContent: View {
                     let subtitle = waiting ? "\(formatMinutes(left)) · after unlock"
                         : left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
                         : snap.blackout != nil ? "Sleep" : options.isEmpty ? "Locked" : "Buy time"
-                    Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
+                    Row(symbol: symbolFor(r.style, r.name, reward: true), tint: tintFor(r.style, theme.spend), title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
                         showPlay: !isBrowsing && left > 0, buyOptions: options, cost: r.cost,
                         onBuy: { model.buy(r.id, minutes: $0) }) { model.startReward(r.id) }
@@ -260,6 +276,8 @@ struct HistoryRow: Identifiable {
     let symbol: String
     enum Tone { case earn, spend, night }
     let tone: Tone
+    /// The activity's or reward's chosen colour for the icon, if any.
+    var iconTint: Color? = nil
     let earned: Millis
     let spent: Millis
     let kind: SessionKind
@@ -271,6 +289,24 @@ struct HistoryView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.theme) private var theme
     @AppStorage("historyFilter") private var filter = HistoryFilter.all
+    @State private var confirmDelete: HistoryRow?
+    /// Deleted a moment ago: hidden, and really deleted once Undo goes away (as on the phone).
+    @State private var undoDelete: HistoryRow?
+
+    private func commitDelete() {
+        guard let r = undoDelete else { return }
+        undoDelete = nil
+        model.deleteSession(r.id)
+    }
+
+    private func delete(_ r: HistoryRow) {
+        commitDelete()
+        undoDelete = r
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if undoDelete?.id == r.id { commitDelete() }
+        }
+    }
 
     private func rows() -> [Day: [HistoryRow]] {
         let config = model.config
@@ -289,10 +325,13 @@ struct HistoryView: View {
             let name = isActivity ? config.activity(s.session.targetId)?.name
                 : isRefund ? rewardName.map { "Refund \($0)" }
                 : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
+            let activity = isActivity ? config.activity(s.session.targetId) : nil
+            let reward = isActivity ? nil : config.reward(s.session.targetId)
             let symbol = isRefund ? "arrow.uturn.backward"
                 : isPurchase ? "bag.fill"
-                : isActivity ? symbolFor(name ?? "", reward: false, work: config.activity(s.session.targetId)?.work == true)
-                : symbolFor(rewardName ?? "", reward: true)
+                : isActivity ? symbolFor(activity?.style ?? Style(), name ?? "", reward: false, work: activity?.work == true)
+                : symbolFor(reward?.style ?? Style(), rewardName ?? "", reward: true)
+            let style = isPurchase ? nil : (activity?.style ?? reward?.style)
             let subtitle = isRefund ? "\(formatTime(s.session.start)) · \(formatMinutes(-s.purchasedMillis)) unused at sleep"
                 : isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
                 : "\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))"
@@ -301,7 +340,8 @@ struct HistoryView: View {
                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)
             out[s.day, default: []].append(HistoryRow(
                 id: s.session.id, start: s.session.start, title: name ?? "Deleted", subtitle: subtitle, amount: amount,
-                symbol: symbol, tone: isActivity || isRefund ? .earn : .spend, earned: s.earnedPoints, spent: s.spentPoints, kind: kind))
+                symbol: symbol, tone: isActivity || isRefund ? .earn : .spend,
+                iconTint: style?.color.map(argbColor), earned: s.earnedPoints, spent: s.spentPoints, kind: kind))
         }
         for b in model.snapshot.breaks where b.start <= model.snapshot.now {
             out[model.economy.dayOf(b.start), default: []].append(HistoryRow(
@@ -330,7 +370,7 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        let days = rows().mapValues { $0.filter(keeps) }.filter { !$0.value.isEmpty }.sorted { $0.key > $1.key }
+        let days = rows().mapValues { $0.filter { keeps($0) && $0.id != undoDelete?.id } }.filter { !$0.value.isEmpty }.sorted { $0.key > $1.key }
         List {
             Picker("Show", selection: $filter) {
                 ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -341,13 +381,22 @@ struct HistoryView: View {
                 Section {
                     ForEach(list.sorted { $0.start > $1.start }) { r in
                         HStack(spacing: 10) {
-                            IconBadge(symbol: r.symbol, tint: color(r.tone))
+                            IconBadge(symbol: r.symbol, tint: r.iconTint ?? color(r.tone))
                             VStack(alignment: .leading) {
                                 Text(r.title)
                                 Text(r.subtitle).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             coinText(r.amount).monospacedDigit().fontWeight(.medium).foregroundStyle(color(r.tone))
+                            // Only earning can be deleted: deleting spending would hand the points back.
+                            if r.kind == .ACTIVITY {
+                                Button { confirmDelete = r } label: { Image(systemName: "trash") }
+                                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                                    .help("Delete this session")
+                            }
+                        }
+                        .contextMenu {
+                            if r.kind == .ACTIVITY { Button("Delete…", role: .destructive) { confirmDelete = r } }
                         }
                     }
                 } header: {
@@ -355,6 +404,26 @@ struct HistoryView: View {
                 }
             }
         }
+        .confirmationDialog("Delete this session?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible, presenting: confirmDelete) { r in
+            Button("Delete", role: .destructive) { delete(r) }
+            Button("Cancel", role: .cancel) {}
+        } message: { r in
+            Text("\(r.title) · \(r.subtitle). Its points are taken back.")
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let r = undoDelete {
+                HStack {
+                    Text("Deleted \(r.title)")
+                    Spacer()
+                    Button("Undo") { undoDelete = nil }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(.regularMaterial))
+                .padding(10)
+            }
+        }
+        .onDisappear(perform: commitDelete)
     }
 }
 

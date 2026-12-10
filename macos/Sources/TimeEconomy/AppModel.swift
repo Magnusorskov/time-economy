@@ -70,6 +70,35 @@ final class AppModel: ObservableObject {
         afterChange()
     }
 
+    /// Starts the work break; says which activity stopped, like the phone.
+    func startBreak() {
+        let running = snapshot.active.flatMap { $0.session.kind == .ACTIVITY ? config.activity($0.session.targetId)?.name : nil }
+        if store.startBreak() == nil {
+            message = "Can't start a break now"
+        } else if let running {
+            message = "\(running) stopped for the break"
+        }
+        afterChange()
+    }
+
+    /// Deletes a session from History (earning only; it syncs).
+    func deleteSession(_ id: String) {
+        store.delete(id)
+        afterChange()
+    }
+
+    func endBreak() {
+        store.endBreak()
+        afterChange()
+    }
+
+    /// Length of the break the menu offers now (locked workday, not taken yet, not asleep); else 0.
+    var breakOffer: Int {
+        let snap = snapshot, minutes = config.rules.breakMinutes
+        return minutes > 0 && snap.onBreak == nil && !snap.breakTakenToday && snap.blackout == nil
+            && snap.unlock.workDay && !snap.unlock.unlocked ? minutes : 0
+    }
+
     func stop() {
         store.stopRunning()
         afterChange()
