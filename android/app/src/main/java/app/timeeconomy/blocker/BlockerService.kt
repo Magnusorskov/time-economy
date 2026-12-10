@@ -15,6 +15,7 @@ import app.timeeconomy.core.Gate
 import app.timeeconomy.core.Meter
 import app.timeeconomy.core.MeterAction
 import app.timeeconomy.core.SessionKind
+import app.timeeconomy.core.SiteTracker
 import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.EventLog
@@ -85,6 +86,8 @@ class BlockerService : AccessibilityService() {
     private lateinit var bubble: TimerBubble
     private var ignored: Set<String> = emptySet()
     private var foreground: Foreground? = null
+    /** The website the browser in front shows; it outlasts an address bar scrolled out of sight. */
+    private val site = SiteTracker()
     private var lockedRewardId: String? = null
     /** When Close last sent the user away; the lock stays down meanwhile so Back can land. */
     private var leavingAt = 0L
@@ -110,6 +113,7 @@ class BlockerService : AccessibilityService() {
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             foreground = null
+            site.clear()
             trackUsage(null)
             val active = economyRepository.live.value?.snapshot?.active ?: return
             if (active.session.kind == SessionKind.REWARD) scope.launch { sessionController.stopReward(active.session.targetId) }
@@ -162,7 +166,7 @@ class BlockerService : AccessibilityService() {
     private fun setForeground(pkg: String) {
         if (pkg !in GUARDED_PACKAGES) UsageAccessPass.revoke()
         // This app in front is a plain app (nothing to cover), so metering stops a running reward.
-        foreground = if (pkg == packageName) Foreground(pkg) else read(pkg)
+        foreground = if (pkg == packageName) Foreground(pkg).also { site.window(pkg) } else read(pkg)
         // Settings screens (App info, the accessibility list) often fill in after the window
         // appears: look again shortly.
         if (pkg in GUARDED_PACKAGES) {
@@ -216,11 +220,14 @@ class BlockerService : AccessibilityService() {
         // While the address bar is being typed in, its text is a draft, not the page: treat the
         // page as unknown (keep things as they are) instead of locking on half-typed addresses.
         val typing = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
-        val url = BROWSER_URL_IDS[pkg]?.let { ids ->
+        val bar = BROWSER_URL_IDS[pkg]?.let { ids ->
             ids.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() }
                 ?.takeIf { !it.isFocused && !typing }
                 ?.text?.toString()
         }
+        // The site stays while this browser stays in front, also when the bar can't be read
+        // (scrolled away, fullscreen video) or reads blank: only another site changes it.
+        val url = if (pkg in BROWSER_URL_IDS) site.addressBar(pkg, bar) else null.also { site.window(pkg) }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
         val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
         val name = getString(R.string.app_name)
@@ -376,6 +383,7 @@ class BlockerService : AccessibilityService() {
         when (action) {
             LockOverlayAction.StartEarning -> {
                 foreground = null
+                site.clear()
                 leavingAt = System.currentTimeMillis()
                 overlay.hide()
                 // A fresh task opens on Today.
@@ -412,6 +420,7 @@ class BlockerService : AccessibilityService() {
     private fun leave() {
         val browser = foreground?.packageName?.takeIf { it in BROWSER_URL_IDS }
         foreground = null
+        site.clear()
         leavingAt = System.currentTimeMillis()
         overlay.hide()
         if (browser == null) {
@@ -470,9 +479,9 @@ class BlockerService : AccessibilityService() {
     private fun rewardInFront(config: app.timeeconomy.core.Config, fg: Foreground): String? {
         val matcher = RewardMatcher(config.rewards)
         matcher.forPackage(fg.packageName)?.let { return it.id }
-        val site = fg.url?.let { matcher.forUrl(it) } ?: return null
-        if (!site.hardBlock) return null
-        return config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }?.id ?: site.id
+        val blocked = fg.url?.let { matcher.forUrl(it) } ?: return null
+        if (!blocked.hardBlock) return null
+        return config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }?.id ?: blocked.id
     }
 
     private fun time(instant: Instant, live: EconomyRepository.Live): String =
