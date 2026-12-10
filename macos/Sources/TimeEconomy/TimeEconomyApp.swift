@@ -55,7 +55,20 @@ struct MenuBarLabel: View {
         } else if snapshot.blackout != nil {
             item("moon.zzz", "Sleep")
         } else {
-            item(coinSymbol, formatPoints(snapshot.points).replacingOccurrences(of: " pts", with: ""))
+            pointsImage(formatPoints(snapshot.points).replacingOccurrences(of: " pts", with: ""))
         }
+    }
+
+    /// The balance with the coin after the number, as everywhere else in the app. The menu bar
+    /// always puts a Label's icon first and drops an HStack, so it's drawn into one template image.
+    @MainActor private func pointsImage(_ text: String) -> some View {
+        let renderer = ImageRenderer(content: HStack(spacing: 3) {
+            Text(text).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            Image(systemName: coinSymbol).font(.system(size: 13))
+        }.foregroundStyle(.black))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let image = renderer.nsImage ?? NSImage()
+        image.isTemplate = true
+        return Image(nsImage: image).accessibilityLabel("\(text) points")
     }
 }
