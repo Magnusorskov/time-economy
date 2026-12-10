@@ -143,7 +143,7 @@ class BlockerService : AccessibilityService() {
         // A blocked app scrolled while it has no time: a gesture got in before the lock (or in
         // Recents, where its card can stay live). Send it away at once.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            if (isRewardApp(pkg) && lockedNow(pkg)) {
+            if (isRewardApp(pkg) && lockedNow(pkg) && sendHome.allow(System.currentTimeMillis())) {
                 Log.d(TAG, "Scrolled while locked: $pkg, sent home")
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 if (appInFront() == pkg && foreground?.packageName != pkg) { setForeground(pkg); evaluate() }
@@ -219,6 +219,9 @@ class BlockerService : AccessibilityService() {
         val config = economyRepository.live.value?.economy?.config ?: return false
         return RewardMatcher(config.rewards).forPackage(pkg)?.hardBlock == true
     }
+
+    /** Once per flick: its scroll events keep coming for a moment after it's sent home. */
+    private val sendHome = app.timeeconomy.core.Debounce(1_000)
 
     private var frontRecheck: kotlinx.coroutines.Job? = null
 
