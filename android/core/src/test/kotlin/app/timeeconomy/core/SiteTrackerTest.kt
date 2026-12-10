@@ -80,4 +80,26 @@ class SiteTrackerTest {
         assertNull(t.host)
         assertNull(t.addressBar(chrome, null))
     }
+
+    @Test
+    fun theStartPageEndsTheSite() {
+        // Back from reddit to Chrome's New Tab page: it has no address bar on phones.
+        val t = SiteTracker()
+        t.addressBar(chrome, "reddit.com/r/pics/")
+        assertEquals(SiteTracker.START_PAGE, t.addressBar(chrome, null, startPage = true))
+        // The start page is no site: nothing matches it.
+        assertNull(RewardMatcher(listOf(Reward("b", "Browsing", domains = setOf("reddit.com")))).forUrl(SiteTracker.START_PAGE))
+        // Scrolling the start page (bar still unreadable) keeps it; opening a site from it reads the site.
+        assertEquals(SiteTracker.START_PAGE, t.addressBar(chrome, null))
+        assertEquals("reddit.com", t.addressBar(chrome, "reddit.com", startPage = true))
+        // On a tablet the start page keeps its bar, showing a hint.
+        assertEquals(SiteTracker.START_PAGE, t.addressBar(chrome, "Search Google or type URL", startPage = true))
+    }
+
+    @Test
+    fun anotherReadableSiteEndsTheBlockedOne() {
+        val t = SiteTracker()
+        t.addressBar(chrome, "reddit.com")
+        assertEquals("en.m.wikipedia.org", t.addressBar(chrome, "en.m.wikipedia.org/wiki/Time"))
+    }
 }

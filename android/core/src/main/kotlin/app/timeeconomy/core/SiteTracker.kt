@@ -5,7 +5,8 @@ package app.timeeconomy.core
  * be read: it scrolls away, hides for fullscreen video, or reads blank or as a search hint while
  * the toolbar redraws. Missing it must not count as leaving the site, or metering stops and
  * starts and a scroll slips past a lock. So the site only changes when the bar is read with a
- * different site, when another app comes to the front, or when the screen turns off.
+ * different site, when the browser shows its start page (New Tab page), when another app comes
+ * to the front, or when the screen turns off.
  */
 class SiteTracker {
     var packageName: String? = null
@@ -24,11 +25,14 @@ class SiteTracker {
 
     /**
      * The address bar of [pkg] was looked at: [text] is what it shows, or null when it can't be
-     * read (not on screen, or being typed in). Returns the site to use.
+     * read (not on screen, or being typed in). [startPage] is true when the browser shows its
+     * start page (Chrome's New Tab page has no address bar on phones). Returns the site to use,
+     * [START_PAGE] on the start page.
      */
-    fun addressBar(pkg: String, text: String?): String? {
+    fun addressBar(pkg: String, text: String?, startPage: Boolean = false): String? {
         window(pkg)
-        text?.let(::siteIn)?.let { host = it }
+        // A site read in the bar wins: the start page's views can linger while a site opens.
+        host = text?.let(::siteIn) ?: if (startPage) START_PAGE else host
         return host
     }
 
@@ -39,6 +43,11 @@ class SiteTracker {
     private fun siteIn(text: String): String? {
         val first = text.trim().substringBefore(' ').trimEnd('.', ',')
         return RewardMatcher.hostOf(first)?.takeIf { '.' in it }
+    }
+
+    companion object {
+        /** Stands for a browser's start page: a known page that is no website, so nothing is blocked or used. */
+        const val START_PAGE = "about:newtab"
     }
 
     /** The screen turned off, or the user was sent away from the browser. */
