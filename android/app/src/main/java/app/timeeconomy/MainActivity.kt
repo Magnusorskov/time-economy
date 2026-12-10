@@ -9,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideOutHorizontally
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -120,13 +123,26 @@ private fun AppNavigation() {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
 
+    // Back by a tap (a Back arrow, the Today tab) is instant, like all other navigation. Only the
+    // back gesture shows a peek, which follows the finger and snaps back if let go early.
+    val instantBack = remember { object { var on = false } }
+    fun popNow(pop: () -> Unit) {
+        instantBack.on = true
+        pop()
+    }
+    // Reset once the pop is done: the page change is worked out after this effect runs.
+    LaunchedEffect(backStack) {
+        kotlinx.coroutines.delay(500)
+        instantBack.on = false
+    }
+
     // Tabs always open on their front page: a sub-screen left behind (e.g. in Settings) isn't kept.
     fun selectTab(route: String) {
         val start = nav.graph.findStartDestination().id
         // Back to Today: pop to the existing entry. Navigating to it again left it stopped
         // (stale state, taps ignored).
         if (route == Routes.DASHBOARD) {
-            nav.popBackStack(start, inclusive = false)
+            popNow { nav.popBackStack(start, inclusive = false) }
             return
         }
         nav.navigate(route) {
@@ -157,11 +173,15 @@ private fun AppNavigation() {
         NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier
                 .padding(bottom = padding.calculateBottomPadding())
                 .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
-            // No animations between pages.
+            // No animations between pages. The back gesture (predictive back) slides the page
+            // away under the finger, showing the one behind it.
             enterTransition = { EnterTransition.None },
             exitTransition = { ExitTransition.None },
             popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            popExitTransition = {
+                if (instantBack.on) ExitTransition.None
+                else slideOutHorizontally { it } + scaleOut(targetScale = 0.9f)
+            },
         ) {
             composable(Routes.DASHBOARD) {
                 val context = androidx.compose.ui.platform.LocalContext.current
@@ -194,15 +214,15 @@ private fun AppNavigation() {
                     )
                 })
             }
-            composable(Routes.ACTIVITIES) { ActivitiesScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.REWARDS) { RewardsScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.GRANTS) { GrantsScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.UNLOCK_RULES) { UnlockRulesScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.ACTIVITIES) { ActivitiesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.REWARDS) { RewardsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.GRANTS) { GrantsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.UNLOCK_RULES) { UnlockRulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
             composable(Routes.SUGGESTIONS) {
                 val context = LocalContext.current
                 SuggestionsScreen(onNavigate = { intent ->
                     when (intent) {
-                        SuggestionsNavIntent.GoBack -> nav.popBackStack()
+                        SuggestionsNavIntent.GoBack -> popNow { nav.popBackStack() }
                         SuggestionsNavIntent.OpenUsageAccess -> {
                             // Straight to this app's toggle where supported (let through strict mode for this visit).
                             app.timeeconomy.blocker.UsageAccessPass.grant()
@@ -213,11 +233,11 @@ private fun AppNavigation() {
                     }
                 })
             }
-            composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { nav.popBackStack() }) }
-            composable(Routes.PILL) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            composable(Routes.PILL) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
         }
     }
 }
