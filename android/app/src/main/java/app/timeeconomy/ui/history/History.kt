@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Coffee
+import app.timeeconomy.ui.common.night
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import app.timeeconomy.ui.common.AppCard
@@ -148,22 +150,38 @@ class HistoryViewModel @Inject constructor(
 
     private val days = economyRepository.live.filterNotNull()
         // Recompute only when a session finishes, not on every tick.
-        .distinctUntilChanged { a, b -> a.snapshot.settlements == b.snapshot.settlements && a.economy.config == b.economy.config }
+        .distinctUntilChanged { a, b -> a.snapshot.settlements == b.snapshot.settlements && a.snapshot.breaks == b.snapshot.breaks && a.economy.config == b.economy.config }
         .map { live ->
             val e = live.economy
             val zone = e.zone
-            val days = live.snapshot.settlements
+            val settlements = live.snapshot.settlements
                 // A purchase that got 0 minutes (its points were taken away, e.g. by deleting the
                 // session that earned them) never happened as far as the user is concerned.
                 .filterNot { it.session.kind == SessionKind.PURCHASE && it.purchasedMillis == 0L }
+                // A glance at a reward app (under a minute, no points) is noise.
+                .filterNot { it.session.kind == SessionKind.REWARD && it.durationMillis < 60_000 && it.spentPoints == 0L }
                 .groupBy { it.day }
-                .toSortedMap(reverseOrder())
-                .map { (day, list) ->
+            val breaks = live.snapshot.breaks.filter { !it.start.isAfter(live.snapshot.now) }.groupBy { it.start.atZone(zone).toLocalDate() }
+            val days = (settlements.keys + breaks.keys).toSortedSet(reverseOrder())
+                .map { day ->
+                    val list = settlements[day].orEmpty()
+                    val breakEntries = breaks[day].orEmpty().map { b ->
+                        HistoryScreenState.Entry(
+                            id = "break-${b.start}",
+                            name = "Break",
+                            kind = SessionKind.BREAK,
+                            start = b.start.atZone(zone).toLocalTime(),
+                            end = b.end.atZone(zone).toLocalTime(),
+                            durationMillis = java.time.Duration.between(b.start, b.end).toMillis(),
+                            amountPoints = 0,
+                            note = null,
+                        )
+                    }
                     HistoryScreenState.Day(
                         date = day,
                         earnedPoints = list.sumOf { it.earnedPoints },
                         spentPoints = list.sumOf { it.spentPoints },
-                        entries = list.sortedByDescending { it.session.start }.map { s ->
+                        entries = (breakEntries + list.map { s ->
                             val isActivity = s.session.kind == SessionKind.ACTIVITY
                             val isBonus = s.session.kind == SessionKind.BONUS
                             HistoryScreenState.Entry(
@@ -184,7 +202,7 @@ class HistoryViewModel @Inject constructor(
                                     null -> null
                                 },
                             )
-                        },
+                        }).sortedByDescending { it.start },
                     )
                 }
             HistoryScreenState.Data(days)
@@ -254,7 +272,8 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                 // Unused bought time handed back when sleep started.
                                 val isRefund = isPurchase && entry.purchasedMillis < 0
                                 val isBonus = entry.kind == SessionKind.BONUS
-                                val tint = if (isActivity || isRefund || isBonus) colors.earn else colors.spend
+                                val isBreak = entry.kind == SessionKind.BREAK
+                                val tint = if (isBreak) colors.night else if (isActivity || isRefund || isBonus) colors.earn else colors.spend
                                 CardRow(
                                     title = when {
                                         isRefund -> "Refund ${entry.name}"
@@ -273,13 +292,14 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                                             entry.note,
                                         ).joinToString(" · ")
                                     },
-                                    icon = if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
+                                    icon = if (isBreak) Icons.Default.Coffee else if (isPurchase) Icons.Default.ShoppingBag else iconForName(entry.name, isReward = !isActivity),
                                     tint = tint,
                                     // Only earning can be deleted: deleting spending would hand the points back.
                                     onClick = if (isActivity) ({ onEvent(HistoryEvent.AskDelete(entry)) }) else null,
                                 ) {
                                     // Using bought time costs no points, so show the time used instead.
                                     val amount = when {
+                                        isBreak -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L && !isPurchase && !isActivity -> formatMinutes(entry.durationMillis)
                                         entry.amountPoints == 0L -> "0"
                                         isActivity || isRefund || isBonus -> "+" + formatPoints(entry.amountPoints)

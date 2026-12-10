@@ -19,6 +19,7 @@ class TimeEconomyApp : Application() {
     @Inject lateinit var syncManager: SyncManager
     @Inject lateinit var appScope: CoroutineScope
     @Inject lateinit var garminBridge: GarminBridge
+    @Inject lateinit var deviceStatus: app.timeeconomy.blocker.DeviceStatus
 
     override fun onCreate() {
         super.onCreate()
@@ -31,5 +32,24 @@ class TimeEconomyApp : Application() {
         }
         syncManager.start()
         garminBridge.start()
+        checkBlockerAfterUpdate()
+    }
+
+    /**
+     * After an update (a new versionCode), check once that Android restarted the blocker; it
+     * sometimes leaves it switched on but not running. Give it a moment to bind first.
+     */
+    private fun checkBlockerAfterUpdate() {
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        val version = packageManager.getPackageInfo(packageName, 0).longVersionCode
+        val last = prefs.getLong("versionCode", -1)
+        if (last == version) return
+        prefs.edit().putLong("versionCode", version).apply()
+        if (last == -1L) return
+        appScope.launch {
+            kotlinx.coroutines.delay(15_000)
+            val (on, running) = deviceStatus.blocker()
+            if (on && !running) Notifications.blockerRestart(this@TimeEconomyApp, deviceStatus.blockerSettingsIntent())
+        }
     }
 }

@@ -308,30 +308,33 @@ fun ProtectionScreenContent(
                     }
                 }
 
-                SectionTitle("Emergency unlock")
-                AppCard(ScreenPadding) {
-                    when {
-                        data.unlocked -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Unlocked for ${formatClock(data.unlockedForMillis ?: 0)}", style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(onClick = { onEvent(ProtectionEvent.Relock) }) { Text("Lock again now") }
-                        }
-                        else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (data.passwordSet) {
-                                OutlinedTextField(
-                                    state.form.unlockPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(unlockPassword = it))) },
-                                    label = { Text("Emergency password") }, visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                                )
-                                Button(enabled = state.form.unlockPassword.isNotEmpty(), onClick = { onEvent(ProtectionEvent.Unlock) }) {
-                                    Text("Unlock for 1 hour")
-                                }
+                // Only matters while strict mode guards the blocker (or an unlock is under way).
+                if (data.strict || data.unlocked || data.fallbackReadyInMillis != null) {
+                    SectionTitle("Emergency unlock")
+                    AppCard(ScreenPadding) {
+                        when {
+                            data.unlocked -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Unlocked for ${formatClock(data.unlockedForMillis ?: 0)}", style = MaterialTheme.typography.titleMedium)
+                                OutlinedButton(onClick = { onEvent(ProtectionEvent.Relock) }) { Text("Lock again now") }
                             }
-                            val wait = data.fallbackReadyInMillis
-                            if (wait != null) {
-                                Text("Unlocks in ${formatClock(wait)}", style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = { onEvent(ProtectionEvent.CancelFallback) }) { Text("Cancel request") }
-                            } else {
-                                OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Unlock without password (8 h wait)") }
+                            else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (data.passwordSet) {
+                                    OutlinedTextField(
+                                        state.form.unlockPassword, { onEvent(ProtectionEvent.FormChanged(state.form.copy(unlockPassword = it))) },
+                                        label = { Text("Emergency password") }, visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Button(enabled = state.form.unlockPassword.isNotEmpty(), onClick = { onEvent(ProtectionEvent.Unlock) }) {
+                                        Text("Unlock for 1 hour")
+                                    }
+                                }
+                                val wait = data.fallbackReadyInMillis
+                                if (wait != null) {
+                                    Text("Unlocks in ${formatClock(wait)}", style = MaterialTheme.typography.bodyMedium)
+                                    TextButton(onClick = { onEvent(ProtectionEvent.CancelFallback) }) { Text("Cancel request") }
+                                } else {
+                                    OutlinedButton(onClick = { onEvent(ProtectionEvent.RequestFallback) }) { Text("Unlock without password (8 h wait)") }
+                                }
                             }
                         }
                     }

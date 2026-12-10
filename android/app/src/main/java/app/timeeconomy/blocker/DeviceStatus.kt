@@ -31,6 +31,13 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         return on to BlockerService.running
     }
 
+    /**
+     * Android's accessibility list, where the blocker is switched on. (The page for one service
+     * needs a permission only system apps get.)
+     */
+    fun blockerSettingsIntent(): android.content.Intent =
+        android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+
     fun read(): DeviceProtectionStatus {
         val service = ComponentName(context, BlockerService::class.java).flattenToString()
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()

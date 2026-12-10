@@ -125,6 +125,7 @@ import app.timeeconomy.blocker.DeviceStatus
 import androidx.compose.material.icons.filled.Shield
 import app.timeeconomy.ui.common.IconBadge
 import app.timeeconomy.ui.common.RateChip
+import app.timeeconomy.ui.common.CoinSnackbar
 
 // ---- state ----------------------------------------------------------------------------------
 
@@ -136,6 +137,8 @@ data class DashboardScreenState(
     val buying: String? = null,
     /** Activity whose "start the timer?" popup is open. */
     val confirmStart: String? = null,
+    /** A short note shown at the bottom once, e.g. "Coding stopped · +12 pts". */
+    val snackbar: String? = null,
 ) {
     data class Data(
         /** Balance in milli-points. */
@@ -147,6 +150,8 @@ data class DashboardScreenState(
         val focus: List<FocusInfo>,
         /** End of the work break running now (rule 20). */
         val breakEndsAt: LocalTime? = null,
+        /** Time left in that break, when the day is still locked (rewards close when it ends). */
+        val breakLeftMillis: Long? = null,
         /** Break length when the "Start break" button applies (locked workday, not taken yet); else 0. */
         val breakOffer: Int = 0,
         val activities: List<Activity>,
@@ -190,6 +195,7 @@ sealed class DashboardEvent {
     data class StartReward(val id: String) : DashboardEvent()
     data object Stop : DashboardEvent()
     data object DismissMessage : DashboardEvent()
+    data object SnackbarShown : DashboardEvent()
     data class OpenBuy(val rewardId: String) : DashboardEvent()
     data class Buy(val rewardId: String, val minutes: Int) : DashboardEvent()
     data object DismissBuy : DashboardEvent()
@@ -202,6 +208,8 @@ sealed class DashboardEvent {
 
 sealed class DashboardNavIntent {
     data object OpenManage : DashboardNavIntent()
+    /** Android's accessibility settings for the blocker. */
+    data object OpenBlockerSettings : DashboardNavIntent()
 }
 
 // ---- view model -----------------------------------------------------------------------------
@@ -217,13 +225,15 @@ class DashboardViewModel @Inject constructor(
     private val message = MutableStateFlow<String?>(null)
     private val buying = MutableStateFlow<String?>(null)
     private val confirmStart = MutableStateFlow<String?>(null)
+    private val snackbar = MutableStateFlow<String?>(null)
 
     val state: StateFlow<DashboardScreenState> = combine(
         economyRepository.live.filterNotNull(),
         message,
         buying,
         confirmStart,
-    ) { live, msg, buyingId, startId ->
+        snackbar,
+    ) { live, msg, buyingId, startId, note ->
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
@@ -252,6 +262,8 @@ class DashboardViewModel @Inject constructor(
                     },
                     // Sleep overrides a break, so "rewards are open" would be wrong then.
                     breakEndsAt = snap.onBreak?.takeIf { snap.blackout == null }?.end?.atZone(zone)?.toLocalTime(),
+                    breakLeftMillis = snap.onBreak?.takeIf { snap.blackout == null && !snap.unlock.unlocked }
+                        ?.let { Duration.between(snap.now, it.end).toMillis().coerceAtLeast(0) },
                     breakOffer = e.config.rules.breakMinutes.takeIf {
                         it > 0 && snap.onBreak == null && !snap.breakTakenToday && snap.blackout == null &&
                             snap.unlock.workDay && !snap.unlock.unlocked
@@ -276,6 +288,7 @@ class DashboardViewModel @Inject constructor(
             message = msg,
             buying = buyingId,
             confirmStart = startId,
+            snackbar = note,
         )
     }
         // The per-reward maths runs every second; keep it off the main thread.
@@ -302,8 +315,14 @@ class DashboardViewModel @Inject constructor(
                 if (!controller.buy(event.rewardId, event.minutes)) message.value = "Couldn't buy"
             }
             DashboardEvent.StartBreak -> viewModelScope.launch {
-                if (!controller.startBreak()) message.value = "Can't start a break now"
+                val started = controller.startBreak()
+                when {
+                    started == null -> message.value = "Can't start a break now"
+                    started.stoppedName != null -> snackbar.value = started.stoppedName + " stopped" +
+                        (started.earnedPoints?.let { " · +${formatPoints(it)}" } ?: "")
+                }
             }
+            DashboardEvent.SnackbarShown -> snackbar.value = null
             DashboardEvent.EndBreak -> viewModelScope.launch { controller.endBreak() }
             is DashboardEvent.ReorderActivities -> viewModelScope.launch { configRepository.reorderActivityIds(event.ids) }
             is DashboardEvent.ReorderRewards -> viewModelScope.launch { configRepository.reorderRewardIds(event.ids) }
@@ -379,13 +398,11 @@ fun DashboardScreenContent(
                 full {
                     Notice(
                         Icons.Default.Shield,
-                        if (data.blockerStuck) {
-                            "Blocking is off: Android stopped the blocker. Switch it off and on in Settings → Blocking & protection."
-                        } else {
-                            "Blocking is off. Turn the blocker on in Settings → Blocking & protection."
-                        },
+                        if (data.blockerStuck) "Android stopped the blocker. Tap, then switch Time Economy off and on."
+                        else "Blocking is off. Tap to turn it on.",
                         colors.error,
                         ScreenPadding,
+                        onClick = { onNavigate(DashboardNavIntent.OpenBlockerSettings) },
                     )
                 }
             }
@@ -497,7 +514,7 @@ fun DashboardScreenContent(
             }
         }
         state.buying?.let { id -> data.rewards.firstOrNull { it.reward.id == id } }?.let { r ->
-            BuyDialog(r, data.points, onEvent)
+            BuyDialog(r, data, onEvent)
         }
         state.confirmStart?.let { id -> data.activities.firstOrNull { it.id == id } }?.let { a ->
             StartSheet(
@@ -516,6 +533,7 @@ fun DashboardScreenContent(
                 .windowInsetsTopHeight(WindowInsets.statusBars)
                 .background(if (scrolled) colors.background else Color.Transparent),
         )
+        CoinSnackbar(state.snackbar, onShown = { onEvent(DashboardEvent.SnackbarShown) }, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -777,7 +795,8 @@ private fun Ring(label: String, detail: String, fraction: Float, color: Color, m
 }
 
 @Composable
-private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent: (DashboardEvent) -> Unit) {
+private fun BuyDialog(r: DashboardScreenState.RewardItem, data: DashboardScreenState.Data, onEvent: (DashboardEvent) -> Unit) {
+    val points = data.points
     val colors = MaterialTheme.colorScheme
     val max = (r.buyableMillis / 60_000).toInt()
     AlertDialog(
@@ -789,6 +808,7 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     Pill(formatPoints(points), colors.earn)
                     if (r.creditMillis + r.grantMillis > 0) Pill("${formatMinutes(r.creditMillis + r.grantMillis)} left", colors.spend)
+                    if (data.breakLeftMillis != null && data.breakEndsAt != null) Pill("Break until ${data.breakEndsAt.format(TIME)}", colors.night)
                 }
                 if (max <= 0) Text("Can't buy now", style = MaterialTheme.typography.bodyMedium)
                 // Nothing to watch for these (e.g. Reading), so they're started by hand.
@@ -798,9 +818,11 @@ private fun BuyDialog(r: DashboardScreenState.RewardItem, points: Long, onEvent:
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) { Text("Start now · ${formatMinutes(r.spendableMillis)}") }
                 }
-                BuyPicker(max, r.reward.cost.milliPerMinute, colors.spend, colors.onSecondary, onBuy = {
-                    onEvent(DashboardEvent.Buy(r.reward.id, it))
-                })
+                BuyPicker(
+                    max, r.reward.cost.milliPerMinute, colors.spend, colors.onSecondary,
+                    onBuy = { onEvent(DashboardEvent.Buy(r.reward.id, it)) },
+                    usableMinutes = data.breakLeftMillis?.let { (it / 60_000).toInt() },
+                )
             }
         },
         confirmButton = {},

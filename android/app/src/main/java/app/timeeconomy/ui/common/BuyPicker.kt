@@ -41,10 +41,16 @@ fun BuyPicker(
     onAccent: Color,
     onBuy: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Minutes that can actually be used now, when less than [maxMinutes] (a break on a locked
+     * day): the default and quick picks stop there, while more can still be bought.
+     */
+    usableMinutes: Int? = null,
 ) {
     if (maxMinutes <= 0) return
+    val limit = usableMinutes?.coerceIn(1, maxMinutes) ?: maxMinutes
     // Not keyed on the maximum: it shrinks every minute towards sleep, which mustn't reset the pick.
-    var picked by rememberSaveable { mutableIntStateOf(minOf(15, maxMinutes)) }
+    var picked by rememberSaveable { mutableIntStateOf(minOf(15, limit)) }
     val minutes = picked.coerceIn(1, maxMinutes)
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -75,7 +81,7 @@ fun BuyPicker(
                     inactiveTickColor = Color.Transparent,
                 ),
             )
-            val quick = QUICK_MINUTES.filter { it < maxMinutes } + maxMinutes
+            val quick = (QUICK_MINUTES.filter { it < limit } + limit + maxMinutes).distinct()
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

@@ -235,50 +235,91 @@ struct MainWindow: View {
     }
 }
 
+/// One line in History: a settled session or a work break.
+struct HistoryRow: Identifiable {
+    let id: String
+    let start: Millis
+    let title: String
+    let subtitle: String
+    let amount: String
+    let symbol: String
+    enum Tone { case earn, spend, night }
+    let tone: Tone
+    let earned: Millis
+    let spent: Millis
+}
+
 struct HistoryView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.theme) private var theme
 
+    private func rows() -> [Day: [HistoryRow]] {
+        let config = model.config
+        var out: [Day: [HistoryRow]] = [:]
+        for s in model.snapshot.settlements {
+            let kind = s.session.kind
+            // A purchase that got 0 minutes never happened as far as the user is concerned.
+            if kind == .PURCHASE && s.purchasedMillis == 0 { continue }
+            // A glance at a reward (under a minute, no points) is noise.
+            if kind == .REWARD && s.durationMillis < 60_000 && s.spentPoints == 0 { continue }
+            let isActivity = kind == .ACTIVITY
+            let isPurchase = kind == .PURCHASE
+            // Unused bought time handed back when sleep started.
+            let isRefund = isPurchase && s.purchasedMillis < 0
+            let rewardName = config.reward(s.session.targetId)?.name
+            let name = isActivity ? config.activity(s.session.targetId)?.name
+                : isRefund ? rewardName.map { "Refund \($0)" }
+                : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
+            let symbol = isRefund ? "arrow.uturn.backward"
+                : isPurchase ? "bag.fill"
+                : isActivity ? symbolFor(name ?? "", reward: false, work: config.activity(s.session.targetId)?.work == true)
+                : symbolFor(rewardName ?? "", reward: true)
+            let subtitle = isRefund ? "\(formatTime(s.session.start)) · \(formatMinutes(-s.purchasedMillis)) unused at sleep"
+                : isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
+                : "\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))"
+            let amount = isActivity && s.earnedPoints == 0 ? formatMinutes(s.durationMillis)
+                : isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
+                : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)
+            out[s.day, default: []].append(HistoryRow(
+                id: s.session.id, start: s.session.start, title: name ?? "Deleted", subtitle: subtitle, amount: amount,
+                symbol: symbol, tone: isActivity || isRefund ? .earn : .spend, earned: s.earnedPoints, spent: s.spentPoints))
+        }
+        for b in model.snapshot.breaks where b.start <= model.snapshot.now {
+            out[model.economy.dayOf(b.start), default: []].append(HistoryRow(
+                id: "break-\(b.start)", start: b.start, title: "Break",
+                subtitle: "\(formatTime(b.start))–\(formatTime(b.end))", amount: formatMinutes(b.end - b.start),
+                symbol: "cup.and.saucer.fill", tone: .night, earned: 0, spent: 0))
+        }
+        return out
+    }
+
+    private func color(_ tone: HistoryRow.Tone) -> Color {
+        switch tone {
+        case .earn: return theme.earn
+        case .spend: return theme.spend
+        case .night: return theme.night
+        }
+    }
+
     var body: some View {
-        let days = Dictionary(grouping: model.snapshot.settlements.filter { !($0.session.kind == .PURCHASE && $0.purchasedMillis == 0) }, by: \.day).sorted { $0.key > $1.key }
+        let days = rows().sorted { $0.key > $1.key }
         List {
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
                 Section {
-                    ForEach(list.sorted { $0.session.start > $1.session.start }, id: \.session.id) { s in
-                        let isActivity = s.session.kind == .ACTIVITY
-                        let isPurchase = s.session.kind == .PURCHASE
-                        // Unused bought time handed back when sleep started.
-                        let isRefund = isPurchase && s.purchasedMillis < 0
-                        let rewardName = model.config.reward(s.session.targetId)?.name
-                        let name = isActivity ? model.config.activity(s.session.targetId)?.name
-                            : isRefund ? rewardName.map { "Refund \($0)" }
-                            : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
-                        let earns = isActivity || isRefund
-                        let tint = earns ? theme.earn : theme.spend
-                        let symbol = isRefund ? "arrow.uturn.backward"
-                            : isPurchase ? "bag.fill"
-                            : isActivity ? symbolFor(name ?? "", reward: false,
-                                                     work: model.config.activity(s.session.targetId)?.work == true)
-                            : symbolFor(rewardName ?? "", reward: true)
+                    ForEach(list.sorted { $0.start > $1.start }) { r in
                         HStack(spacing: 10) {
-                            IconBadge(symbol: symbol, tint: tint)
+                            IconBadge(symbol: r.symbol, tint: color(r.tone))
                             VStack(alignment: .leading) {
-                                Text(name ?? "Deleted")
-                                Text(isRefund ? "\(formatTime(s.session.start)) · \(formatMinutes(-s.purchasedMillis)) unused at sleep"
-                                     : isPurchase ? "\(formatTime(s.session.start)) · \(formatMinutes(s.purchasedMillis))"
-                                     : "\(formatTime(s.session.start))–\(formatTime(s.effectiveEnd)) (\(formatMinutes(s.durationMillis)))")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                Text(r.title)
+                                Text(r.subtitle).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            coinText(isActivity && s.earnedPoints == 0 ? formatMinutes(s.durationMillis)
-                                 : isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
-                                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis))
-                                .monospacedDigit().fontWeight(.medium).foregroundStyle(tint)
+                            coinText(r.amount).monospacedDigit().fontWeight(.medium).foregroundStyle(color(r.tone))
                         }
                     }
                 } header: {
-                    coinText("\(dayTitle(day)) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))")
+                    coinText("\(dayTitle(day)) · +\(formatPoints(list.reduce(0) { $0 + $1.earned })) / -\(formatPoints(list.reduce(0) { $0 + $1.spent }))")
                 }
             }
         }
