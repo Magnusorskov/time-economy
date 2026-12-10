@@ -54,6 +54,14 @@ class PrepaidTest {
     }
 
     @Test
+    fun `deleted test points no longer count`() {
+        val bonus = Session("t", SessionKind.BONUS, "test", at("2026-12-07T09:00"), at("2026-12-07T09:00"), 10)
+        val sessions = listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), bonus.copy(deleted = true))
+        assertEquals(60 * P, e.snapshot(sessions, at("2026-12-07T12:00")).points)
+        assertEquals(70 * P, e.snapshot(listOf(sessions[0], bonus), at("2026-12-07T12:00")).points)
+    }
+
+    @Test
     fun `bought time is only used while a reward session runs, and costs no more points`() {
         val snap = e.snapshot(
             listOf(
