@@ -2,6 +2,7 @@ package app.timeeconomy.blocker
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
@@ -28,40 +29,74 @@ class OverlayController(
     private var view: ComposeView? = null
     private var owner: OverlayOwner? = null
     private val state = mutableStateOf<LockOverlayState?>(null)
+    private val look = mutableStateOf<Appearance?>(null)
+    private var shown = false
     var onAction: (LockOverlayAction) -> Unit = {}
 
-    val isShowing: Boolean get() = view != null
+    val isShowing: Boolean get() = shown
     val current: LockOverlayState? get() = state.value
 
-    fun show(overlay: LockOverlayState) {
-        state.value = overlay
+    /**
+     * Adds the lock's window ahead of time, hidden and not touchable, so showing it later only
+     * flips it visible: no window to add and nothing to compose from scratch before it covers.
+     */
+    fun prepare() {
         if (view != null) return
         val owner = OverlayOwner().also { it.start() }
         val composeView = ComposeView(service).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
-            val look = appearance()
-            setContent { state.value?.let { LockOverlay(it, look) { action -> onAction(action) } } }
+            setContent {
+                val s = state.value
+                val l = look.value
+                if (s != null && l != null) LockOverlay(s, l) { action -> onAction(action) }
+            }
+            visibility = View.GONE
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.OPAQUE,
-        )
-        windowManager.addView(composeView, params)
+        windowManager.addView(composeView, params(visible = false))
         this.view = composeView
         this.owner = owner
     }
 
+    fun show(overlay: LockOverlayState) {
+        state.value = overlay
+        if (shown) return
+        prepare()
+        look.value = appearance()
+        val v = view ?: return
+        v.visibility = View.VISIBLE
+        runCatching { windowManager.updateViewLayout(v, params(visible = true)) }
+        shown = true
+    }
+
     fun hide() {
+        if (!shown) return
+        shown = false
+        view?.let { v ->
+            v.visibility = View.GONE
+            runCatching { windowManager.updateViewLayout(v, params(visible = false)) }
+        }
+        state.value = null
+    }
+
+    /** Removes the window for good (the service is going away). */
+    fun destroy() {
         view?.let { runCatching { windowManager.removeView(it) } }
         owner?.stop()
         view = null
         owner = null
+        shown = false
         state.value = null
     }
+
+    private fun params(visible: Boolean) = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            (if (visible) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
+        PixelFormat.OPAQUE,
+    )
 
     private class OverlayOwner : SavedStateRegistryOwner {
         private val registry = LifecycleRegistry(this)

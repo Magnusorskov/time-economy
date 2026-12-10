@@ -105,6 +105,7 @@ class BlockerService : AccessibilityService() {
         DeviceStatus(this).remember(true)
         overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
+        overlay.prepare()
         bubble = TimerBubble(this)
         val imes = getSystemService(InputMethodManager::class.java)?.enabledInputMethodList?.map { it.packageName }.orEmpty()
         ignored = setOf(packageName, "com.android.systemui") + imes
@@ -127,7 +128,28 @@ class BlockerService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // Windows came or went (an app opening, Recents): catch a blocked app before its own event.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            val app = appInFront() ?: return
+            if (app != foreground?.packageName && isRewardApp(app)) {
+                windowClass = null
+                setForeground(app)
+                trackUsage(foreground)
+                evaluate()
+            }
+            return
+        }
         val pkg = event.packageName?.toString() ?: return
+        // A blocked app scrolled while it has no time: a gesture got in before the lock (or in
+        // Recents, where its card can stay live). Send it away at once.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            if (isRewardApp(pkg) && lockedNow(pkg) && sendHome.allow(System.currentTimeMillis())) {
+                Log.d(TAG, "Scrolled while locked: $pkg, sent home")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                if (appInFront() == pkg && foreground?.packageName != pkg) { setForeground(pkg); evaluate() }
+            }
+            return
+        }
         // Events from this app are its lock overlay, except when one of its own screens opens.
         if (pkg in ignored && pkg != packageName) return
         when (event.eventType) {
@@ -179,11 +201,27 @@ class BlockerService : AccessibilityService() {
         FrontApp.pick(apps, ::isRewardApp) { it in BROWSER_URL_IDS }
     }.getOrNull()
 
+    /** True when [pkg] would be locked if it were in front now (no time, or a locked day). */
+    private fun lockedNow(pkg: String): Boolean {
+        val live = economyRepository.live.value ?: return false
+        if (protectionRepository.protection.value.emergencyUnlocked) return false
+        val active = live.snapshot.active
+        if (active != null && !active.expired(live.snapshot.now) && live.economy.config.reward(active.session.targetId)?.packages?.contains(pkg) == true) return false
+        if (live.economy.config.rules.prepaid) {
+            val reward = RewardMatcher(live.economy.config.rewards).forPackage(pkg) ?: return false
+            if (live.economy.spendable(reward.id, live.snapshot) > 0) return false
+        }
+        return Enforcer.decide(live.economy, live.snapshot, Foreground(pkg), protectionRepository.protection.value) != null
+    }
+
     /** True for an app whose use is blocked or metered (an app reward that blocks). */
     private fun isRewardApp(pkg: String): Boolean {
         val config = economyRepository.live.value?.economy?.config ?: return false
         return RewardMatcher(config.rewards).forPackage(pkg)?.hardBlock == true
     }
+
+    /** Once per flick: its scroll events keep coming for a moment after it's sent home. */
+    private val sendHome = app.timeeconomy.core.Debounce(1_000)
 
     private var frontRecheck: kotlinx.coroutines.Job? = null
 
@@ -245,7 +283,7 @@ class BlockerService : AccessibilityService() {
     override fun onDestroy() {
         running = false
         runCatching { unregisterReceiver(screenOff) }
-        if (::overlay.isInitialized) overlay.hide()
+        if (::overlay.isInitialized) overlay.destroy()
         if (::bubble.isInitialized) bubble.hide()
         scope.cancel()
         super.onDestroy()
