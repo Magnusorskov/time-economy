@@ -6,6 +6,7 @@ import app.timeeconomy.core.Style
 import app.timeeconomy.core.sitesMovedToBrowsing
 import app.timeeconomy.core.BlackoutWindow
 import app.timeeconomy.core.Config
+import app.timeeconomy.core.ConfigTimeline
 import app.timeeconomy.core.DailyGrant
 import app.timeeconomy.core.Economy
 import app.timeeconomy.core.FocusWindow
@@ -303,6 +304,7 @@ class EconomyRepository @Inject constructor(
     private val clock: Clock,
     appScope: CoroutineScope,
     configHistory: ConfigHistory,
+    sharedHistory: app.timeeconomy.data.sync.SharedHistory,
 ) {
     private val ticker: Flow<Instant> = flow {
         while (true) {
@@ -316,8 +318,15 @@ class EconomyRepository @Inject constructor(
     /** The settings, recorded in [ConfigHistory] whenever they change. */
     private val config = configRepository.config.distinctUntilChanged().onEach { configHistory.record(it) }
 
-    val live: StateFlow<Live?> = combine(config, configHistory.versions, sessionRepository.sessions, ticker) { c, history, s, now ->
-        val economy = Economy(c, clock.zone(), history)
+    /**
+     * The settings and their history: the history all devices share once it has been pulled
+     * (so every device shows the same balance), else this device's own.
+     */
+    private val economy: Flow<Economy> = combine(config, configHistory.versions, sharedHistory.changes) { c, own, shared ->
+        Economy(c, clock.zone(), ConfigTimeline.versions(shared, c).ifEmpty { own })
+    }
+
+    val live: StateFlow<Live?> = combine(economy, sessionRepository.sessions, ticker) { economy, s, now ->
         Live(economy, economy.snapshot(s, now))
     }.stateIn(appScope, SharingStarted.Eagerly, null)
 }
