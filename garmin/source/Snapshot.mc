@@ -79,6 +79,21 @@ module Snapshot {
         return m.format("%d") + ":" + s.format("%02d");
     }
 
+    // Seconds an activity has run: frozen while paused ("paused"), else counted up from "start".
+    function elapsed(act as Dictionary) as Number {
+        if (act["paused"] != null) {
+            return act["paused"] as Number;
+        }
+        return now() - (act["start"] as Number);
+    }
+
+    function isPaused(act as Dictionary?) as Boolean {
+        if (act == null) {
+            return false;
+        }
+        return act["paused"] != null;
+    }
+
     // One line describing the running session, or null.
     function activeLine() as String? {
         var act = active();
@@ -89,6 +104,6 @@ module Snapshot {
         if (act["stop"] != null) {
             return name + " " + clock((act["stop"] as Number) - now()) + " left";
         }
-        return name + " " + clock(now() - (act["start"] as Number));
+        return name + " " + clock(elapsed(act)) + (isPaused(act) ? " paused" : "");
     }
 }

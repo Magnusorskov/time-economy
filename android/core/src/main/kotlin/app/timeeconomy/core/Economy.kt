@@ -49,7 +49,8 @@ data class Settlement(
     /** Prepaid time added by a purchase, in millis. */
     val purchasedMillis: Long = 0,
 ) {
-    val durationMillis: Long get() = Duration.between(session.start, effectiveEnd).toMillis()
+    /** Time the session ran, pauses left out. */
+    val durationMillis: Long get() = session.activeMillis(effectiveEnd)
 }
 
 data class ActiveStatus(
@@ -172,7 +173,8 @@ class Economy(
         // deletion never refunds points.
         val unique = sessions.groupBy { it.id }.values
             .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS) } }.map { copies ->
-            copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
+            val chosen = copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
+            copies.fold(chosen) { merged, c -> merged.withPauseOf(c) }
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
         // Purchases are instant and breaks run alongside sessions: neither takes part in the
@@ -419,7 +421,8 @@ class Economy(
         state: LedgerState,
     ): Pair<Settlement, LedgerState> {
         val activity = config.activity(session.targetId)
-        val duration = Duration.between(session.start, end).toMillis()
+        // Paused time earns nothing and isn't logged as work or productive time.
+        val duration = session.activeMillis(end)
         // Points come in whole numbers, per full minute (rule 17).
         val earned = activity?.earn?.pointsFor(duration / MINUTE * MINUTE)?.let { it / 1000 * 1000 } ?: 0
 

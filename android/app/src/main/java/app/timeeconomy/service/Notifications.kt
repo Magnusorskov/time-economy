@@ -36,12 +36,13 @@ object Notifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun session(context: Context, title: String, text: String): android.app.Notification {
+    /** The running-session notification. [paused] adds Pause (false) or Resume (true); null adds neither. */
+    fun session(context: Context, title: String, text: String, paused: Boolean? = null): android.app.Notification {
         val stop = PendingIntent.getService(
             context, 1, Intent(context, SessionService::class.java).setAction(SessionService.ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(context, CHANNEL_SESSION)
+        val builder = NotificationCompat.Builder(context, CHANNEL_SESSION)
             .setSmallIcon(R.drawable.ic_timer)
             .setContentTitle(title)
             .setContentText(text)
@@ -50,8 +51,15 @@ object Notifications {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setContentIntent(openApp(context))
-            .addAction(0, "Stop", stop)
-            .build()
+        if (paused != null) {
+            val action = if (paused) SessionService.ACTION_RESUME else SessionService.ACTION_PAUSE
+            val intent = PendingIntent.getService(
+                context, 2, Intent(context, SessionService::class.java).setAction(action),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(0, if (paused) "Resume" else "Pause", intent)
+        }
+        return builder.addAction(0, "Stop", stop).build()
     }
 
     fun alert(context: Context, title: String, text: String) {

@@ -50,7 +50,7 @@ struct MenuBarLabel: View {
             if let stop = active.mustStopAt {
                 item("play.tv", formatClock(stop - snapshot.now))
             } else {
-                item("hammer", formatClock(snapshot.now - active.session.start))
+                item(active.session.paused ? "pause" : "hammer", formatClock(active.session.activeMillis(snapshot.now)))
             }
         } else if snapshot.blackout != nil {
             item("moon.zzz", "Sleep")

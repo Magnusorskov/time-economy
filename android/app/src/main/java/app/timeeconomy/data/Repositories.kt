@@ -102,10 +102,14 @@ fun WindowEntity.toTimeWindow() = TimeWindow(
 fun SessionEntity.toDomain() = Session(
     id, SessionKind.valueOf(kind), targetId,
     Instant.ofEpochMilli(startMillis), endMillis?.let(Instant::ofEpochMilli), minutes, deleted,
+    pausedMillis, pausedAt?.let(Instant::ofEpochMilli),
 )
 
 private fun Session.toEntity() =
-    SessionEntity(id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes, deleted = deleted)
+    SessionEntity(
+        id, kind.name, targetId, start.toEpochMilli(), end?.toEpochMilli(), minutes = minutes, deleted = deleted,
+        pausedMillis = pausedMillis, pausedAt = pausedAt?.toEpochMilli(),
+    )
 
 // ---- repositories -------------------------------------------------------------------------
 
@@ -272,6 +276,18 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun running(): Session? = dao.running()?.toDomain()
+
+    /** Pauses the running activity at [at] (never in the future): it stops earning until resumed. */
+    suspend fun pause(at: Instant = clock.now()) {
+        val running = dao.running() ?: return
+        dao.pause(maxOf(minOf(at, clock.now()).toEpochMilli(), running.startMillis))
+    }
+
+    /** Resumes the paused activity at [at]: the timer carries on from where it was. */
+    suspend fun resume(at: Instant = clock.now()) {
+        val running = dao.running() ?: return
+        dao.resume(maxOf(minOf(at, clock.now()).toEpochMilli(), running.pausedAt ?: return))
+    }
 
     suspend fun hasRunning(): Boolean = dao.running() != null
 }

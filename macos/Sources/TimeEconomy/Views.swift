@@ -226,15 +226,29 @@ struct ActiveRow: View {
         HStack(spacing: 10) {
             Circle().fill(tint).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
-                coinText(isReward ? "\(name ?? "Session") · spending" : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
+                coinText(isReward ? "\(name ?? "Session") · spending"
+                         : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
                     .font(.caption).foregroundStyle(.secondary)
                 if let stop = active.mustStopAt {
                     Text("\(formatClock(stop - now)) left").font(.title3.weight(.semibold)).monospacedDigit()
                 } else {
-                    Text(formatClock(now - active.session.start)).font(.title3.weight(.semibold)).monospacedDigit()
+                    // Running time only: a pause freezes the clock.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(formatClock(active.session.activeMillis(now))).font(.title3.weight(.semibold)).monospacedDigit()
+                        if active.session.paused { Text("Paused").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                    }
                 }
             }
             Spacer()
+            if !isReward {
+                let paused = active.session.paused
+                Button { paused ? model.resume() : model.pause() } label: {
+                    Image(systemName: paused ? "play.fill" : "pause.fill").font(.callout.weight(.semibold)).foregroundStyle(tint)
+                        .frame(width: 30, height: 26).background(Capsule().fill(tint.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+                .help(paused ? "Resume" : "Pause")
+            }
             Button { model.stop() } label: {
                 Label("Stop", systemImage: "stop.fill").font(.callout.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 5).background(Capsule().fill(tint))
@@ -263,7 +277,7 @@ struct MainWindow: View {
 func todayMinutes(_ id: String, _ snap: Snapshot) -> String {
     var ms = snap.settlements.filter { $0.day == snap.today && $0.session.kind == .ACTIVITY && $0.session.targetId == id }
         .reduce(Millis(0)) { $0 + $1.durationMillis }
-    if let a = snap.active, a.session.kind == .ACTIVITY, a.session.targetId == id { ms += snap.now - a.session.start }
+    if let a = snap.active, a.session.kind == .ACTIVITY, a.session.targetId == id { ms += a.session.activeMillis(snap.now) }
     return ms >= 60_000 ? "\(formatMinutes(ms)) today" : ""
 }
 

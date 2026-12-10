@@ -125,6 +125,10 @@ data class SessionEntity(
     @ColumnInfo(defaultValue = "0") val minutes: Int = 0,
     /** Deleted by the user (rule 18); kept so the deletion syncs. */
     @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
+    /** Activities: paused time from resumed pauses, in millis. */
+    @ColumnInfo(defaultValue = "0") val pausedMillis: Long = 0,
+    /** Activities: when the current pause began; null while not paused. */
+    val pausedAt: Long? = null,
 )
 
 class Converters {
@@ -228,18 +232,28 @@ interface SessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(session: SessionEntity)
 
-    @Query("UPDATE sessions SET endMillis = :endMillis, syncedAt = NULL WHERE endMillis IS NULL")
+    /** Stops whatever runs. A paused session ends where its pause began. */
+    @Query("UPDATE sessions SET endMillis = CASE WHEN pausedAt IS NOT NULL AND pausedAt < :endMillis THEN MAX(pausedAt, startMillis) ELSE :endMillis END, syncedAt = NULL WHERE endMillis IS NULL")
     suspend fun stopRunning(endMillis: Long)
 
-    @Query("UPDATE sessions SET endMillis = :endMillis, syncedAt = NULL WHERE id = :id AND endMillis IS NULL")
+    @Query("UPDATE sessions SET endMillis = CASE WHEN pausedAt IS NOT NULL AND pausedAt < :endMillis THEN MAX(pausedAt, startMillis) ELSE :endMillis END, syncedAt = NULL WHERE id = :id AND endMillis IS NULL")
     suspend fun stop(id: String, endMillis: Long)
+
+    /** Pauses the running activity. */
+    @Query("UPDATE sessions SET pausedAt = :now, syncedAt = NULL WHERE endMillis IS NULL AND kind = 'ACTIVITY' AND pausedAt IS NULL AND deleted = 0")
+    suspend fun pause(now: Long)
+
+    /** Resumes the paused activity: the pause joins its paused time (at least 1 ms, so the state moves forward). */
+    @Query("UPDATE sessions SET pausedMillis = pausedMillis + MAX(1, :now - pausedAt), pausedAt = NULL, syncedAt = NULL WHERE endMillis IS NULL AND pausedAt IS NOT NULL")
+    suspend fun resume(now: Long)
 
     /** Ends a running work break early (its end was set when it started). */
     @Query("UPDATE sessions SET endMillis = :now, syncedAt = NULL WHERE kind = 'BREAK' AND startMillis <= :now AND endMillis > :now")
     suspend fun endBreaks(now: Long)
 
-    /** Activity sessions under a minute aren't kept (they'd earn nothing). */
-    @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE kind = 'ACTIVITY' AND deleted = 0 AND endMillis IS NOT NULL AND endMillis - startMillis < 60000")
+    /** Activity sessions with under a minute of running time aren't kept (they'd earn nothing). */
+    @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE kind = 'ACTIVITY' AND deleted = 0 AND endMillis IS NOT NULL AND " +
+        "endMillis - startMillis - pausedMillis - (CASE WHEN pausedAt IS NULL THEN 0 ELSE MAX(0, endMillis - pausedAt) END) < 60000")
     suspend fun dropShortActivities()
 
     /** Rule 18: deleted sessions are ignored everywhere; the flag syncs to other devices. */
@@ -258,8 +272,9 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE syncedAt IS NULL")
     suspend fun unsynced(): List<SessionEntity>
 
-    @Query("UPDATE sessions SET syncedAt = :now WHERE id = :id AND endMillis IS :endMillis")
-    suspend fun markSynced(id: String, endMillis: Long?, now: Long)
+    /** Marks a pushed row done, unless it changed (stopped, paused or resumed) while being pushed. */
+    @Query("UPDATE sessions SET syncedAt = :now WHERE id = :id AND endMillis IS :endMillis AND pausedMillis = :pausedMillis AND pausedAt IS :pausedAt")
+    suspend fun markSynced(id: String, endMillis: Long?, pausedMillis: Long, pausedAt: Long?, now: Long)
 
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun byId(id: String): SessionEntity?
@@ -276,10 +291,20 @@ interface SessionDao {
             return
         }
         val end = listOfNotNull(local.endMillis, remote.endMillis).minOrNull()
-        // If the local copy has a stop or deletion the server doesn't know yet, keep it marked for pushing.
+        // Pause states only move forward; the later one wins (Session.withPauseOf).
+        val pause = local.toDomain().withPauseOf(remote.toDomain())
+        val pausedAt = pause.pausedAt?.toEpochMilli()
+        // If the local copy has a stop, deletion or pause the server doesn't know yet, keep it marked for pushing.
         val needsPush = (local.endMillis != null && (remote.endMillis == null || local.endMillis < remote.endMillis)) ||
-            (local.deleted && !remote.deleted)
-        insert(local.copy(endMillis = end, deleted = local.deleted || remote.deleted, syncedAt = if (needsPush) null else now))
+            (local.deleted && !remote.deleted) ||
+            (pause.pausedMillis != remote.pausedMillis || pausedAt != remote.pausedAt)
+        insert(
+            local.copy(
+                endMillis = end, deleted = local.deleted || remote.deleted,
+                pausedMillis = pause.pausedMillis, pausedAt = pausedAt,
+                syncedAt = if (needsPush) null else now,
+            ),
+        )
     }
 
     /** Local changes waiting to be pushed, across all tables. */
@@ -332,7 +357,7 @@ interface EventDao {
         ActivityEntity::class, RewardEntity::class, GrantEntity::class, WindowEntity::class,
         SessionEntity::class, RulesEntity::class, EventEntity::class, ConfigVersionEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -362,6 +387,14 @@ abstract class AppDatabase : RoomDatabase() {
          * balance means the same as before (a 3:1 activity earns 1 pt/min).
          */
         /** v4: prepaid rewards. PURCHASE rows carry the minutes bought. */
+        /** v10: pausing an activity. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN pausedMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sessions ADD COLUMN pausedAt INTEGER")
+            }
+        }
+
         /** v9: work break started with a button. */
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -144,10 +144,36 @@ public final class Store: ObservableObject {
         update { Self.stopRunning(&$0, at: time) }
     }
 
+    /// Pauses the running activity: it stops earning, and its clock freezes until resumed.
+    public func pause(now: Millis = .now()) {
+        update { d in
+            guard let i = d.sessions.lastIndex(where: { $0.end == nil && $0.kind == .ACTIVITY && !$0.deleted && $0.pausedAt == nil }) else { return }
+            d.sessions[i].pausedAt = max(now, d.sessions[i].start)
+            d.unsyncedSessionIds.insert(d.sessions[i].id)
+        }
+    }
+
+    /// Resumes the paused activity: the clock carries on from where it was.
+    public func resume(now: Millis = .now()) {
+        update { d in
+            guard let i = d.sessions.lastIndex(where: { $0.end == nil && !$0.deleted && $0.pausedAt != nil }),
+                  let at = d.sessions[i].pausedAt else { return }
+            // At least 1 ms, so the pause state always moves forward.
+            d.sessions[i].pausedMillis += max(1, now - at)
+            d.sessions[i].pausedAt = nil
+            d.unsyncedSessionIds.insert(d.sessions[i].id)
+        }
+    }
+
+    /// Where a session stopped at `time` ends: a paused one ends where its pause began.
+    private static func endFor(_ s: Session, at time: Millis) -> Millis {
+        max(min(time, s.pausedAt ?? time), s.start)
+    }
+
     public func stop(_ id: String, at time: Millis) {
         update { d in
             guard let i = d.sessions.firstIndex(where: { $0.id == id && $0.end == nil }) else { return }
-            d.sessions[i].end = max(time, d.sessions[i].start)
+            d.sessions[i].end = Self.endFor(d.sessions[i], at: time)
             d.unsyncedSessionIds.insert(id)
             Self.dropShortActivities(&d)
         }
@@ -164,7 +190,7 @@ public final class Store: ObservableObject {
                               start: now, end: now + Millis(minutes) * 60_000)
         update { d in
             if let i = d.sessions.lastIndex(where: { $0.end == nil && $0.kind == .ACTIVITY && !$0.deleted }) {
-                d.sessions[i].end = max(now, d.sessions[i].start)
+                d.sessions[i].end = Self.endFor(d.sessions[i], at: now)
                 d.unsyncedSessionIds.insert(d.sessions[i].id)
                 Self.dropShortActivities(&d)
             }
@@ -197,7 +223,7 @@ public final class Store: ObservableObject {
     /// Activity sessions under a minute aren't kept (they'd earn nothing).
     private static func dropShortActivities(_ d: inout StoredData) {
         for i in d.sessions.indices where d.sessions[i].kind == .ACTIVITY && !d.sessions[i].deleted {
-            if let end = d.sessions[i].end, end - d.sessions[i].start < 60_000 {
+            if let end = d.sessions[i].end, d.sessions[i].activeMillis(end) < 60_000 {
                 d.sessions[i].deleted = true
                 d.unsyncedSessionIds.insert(d.sessions[i].id)
             }
@@ -206,7 +232,7 @@ public final class Store: ObservableObject {
 
     private static func stopRunning(_ d: inout StoredData, at time: Millis) {
         for i in d.sessions.indices where d.sessions[i].end == nil {
-            d.sessions[i].end = max(time, d.sessions[i].start)
+            d.sessions[i].end = endFor(d.sessions[i], at: time)
             d.unsyncedSessionIds.insert(d.sessions[i].id)
         }
         dropShortActivities(&d)
@@ -283,7 +309,12 @@ public final class Store: ObservableObject {
             let ends = [local.end, remote.end].compactMap { $0 }
             data.sessions[i].end = ends.min()
             data.sessions[i].deleted = local.deleted || remote.deleted
+            // Pause states only move forward; the later one wins.
+            let pause = local.withPause(of: remote)
+            data.sessions[i].pausedMillis = pause.pausedMillis
+            data.sessions[i].pausedAt = pause.pausedAt
             let localNewer = (local.end != nil && (remote.end == nil || local.end! < remote.end!)) || (local.deleted && !remote.deleted)
+                || pause.pausedMillis != remote.pausedMillis || pause.pausedAt != remote.pausedAt
             if !localNewer { data.unsyncedSessionIds.remove(remote.id) }
         } else {
             data.sessions.append(remote)

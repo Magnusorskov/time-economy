@@ -35,6 +35,30 @@ module PhoneLink {
         enqueue({"t" => "buy", "id" => newId(), "target" => targetId, "minutes" => minutes, "at" => Snapshot.now()});
     }
 
+    // Pause and resume the running activity. The watch shows the change at once; the phone's
+    // next snapshot confirms it.
+    function pauseSession() as Void {
+        var act = Snapshot.active();
+        if (act == null || Snapshot.isPaused(act)) {
+            return;
+        }
+        enqueue({"t" => "pause", "at" => Snapshot.now()});
+        act["paused"] = Snapshot.elapsed(act);
+        Snapshot.setActive(act);
+    }
+
+    function resumeSession() as Void {
+        var act = Snapshot.active();
+        if (!Snapshot.isPaused(act)) {
+            return;
+        }
+        enqueue({"t" => "resume", "at" => Snapshot.now()});
+        act = act as Dictionary;
+        act["start"] = Snapshot.now() - (act["paused"] as Number);
+        act.remove("paused");
+        Snapshot.setActive(act);
+    }
+
     function stopSession() as Void {
         enqueue({"t" => "stop", "at" => Snapshot.now()});
         Snapshot.setActive(null);

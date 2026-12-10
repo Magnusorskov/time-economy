@@ -59,10 +59,11 @@ class MainView extends WatchUi.View {
             var tint = reward ? SPEND : EARN;
             dc.setColor(tint, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(w * 0.22, h * 0.57, 5);
-            dc.drawText(w / 2, h * 0.57, Graphics.FONT_XTINY, act["name"] as String, center);
+            var paused = Snapshot.isPaused(act);
+            dc.drawText(w / 2, h * 0.57, Graphics.FONT_XTINY, (act["name"] as String) + (paused ? " · paused" : ""), center);
             var t = act["stop"] != null
                 ? Snapshot.clock((act["stop"] as Number) - Snapshot.now()) + " left"
-                : Snapshot.clock(Snapshot.now() - (act["start"] as Number));
+                : Snapshot.clock(Snapshot.elapsed(act));
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h * 0.68, Graphics.FONT_MEDIUM, t, center);
         } else {
@@ -99,7 +100,12 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
 module Menus {
     function openActions() as Void {
         var menu = new WatchUi.Menu2({:title => "Time Economy"});
-        if (Snapshot.active() != null) {
+        var act = Snapshot.active();
+        if (act != null) {
+            if ("ACTIVITY".equals(act["kind"] as Object?)) {
+                var paused = Snapshot.isPaused(act);
+                menu.addItem(new WatchUi.MenuItem(paused ? "Resume" : "Pause", null, paused ? :resume : :pause, {}));
+            }
             menu.addItem(new WatchUi.MenuItem("Stop", Snapshot.activeLine(), :stop, {}));
         }
         menu.addItem(new WatchUi.MenuItem("Earn", null, :earn, {}));
@@ -139,6 +145,12 @@ class ActionsDelegate extends WatchUi.Menu2InputDelegate {
         var id = item.getId();
         if (id == :stop) {
             PhoneLink.stopSession();
+            WatchUi.popView(WatchUi.SLIDE_DOWN);
+        } else if (id == :pause) {
+            PhoneLink.pauseSession();
+            WatchUi.popView(WatchUi.SLIDE_DOWN);
+        } else if (id == :resume) {
+            PhoneLink.resumeSession();
             WatchUi.popView(WatchUi.SLIDE_DOWN);
         } else if (id == :earn) {
             Menus.openList("ACTIVITY");
