@@ -11,6 +11,8 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @HiltAndroidApp
 class TimeEconomyApp : Application() {
@@ -33,6 +35,16 @@ class TimeEconomyApp : Application() {
         syncManager.start()
         garminBridge.start()
         checkBlockerAfterUpdate()
+        // The widget and tile show what's running and the balance: redraw them when sessions change.
+        appScope.launch {
+            sessionRepository.sessions.map { list -> list.size to list.lastOrNull { it.end == null }?.id }
+                .distinctUntilChanged()
+                .collect {
+                    kotlinx.coroutines.delay(500) // let the economy catch up first
+                    runCatching { app.timeeconomy.widget.TimeWidget.refresh(this@TimeEconomyApp) }
+                    app.timeeconomy.widget.SessionTileService.refresh(this@TimeEconomyApp)
+                }
+        }
     }
 
     /**

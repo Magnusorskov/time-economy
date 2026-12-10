@@ -87,6 +87,8 @@ data class RewardsForm(
     val packages: Set<String> = emptySet(),
     /** Browsing only: blocked websites, one per line or comma separated. Pasted links are fine. */
     val domains: String = "",
+    /** Browsing only: what's typed in the "add a website" field. */
+    val newSite: String = "",
     val hardBlock: Boolean = true,
     /** Whole points per minute, e.g. "3". */
     val cost: String = "3",
@@ -99,6 +101,31 @@ data class RewardsForm(
 
 private fun String.toEntries(): Set<String> =
     split(',', '\n', ' ').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+
+/** The blocked sites in a Browsing form, as hosts, sorted. */
+val RewardsForm.siteList: List<String>
+    get() = domains.toEntries().mapNotNull { RewardMatcher.hostOf(it) }.distinct().sorted()
+
+/** What's typed in the add field as a website ("https://old.reddit.com/r/x" -> "old.reddit.com"). */
+val RewardsForm.newHost: String?
+    get() = RewardMatcher.hostOf(newSite)?.takeIf { it.contains('.') }
+
+/**
+ * For a subdomain like old.reddit.com, the whole site (reddit.com), which blocks every
+ * subdomain too. Two-part endings such as co.uk keep three labels. Null when already the whole site.
+ */
+fun parentSite(host: String): String? {
+    val labels = host.split('.')
+    val twoPart = labels.size >= 3 && labels[labels.size - 2] in setOf("co", "com", "org", "net", "ac", "gov") && labels.last().length == 2
+    val keep = if (twoPart) 3 else 2
+    return if (labels.size > keep) labels.takeLast(keep).joinToString(".") else null
+}
+
+fun RewardsForm.withSite(host: String): RewardsForm =
+    copy(domains = (siteList + host).distinct().sorted().joinToString("\n"), newSite = "")
+
+fun RewardsForm.withoutSite(host: String): RewardsForm =
+    copy(domains = (siteList - host).joinToString("\n"))
 
 data class RewardsScreenState(
     val data: Resource<Data> = Resource.loading(),
@@ -175,8 +202,8 @@ class RewardsViewModel @Inject constructor(
             RewardsEvent.Add -> form.value = RewardsForm(position = state.value.data.data?.rewards?.size ?: 0)
             is RewardsEvent.Edit -> form.value = event.reward.let {
                 RewardsForm(
-                    it.id, it.name, it.packages, it.domains.sorted().joinToString("\n"), it.hardBlock,
-                    ((it.cost.milliPerMinute + 500) / 1000).coerceAtLeast(1).toString(), it.style.icon, it.style.color, it.style.position,
+                    it.id, it.name, it.packages, it.domains.sorted().joinToString("\n"), hardBlock = it.hardBlock, cost =
+                    ((it.cost.milliPerMinute + 500) / 1000).coerceAtLeast(1).toString(), icon = it.style.icon, color = it.style.color, position = it.style.position,
                 )
             }
             is RewardsEvent.FormChanged -> form.value = event.form
@@ -320,13 +347,43 @@ private fun RewardDialog(state: RewardsScreenState, form: RewardsForm, onEvent: 
                     supportingText = { state.costError?.let { Text(it) } },
                 )
                 if (form.isBrowsing) {
-                    OutlinedTextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = form.domains, onValueChange = { change(form.copy(domains = it)) },
-                        label = { Text("Blocked websites") }, minLines = 3, isError = state.domainError != null,
-                        placeholder = { Text("youtube.com") },
-                        supportingText = state.domainError?.let { { Text(it) } },
-                    )
+                    Text("Blocked websites", style = MaterialTheme.typography.labelLarge)
+                    val sites = form.siteList
+                    if (sites.isEmpty()) {
+                        Text("No sites yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    sites.forEach { site ->
+                        // A site also covers what's covered by a shorter one in the list.
+                        val coveredBy = sites.firstOrNull { it != site && RewardMatcher.matches(site, it) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(site, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(
+                                    coveredBy?.let { "Already covered by $it" } ?: "And every *.$site",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { change(form.withoutSite(site)) }) { Text("Remove") }
+                        }
+                    }
+                    val host = form.newHost
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            modifier = Modifier.weight(1f),
+                            value = form.newSite, onValueChange = { change(form.copy(newSite = it)) },
+                            placeholder = { Text("reddit.com") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { host?.let { change(form.withSite(it)) } }),
+                        )
+                        TextButton(enabled = host != null, onClick = { host?.let { change(form.withSite(it)) } }) { Text("Add") }
+                    }
+                    host?.let(::parentSite)?.let { whole ->
+                        // old.reddit.com typed: blocking reddit.com covers it and every other subdomain.
+                        androidx.compose.material3.AssistChip(
+                            onClick = { change(form.withSite(whole)) },
+                            label = { Text("Block all of $whole") },
+                        )
+                    }
                 } else {
                     Text("Apps", style = MaterialTheme.typography.labelLarge)
                     form.packages.sorted().forEach { pkg ->
