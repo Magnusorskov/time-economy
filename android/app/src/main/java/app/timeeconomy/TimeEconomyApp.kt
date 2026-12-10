@@ -12,6 +12,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @HiltAndroidApp
@@ -21,6 +22,7 @@ class TimeEconomyApp : Application() {
     @Inject lateinit var syncManager: SyncManager
     @Inject lateinit var appScope: CoroutineScope
     @Inject lateinit var garminBridge: GarminBridge
+    @Inject lateinit var appearanceRepository: app.timeeconomy.data.AppearanceRepository
     @Inject lateinit var deviceStatus: app.timeeconomy.blocker.DeviceStatus
 
     override fun onCreate() {
@@ -37,7 +39,11 @@ class TimeEconomyApp : Application() {
         checkBlockerAfterUpdate()
         // The widget and tile show what's running and the balance: redraw them when sessions change.
         appScope.launch {
-            sessionRepository.sessions.map { list -> list.size to list.lastOrNull { it.end == null }?.id }
+            // Includes the pause state and the look, so Pause and a new theme redraw them too.
+            combine(
+                sessionRepository.sessions.map { list -> list.size to list.lastOrNull { it.end == null }?.let { it.id to it.pausedAt } },
+                appearanceRepository.appearance,
+            ) { s, a -> s to a }
                 .distinctUntilChanged()
                 .collect {
                     kotlinx.coroutines.delay(500) // let the economy catch up first

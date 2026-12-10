@@ -3,4 +3,8 @@
     <string name="accessibility_description">Detects when you open a reward app or website and locks it when you\'re out of time or it\'s bedtime. Nothing is recorded or sent anywhere.</string>
     <string name="admin_description">Stops Time Economy from being uninstalled while your limits are active.</string>
     <string name="widget_description">Your points, what\'s running, and one tap to start or stop</string>
+    <string name="widget_soft">Time Economy · Soft</string>
+    <string name="widget_night">Time Economy · Night</string>
+    <string name="widget_bar">Time Economy · Bar</string>
+    <string name="widget_ring">Time Economy · Ring</string>
 </resources>
