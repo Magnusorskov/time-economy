@@ -69,7 +69,7 @@ struct MenuContent: View {
                     let options = model.buyOptions(r.id)
                     let isBrowsing = r.id == browsingRewardId
                     let subtitle = left > 0 ? "\(formatMinutes(left)) left" + (isBrowsing ? " · all sites" : "")
-                        : options.isEmpty ? "Locked" : "Buy time"
+                        : snap.blackout != nil ? "Sleep" : options.isEmpty ? "Locked" : "Buy time"
                     Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
                         showPlay: !isBrowsing, buyOptions: options, cost: r.cost,
@@ -237,6 +237,7 @@ struct MainWindow: View {
 
 struct HistoryView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let days = Dictionary(grouping: model.snapshot.settlements.filter { !($0.session.kind == .PURCHASE && $0.purchasedMillis == 0) }, by: \.day).sorted { $0.key > $1.key }
@@ -253,7 +254,15 @@ struct HistoryView: View {
                         let name = isActivity ? model.config.activity(s.session.targetId)?.name
                             : isRefund ? rewardName.map { "Refund \($0)" }
                             : isPurchase ? rewardName.map { "Bought \($0)" } : rewardName
-                        HStack {
+                        let earns = isActivity || isRefund
+                        let tint = earns ? theme.earn : theme.spend
+                        let symbol = isRefund ? "arrow.uturn.backward"
+                            : isPurchase ? "bag.fill"
+                            : isActivity ? symbolFor(name ?? "", reward: false,
+                                                     work: model.config.activity(s.session.targetId)?.work == true)
+                            : symbolFor(rewardName ?? "", reward: true)
+                        HStack(spacing: 10) {
+                            IconBadge(symbol: symbol, tint: tint)
                             VStack(alignment: .leading) {
                                 Text(name ?? "Deleted")
                                 Text(isRefund ? "\(formatTime(s.session.start)) · \(formatMinutes(-s.purchasedMillis)) unused at sleep"
@@ -264,7 +273,8 @@ struct HistoryView: View {
                             Spacer()
                             coinText(isActivity && s.earnedPoints == 0 ? formatMinutes(s.durationMillis)
                                  : isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
-                                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
+                                 : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis))
+                                .monospacedDigit().fontWeight(.medium).foregroundStyle(tint)
                         }
                     }
                 } header: {

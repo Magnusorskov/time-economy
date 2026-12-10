@@ -188,7 +188,9 @@ struct EditorFrame<Content: View>: View {
             Text(title).font(.headline)
             Form { content }.formStyle(.grouped)
             HStack {
-                if let onDelete { Button("Delete", role: .destructive) { onDelete(); dismiss() } }
+                if let onDelete {
+                    Button(role: .destructive) { onDelete(); dismiss() } label: { Text("Delete").foregroundStyle(.red) }
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { onSave(); dismiss() }.keyboardShortcut(.defaultAction).disabled(!canSave)
@@ -502,7 +504,7 @@ struct RulesEditor: View {
             }
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
                 GridRow {
-                    Text("Work hours").font(.caption).foregroundStyle(.secondary)
+                    Text("")
                     Text(alternating ? "Week A" : "Every week").font(.caption).foregroundStyle(.secondary)
                     if alternating { Text("Week B").font(.caption).foregroundStyle(.secondary) }
                 }
