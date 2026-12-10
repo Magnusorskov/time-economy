@@ -1,13 +1,16 @@
 package app.timeeconomy.blocker
 
 import android.accessibilityservice.AccessibilityService
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import app.timeeconomy.MainActivity
 import app.timeeconomy.R
+import app.timeeconomy.core.AppWindow
 import app.timeeconomy.core.Block
+import app.timeeconomy.core.FrontApp
 import app.timeeconomy.core.Enforcer
 import app.timeeconomy.core.Foreground
 import app.timeeconomy.core.BROWSING_REWARD_ID
@@ -135,19 +138,25 @@ class BlockerService : AccessibilityService() {
                 // This app counts when one of its own screens opens, not for its lock overlay.
                 if (pkg == packageName && app != packageName && event.className != MainActivity::class.java.name) return
                 val front = if (pkg == packageName) pkg else app ?: pkg
+                // A reward app opening can send its event before its window is listed: look again
+                // at once, so it can't be used before the lock is up.
+                if (front != pkg && isRewardApp(pkg)) recheckFront(pkg)
                 if (front in ignored && front != packageName) return
                 windowClass = if (front == pkg) event.className?.toString() else null
                 setForeground(front)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                // Only browsers (the URL changes) and guarded screens need a closer look.
-                if (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES) return
+                // Only browsers (the URL changes), guarded screens and reward apps (scrolled before
+                // their window event was seen, or still live in Recents) need a closer look.
+                if (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES && !isRewardApp(pkg)) return
                 if (pkg != foreground?.packageName) {
                     // A screen that came to the front without a window event of its own (from recents).
                     if (appInFront() != pkg) return
                     windowClass = null
                     setForeground(pkg)
                 } else {
+                    // A reward app already in front: nothing on it to read again.
+                    if (pkg !in BROWSER_URL_IDS && pkg !in GUARDED_PACKAGES) return
                     foreground = read(pkg)
                     // An address being typed reads as unknown; once Enter is pressed the page may
                     // not change again for a while, so look again shortly.
@@ -160,13 +169,43 @@ class BlockerService : AccessibilityService() {
         evaluate()
     }
 
-    /** The app on top, ignoring overlays (the lock screen), the keyboard and system bars. */
+    /**
+     * The app on top, ignoring overlays (the lock screen), the keyboard and system bars. A reward
+     * app still on screen in Recents, split screen or a pop-up view counts (see [FrontApp]).
+     */
     private fun appInFront(): String? = runCatching {
         val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-        (apps.firstOrNull { it.isActive } ?: apps.firstOrNull())?.root?.packageName?.toString()
+            .mapNotNull { w -> w.root?.packageName?.toString()?.let { AppWindow(it, w.isActive) } }
+        FrontApp.pick(apps, ::isRewardApp) { it in BROWSER_URL_IDS }
     }.getOrNull()
 
+    /** True for an app whose use is blocked or metered (an app reward that blocks). */
+    private fun isRewardApp(pkg: String): Boolean {
+        val config = economyRepository.live.value?.economy?.config ?: return false
+        return RewardMatcher(config.rewards).forPackage(pkg)?.hardBlock == true
+    }
+
+    private var frontRecheck: kotlinx.coroutines.Job? = null
+
+    /** Looks again shortly whether [pkg] has come to the front, and blocks it at once if so. */
+    private fun recheckFront(pkg: String) {
+        frontRecheck?.cancel()
+        frontRecheck = scope.launch {
+            for (wait in listOf(50L, 150L, 300L, 600L)) {
+                delay(wait)
+                if (foreground?.packageName == pkg) return@launch
+                if (appInFront() != pkg) continue
+                windowClass = null
+                setForeground(pkg)
+                trackUsage(foreground)
+                evaluate()
+                return@launch
+            }
+        }
+    }
+
     private fun setForeground(pkg: String) {
+        if (pkg != foreground?.packageName) Log.d(TAG, "Front: $pkg")
         if (pkg !in GUARDED_PACKAGES) UsageAccessPass.revoke()
         // This app in front is a plain app (nothing to cover), so metering stops a running reward.
         foreground = if (pkg == packageName) Foreground(pkg).also { site.window(pkg) } else read(pkg)
@@ -230,7 +269,12 @@ class BlockerService : AccessibilityService() {
         }
         // The site stays while this browser stays in front, also when the bar can't be read
         // (scrolled away, fullscreen video) or reads blank: only another site changes it.
-        val url = if (pkg in BROWSER_URL_IDS) site.addressBar(pkg, bar) else null.also { site.window(pkg) }
+        // Chrome's New Tab page has no address bar on phones: without this the last site would
+        // stay, and a Browsing session go on after Back to the start page.
+        val startPage = BROWSER_START_PAGE_IDS[pkg]?.any { id ->
+            root?.findAccessibilityNodeInfosByViewId(id)?.isNotEmpty() == true
+        } == true
+        val url = if (pkg in BROWSER_URL_IDS) site.addressBar(pkg, bar, startPage) else null.also { site.window(pkg) }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
         val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
         val name = getString(R.string.app_name)
@@ -271,7 +315,10 @@ class BlockerService : AccessibilityService() {
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
             ?.takeIf { System.currentTimeMillis() - leavingAt > LEAVE_MILLIS }
         if (block == null) {
-            if (overlay.isShowing) overlay.hide()
+            if (overlay.isShowing) {
+                Log.d(TAG, "Lock down: ${fg?.packageName} ${fg?.url?.let(RewardMatcher::hostOf) ?: ""}")
+                overlay.hide()
+            }
             return
         }
         val config = live.economy.config
@@ -360,6 +407,7 @@ class BlockerService : AccessibilityService() {
             }
         }
         bubble.hide()
+        if (!overlay.isShowing) Log.d(TAG, "Lock up: ${fg?.packageName} ${fg?.url?.let(RewardMatcher::hostOf) ?: ""}")
         overlay.show(state)
     }
 
@@ -522,6 +570,7 @@ class BlockerService : AccessibilityService() {
 
         /** How long the lock stays down after Close or Earn time, while the user is sent away. */
         private const val LEAVE_MILLIS = 1_500L
+        private const val TAG = "Blocker"
         /** Page a browser is sent to when the lock is closed. */
         private const val LEAVE_PAGE = "https://www.google.com/"
 
@@ -539,6 +588,11 @@ class BlockerService : AccessibilityService() {
             ),
             "com.duckduckgo.mobile.android" to listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"),
         )
+
+        /** Views only a browser's start page (New Tab page) has. */
+        val BROWSER_START_PAGE_IDS: Map<String, List<String>> =
+            listOf("com.android.chrome", "com.chrome.beta", "com.brave.browser", "com.microsoft.emmx")
+                .associateWith { listOf("$it:id/ntp_content") }
 
         /** Screens that could switch the blocker off: settings and the uninstaller. */
         val GUARDED_PACKAGES: Set<String> = setOf(
