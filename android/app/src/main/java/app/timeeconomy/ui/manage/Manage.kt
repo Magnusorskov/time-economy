@@ -46,14 +46,20 @@ import androidx.lifecycle.viewModelScope
 import app.timeeconomy.BuildConfig
 import app.timeeconomy.data.SessionRepository
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.MutableStateFlow
+import app.timeeconomy.data.sync.SupabaseApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 
 /** The settings menu. Strict mode only guards the blockers, so settings are always editable. */
 data class ManageScreenState(
     val data: Resource<Unit> = Resource.success(Unit),
-    /** Debug builds show a tool that adds test points. */
-    val devTools: Boolean = BuildConfig.DEBUG,
+    /**
+     * Debug builds show a tool that adds test points, but only while signed out: test points never
+     * sync, so on a synced account they would make this phone's balance differ from the other devices.
+     */
+    val devTools: Boolean = false,
 )
 
 sealed class ManageEvent {
@@ -73,12 +79,19 @@ sealed class ManageNavIntent {
 }
 
 @HiltViewModel
-class ManageViewModel @Inject constructor(private val sessions: SessionRepository) : ViewModel() {
-    val state: StateFlow<ManageScreenState> = MutableStateFlow(ManageScreenState())
+class ManageViewModel @Inject constructor(
+    private val sessions: SessionRepository,
+    private val api: SupabaseApi,
+) : ViewModel() {
+    val state: StateFlow<ManageScreenState> = api.account
+        .map { ManageScreenState(devTools = BuildConfig.DEBUG && it == null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ManageScreenState())
 
     fun onEvent(event: ManageEvent) {
         when (event) {
-            is ManageEvent.AddTestPoints -> if (BuildConfig.DEBUG) viewModelScope.launch { sessions.addTestPoints(event.points) }
+            is ManageEvent.AddTestPoints -> if (BuildConfig.DEBUG && api.account.value == null) {
+                viewModelScope.launch { sessions.addTestPoints(event.points) }
+            }
         }
     }
 }
@@ -127,7 +140,7 @@ fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Add test points", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Only in test builds. Stays on this phone, never synced, and shows in History as Test points.",
+                                "Only in test builds while signed out. Stays on this phone and shows in History as Test points.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant,
                             )
