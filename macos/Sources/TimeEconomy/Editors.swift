@@ -128,13 +128,17 @@ struct SettingsView: View {
 private struct ChromeSuggestions: View {
     @EnvironmentObject var model: AppModel
     @State private var sites: [SiteUsage]?
+    @State private var hiding = SuggestionHiding.load()
+    @State private var showHidden = false
 
     var body: some View {
         let c = model.config
         let blocked = c.reward(browsingRewardId)?.domains ?? []
-        let open = (sites ?? []).filter { s in !blocked.contains { DomainMatcher.matches(host: s.domain, domain: $0) } }
+        let candidates = (sites ?? []).filter { s in !blocked.contains { DomainMatcher.matches(host: s.domain, domain: $0) } }
             .filter { $0.millis >= 5 * minuteMillis || $0.visits >= 20 }
-            .prefix(12)
+        let now = Date()
+        let open = candidates.filter { !hiding.isHidden($0.domain, now: now) }.prefix(12)
+        let hidden = candidates.filter { hiding.isHidden($0.domain, now: now) }
         if sites == nil {
             Button("Scan Chrome history") { scan() }
         } else if open.isEmpty {
@@ -150,10 +154,35 @@ private struct ChromeSuggestions: View {
                     }
                     Spacer()
                     Button("Block") { block(s.domain) }
+                    Menu {
+                        Button { update { $0.snooze(s.domain) } } label: { Label("Ask again in a week", systemImage: "moon.zzz") }
+                        Button { update { $0.neverSuggest(s.domain) } } label: { Label("Never suggest", systemImage: "nosign") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Not now")
                 }
             }
             Button("Scan again") { scan() }
         }
+        if !hidden.isEmpty {
+            DisclosureGroup("Hidden (\(hidden.count))", isExpanded: $showHidden) {
+                ForEach(hidden, id: \.domain) { s in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(s.domain)
+                            Text(hiding.never.contains(s.domain) ? "Never" : "Later").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Show again") { update { $0.restore(s.domain) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func update(_ change: (inout SuggestionHiding) -> Void) {
+        change(&hiding)
+        hiding.save()
     }
 
     private func scan() {
@@ -170,6 +199,40 @@ private struct ChromeSuggestions: View {
         r.hardBlock = true
         model.store.save(reward: r)
         model.configChanged()
+    }
+}
+
+/// Sites hidden from Block suggestions: for good, or until a date. Local to this Mac; not synced.
+struct SuggestionHiding {
+    var never: Set<String>
+    var snoozed: [String: Date]
+
+    static let snoozeDays = 7
+    private static let neverKey = "suggestions.never"
+    private static let snoozedKey = "suggestions.snoozed"
+
+    static func load() -> SuggestionHiding {
+        let d = UserDefaults.standard
+        let never = Set(d.stringArray(forKey: neverKey) ?? [])
+        let raw = d.dictionary(forKey: snoozedKey) as? [String: Double] ?? [:]
+        return SuggestionHiding(never: never, snoozed: raw.mapValues { Date(timeIntervalSince1970: $0) })
+    }
+
+    func isHidden(_ domain: String, now: Date) -> Bool {
+        never.contains(domain) || (snoozed[domain].map { $0 > now } ?? false)
+    }
+
+    mutating func neverSuggest(_ domain: String) { never.insert(domain); snoozed[domain] = nil }
+    mutating func snooze(_ domain: String) {
+        snoozed[domain] = Calendar.current.date(byAdding: .day, value: Self.snoozeDays, to: Date())
+    }
+    mutating func restore(_ domain: String) { never.remove(domain); snoozed[domain] = nil }
+
+    func save() {
+        let now = Date()
+        let d = UserDefaults.standard
+        d.set(Array(never).sorted(), forKey: Self.neverKey)
+        d.set(snoozed.filter { $0.value > now }.mapValues { $0.timeIntervalSince1970 }, forKey: Self.snoozedKey)
     }
 }
 

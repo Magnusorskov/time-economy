@@ -36,7 +36,18 @@ import app.timeeconomy.formatMinutes
 import app.timeeconomy.ui.common.BackTopBar
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Snooze
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import app.timeeconomy.data.SuggestionPrefsRepository
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
 import app.timeeconomy.ui.common.IconBadge
@@ -65,14 +76,21 @@ data class SuggestionsScreenState(val data: Resource<Data> = Resource.loading())
         /** Most-used apps (last 7 days) that no reward covers yet. */
         val suggestions: List<AppUsageEntry>,
         val rewards: List<Reward>,
+        /** Apps you said never or later to, still among the most used. */
+        val hidden: List<HiddenSuggestion>,
     )
 }
+
+data class HiddenSuggestion(val app: AppUsageEntry, val never: Boolean)
 
 sealed class SuggestionsEvent {
     /** Re-read usage, e.g. after coming back from the permission screen. */
     data object Refresh : SuggestionsEvent()
     data class CreateReward(val app: AppUsageEntry) : SuggestionsEvent()
     data class AddToReward(val app: AppUsageEntry, val reward: Reward) : SuggestionsEvent()
+    data class NeverSuggest(val app: AppUsageEntry) : SuggestionsEvent()
+    data class AskLater(val app: AppUsageEntry) : SuggestionsEvent()
+    data class ShowAgain(val app: AppUsageEntry) : SuggestionsEvent()
 }
 
 sealed class SuggestionsNavIntent {
@@ -87,17 +105,22 @@ private data class UsageRead(val hasAccess: Boolean, val apps: List<AppUsageEntr
 class SuggestionsViewModel @Inject constructor(
     private val usage: AppUsage,
     private val repo: ConfigRepository,
+    private val hiding: SuggestionPrefsRepository,
 ) : ViewModel() {
     private val read = MutableStateFlow<UsageRead?>(null)
 
-    val state: StateFlow<SuggestionsScreenState> = combine(read.filterNotNull(), repo.config) { r, config ->
+    val state: StateFlow<SuggestionsScreenState> = combine(read.filterNotNull(), repo.config, hiding.prefsFlow) { r, config, hidden ->
         val covered = config.rewards.flatMap { it.packages }.toSet()
+        val now = System.currentTimeMillis()
+        val candidates = r.apps.filter { it.packageName !in covered && it.foregroundMillis >= MIN_USE_MS }
         SuggestionsScreenState(
             Resource.success(
                 SuggestionsScreenState.Data(
                     hasAccess = r.hasAccess,
-                    suggestions = r.apps.filter { it.packageName !in covered && it.foregroundMillis >= MIN_USE_MS }.take(15),
+                    suggestions = candidates.filter { !hidden.isHidden(it.packageName, now) }.take(15),
                     rewards = config.rewards.filter { !it.archived },
+                    hidden = candidates.filter { hidden.isHidden(it.packageName, now) }
+                        .map { HiddenSuggestion(it, it.packageName in hidden.never) },
                 ),
             ),
         )
@@ -115,11 +138,15 @@ class SuggestionsViewModel @Inject constructor(
             is SuggestionsEvent.AddToReward -> viewModelScope.launch {
                 repo.save(event.reward.copy(packages = event.reward.packages + event.app.packageName))
             }
+            is SuggestionsEvent.NeverSuggest -> hiding.never(event.app.packageName)
+            is SuggestionsEvent.AskLater -> hiding.snooze(event.app.packageName, System.currentTimeMillis() + SNOOZE_MS)
+            is SuggestionsEvent.ShowAgain -> hiding.restore(event.app.packageName)
         }
     }
 
     private companion object {
         const val MIN_USE_MS = 5 * 60_000L
+        const val SNOOZE_MS = 7 * 24 * 60 * 60_000L
     }
 }
 
@@ -179,9 +206,65 @@ fun SuggestionsScreenContent(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { onEvent(SuggestionsEvent.CreateReward(app)) }) { Text("Make reward") }
                                 AddToRewardButton(data.rewards) { onEvent(SuggestionsEvent.AddToReward(app, it)) }
+                                Spacer(Modifier.weight(1f))
+                                NotNowButton(
+                                    onLater = { onEvent(SuggestionsEvent.AskLater(app)) },
+                                    onNever = { onEvent(SuggestionsEvent.NeverSuggest(app)) },
+                                )
                             }
                         }
                     }
+                }
+                if (data.hidden.isNotEmpty()) {
+                    item(key = "hidden") { HiddenCard(data.hidden) { onEvent(SuggestionsEvent.ShowAgain(it)) } }
+                }
+            }
+        }
+    }
+}
+
+/** "Not now" menu: ask again in a week, or never suggest this app. */
+@Composable
+private fun NotNowButton(onLater: () -> Unit, onNever: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Not now") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Ask again in a week") },
+                leadingIcon = { Icon(Icons.Default.Snooze, null) },
+                onClick = { open = false; onLater() },
+            )
+            DropdownMenuItem(
+                text = { Text("Never suggest") },
+                leadingIcon = { Icon(Icons.Default.Block, null) },
+                onClick = { open = false; onNever() },
+            )
+        }
+    }
+}
+
+/** Apps you hid, folded away; each can be shown again. */
+@Composable
+private fun HiddenCard(hidden: List<HiddenSuggestion>, onShowAgain: (AppUsageEntry) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    AppCard(ScreenPadding) {
+        Column {
+            CardRow(
+                "Hidden (${hidden.size})",
+                null,
+                Icons.Default.VisibilityOff,
+                colors.night,
+                onClick = { expanded = !expanded },
+            ) { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) }
+            if (expanded) {
+                hidden.forEach { h ->
+                    CardRow(
+                        h.app.label,
+                        if (h.never) "Never" else "Later",
+                        appPackage = h.app.packageName,
+                    ) { TextButton(onClick = { onShowAgain(h.app) }) { Text("Show again") } }
                 }
             }
         }
