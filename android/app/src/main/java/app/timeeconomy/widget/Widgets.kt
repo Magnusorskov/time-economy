@@ -101,10 +101,10 @@ fun SoftContent(context: Context, m: WModel, c: WColors) {
                     RunLabel(run, fg, 13.sp)
                 }
                 Spacer(GlanceModifier.defaultWeight())
-                RunButtons(run, pauseBg, fg, fg, stopFg, size = 36.dp, gap = 6.dp)
+                RunButtons(run, pauseBg, fg, fg, stopFg, size = 36.dp, gap = 6.dp, stopOnly = sh.narrow)
             }
             sh.narrow -> Column(GlanceModifier.fillMaxSize()) {
-                Text(run.item.name, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
+                Text(run.title, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
                 LiveTimer(context, run, 28.sp, timerColor)
                 Spacer(GlanceModifier.defaultWeight())
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +115,7 @@ fun SoftContent(context: Context, m: WModel, c: WColors) {
             }
             else -> Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight()) {
-                    Text(run.item.name, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
+                    Text(run.title, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
                     Spacer(GlanceModifier.height(2.dp))
                     LiveTimer(context, run, if (sh.tall) 44.sp else 38.sp, timerColor)
                     Spacer(GlanceModifier.height(4.dp))
@@ -137,7 +137,7 @@ private fun RunLabel(run: WRun, color: ColorProvider, size: androidx.compose.ui.
     if (run.isReward) {
         Text("${run.item.name} · left", style = TextStyle(fontSize = size, fontWeight = FontWeight.Medium, color = color), maxLines = 1)
     } else {
-        Earned(run.earned, size, color, prefix = "${run.item.name} · ")
+        Earned(run.earned, size, color, prefix = "${run.title} · ")
     }
 }
 
@@ -262,7 +262,7 @@ fun NightContent(context: Context, m: WModel, c: WColors) {
                 else -> Column(GlanceModifier.fillMaxSize()) {
                     Points(m.points, if (sh.tall) 56.sp else 42.sp, accent)
                     Spacer(GlanceModifier.defaultWeight())
-                    IconButtons(m, accent, onAccent, button, text, if (sh.tall) 52.dp else 48.dp)
+                    IconButtons(m, accent, onAccent, button, text, if (sh.tall) 52.dp else 48.dp, labels = sh.tall)
                     if (sh.tall) {
                         m.rewards.firstOrNull()?.let { (r, left) ->
                             Spacer(GlanceModifier.height(10.dp))
@@ -280,7 +280,7 @@ fun NightContent(context: Context, m: WModel, c: WColors) {
                 Spacer(GlanceModifier.width(6.dp))
                 LiveTimer(context, run, 22.sp, timer)
                 Spacer(GlanceModifier.defaultWeight())
-                RunButtons(run, button, text, accent, onAccent, size = 36.dp, gap = 6.dp)
+                RunButtons(run, button, text, accent, onAccent, size = 36.dp, gap = 6.dp, stopOnly = sh.narrow)
             }
             sh.narrow -> Column(GlanceModifier.fillMaxSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -311,11 +311,19 @@ fun NightContent(context: Context, m: WModel, c: WColors) {
 
 /** Round start buttons for the first activities; the first is filled. */
 @Composable
-private fun IconButtons(m: WModel, accent: ColorProvider, onAccent: ColorProvider, button: ColorProvider, text: ColorProvider, size: Dp) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun IconButtons(m: WModel, accent: ColorProvider, onAccent: ColorProvider, button: ColorProvider, text: ColorProvider, size: Dp, labels: Boolean = false) {
+    Row(verticalAlignment = Alignment.Top) {
         m.activities.take(4).forEachIndexed { i, a ->
-            if (i > 0) Spacer(GlanceModifier.width(10.dp))
-            RoundButton(a.icon, "Start ${a.name}", startAction(a.id), if (i == 0) accent else button, if (i == 0) onAccent else text, size)
+            if (i > 0) Spacer(GlanceModifier.width(if (labels) 6.dp else 10.dp))
+            if (labels) {
+                Column(GlanceModifier.width(size + 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    RoundButton(a.icon, "Start ${a.name}", startAction(a.id), if (i == 0) accent else button, if (i == 0) onAccent else text, size)
+                    Spacer(GlanceModifier.height(6.dp))
+                    Text(a.name, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = text), maxLines = 1)
+                }
+            } else {
+                RoundButton(a.icon, "Start ${a.name}", startAction(a.id), if (i == 0) accent else button, if (i == 0) onAccent else text, size)
+            }
         }
     }
 }
@@ -373,7 +381,7 @@ fun BarContent(context: Context, m: WModel, c: WColors) {
                     Tinted(iconBitmap(run.item.icon), 18.dp, c.spend)
                     Spacer(GlanceModifier.width(10.dp))
                     if (!sh.narrow) {
-                        Text(run.item.name, GlanceModifier.defaultWeight(), style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onSpendContainer), maxLines = 1)
+                        Text(run.title, GlanceModifier.defaultWeight(), style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onSpendContainer), maxLines = 1)
                     } else {
                         Spacer(GlanceModifier.defaultWeight())
                     }
@@ -393,7 +401,7 @@ fun BarContent(context: Context, m: WModel, c: WColors) {
                     } else {
                         Spacer(GlanceModifier.defaultWeight())
                     }
-                    RunButtons(run, c.pick(translucentWhite, translucentDark), c.onEarn, c.onEarn, c.earn, size = button, gap = 6.dp)
+                    RunButtons(run, c.pick(translucentWhite, translucentDark), c.onEarn, c.onEarn, c.earn, size = button, gap = 6.dp, stopOnly = sh.narrow)
                 }
             }
         }
@@ -428,8 +436,13 @@ fun RingContent(context: Context, m: WModel, c: WColors) {
             return@Surface
         }
         Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            ring()
-            Spacer(GlanceModifier.width(14.dp))
+            // A 2x1 running widget has no room for the ring next to the timer and Stop.
+            if (!(sh.short && sh.narrow && run != null)) {
+                ring()
+                Spacer(GlanceModifier.width(14.dp))
+            } else {
+                Spacer(GlanceModifier.width(6.dp))
+            }
             Column(GlanceModifier.defaultWeight()) {
                 if (run == null) {
                     if (!sh.short) {
@@ -438,21 +451,33 @@ fun RingContent(context: Context, m: WModel, c: WColors) {
                             Spacer(GlanceModifier.height(8.dp))
                         }
                     }
-                    m.last?.let { Chip(it.copy(name = "Start ${it.name}"), c.earn, c.onEarn, GlanceModifier.fillMaxWidth()) }
+                    m.last?.let {
+                        if (sh.short && sh.narrow) {
+                            RoundButton(Icons.Default.PlayArrow, "Start ${it.name}", startAction(it.id), c.earn, c.onEarn, 36.dp)
+                        } else {
+                            Chip(it.copy(name = "Start ${it.name}"), c.earn, c.onEarn, GlanceModifier.fillMaxWidth())
+                        }
+                    }
+                } else if (sh.short) {
+                    LiveTimer(context, run, 20.sp, c.pair(Color.White, WColors.DARK_BASE))
+                    if (!sh.narrow) Text(run.title, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
                 } else {
-                    Text(run.item.name, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
-                    if (!sh.short) {
+                    // The ring already shows the name, timer and points.
+                    if (ringSide < 100.dp) {
+                        Text(run.title, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
                         if (!run.isReward) Earned(run.earned, 13.sp, fg)
                         Spacer(GlanceModifier.height(8.dp))
+                    }
+                    run.let {
                         RunButtons(
                             run, c.pick(translucentWhite, translucentDark), fg, fg,
-                            if (run.isReward) c.pick(c.spendL, c.spendD) else c.pick(c.earnL, c.earnD), size = 40.dp,
+                            if (run.isReward) c.pick(c.spendL, c.spendD) else c.pick(c.earnL, c.earnD), size = 48.dp, gap = 12.dp,
                         )
                     }
                 }
             }
             if (sh.short && run != null) {
-                RunButtons(run, c.pick(translucentWhite, translucentDark), fg, fg, if (run.isReward) c.pick(c.spendL, c.spendD) else c.pick(c.earnL, c.earnD), size = 36.dp, gap = 6.dp)
+                RunButtons(run, c.pick(translucentWhite, translucentDark), fg, fg, if (run.isReward) c.pick(c.spendL, c.spendD) else c.pick(c.earnL, c.earnD), size = 36.dp, gap = 6.dp, stopOnly = sh.narrow)
             }
         }
     }
@@ -466,12 +491,15 @@ private fun Ring(context: Context, m: WModel, c: WColors, side: Dp, fg: ColorPro
     Box(GlanceModifier.size(side).clickable(actionRunCallback<ToggleLastAction>()), contentAlignment = Alignment.Center) {
         if (run != null) {
             // Running: the current hour fills the ring.
-            Tinted(ringBitmap(1f, stroke), side, c.pick(translucentWhite, translucentDark))
+            Tinted(ringBitmap(1f, stroke, alpha = 70), side, fg)
             Tinted(ringBitmap((run.minutes % 60) / 60f, stroke), side, fg)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (side >= 100.dp) Text(run.item.name, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
-                LiveTimer(context, run, if (side >= 100.dp) 24.sp else 15.sp, c.pair(Color.White, WColors.DARK_BASE))
-                if (side >= 100.dp && !run.isReward) Earned(run.earned, 12.sp, fg)
+            // A small ring (one-row widgets) has the timer beside it instead.
+            if (side >= 56.dp) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (side >= 100.dp) Text(run.title, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg), maxLines = 1)
+                    LiveTimer(context, run, if (side >= 100.dp) 24.sp else (side.value * 0.2f).sp, c.pair(Color.White, WColors.DARK_BASE))
+                    if (side >= 100.dp && !run.isReward) Earned(run.earned, 12.sp, fg)
+                }
             }
         } else {
             val work = if (m.workDay) m.workFraction else if (m.showProductive) m.productiveFraction else 1f

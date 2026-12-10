@@ -77,8 +77,9 @@ abstract class ThemedWidget : GlanceAppWidget() {
         val controller = deps.controller()
         // Only redraw when something shown changes (the timer ticks by itself).
         val model = deps.economy().live.map { widgetModel(it, controller.lastActivity()) }.distinctUntilChanged()
+        val first = widgetModel(deps.economy().live.value, controller.lastActivity())
         provideContent {
-            val m by model.collectAsState(widgetModel(deps.economy().live.value, controller.lastActivity()))
+            val m by model.collectAsState(first)
             val appearance by deps.appearance().appearance.collectAsState()
             Content(context, m, WColors(appearance))
         }

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.layout.height
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.Action
@@ -82,6 +83,8 @@ data class WRun(
     val minutes: Long,
 ) {
     val paused: Boolean get() = pausedElapsed != null
+    /** What the widget calls it: the name, or "Paused" while paused. */
+    val title: String get() = if (paused) "Paused" else item.name
     val isReward: Boolean get() = kind == SessionKind.REWARD
 }
 
@@ -264,13 +267,15 @@ internal fun iconBitmap(icon: ImageVector, px: Int = 96): Bitmap = Bitmaps.get("
 }
 
 /** A progress ring: [fraction] of a circle from 12 o'clock, round ends. Full circle for the track. */
-internal fun ringBitmap(fraction: Float, stroke: Float, px: Int = 240): Bitmap {
+internal fun ringBitmap(fraction: Float, stroke: Float, px: Int = 240, alpha: Int = 255): Bitmap {
     val f = (fraction * 100).toInt().coerceIn(0, 100)
-    return Bitmaps.get("ring:$f:$stroke", px) { c, s ->
+    // A see-through ring has its alpha drawn in: a tint keeps the bitmap's alpha, not the colour's.
+    return Bitmaps.get("ring:$f:$stroke:$alpha", px) { c, s ->
         if (f == 0) return@get
         val w = s * stroke
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
+            this.alpha = alpha
             style = Paint.Style.STROKE
             strokeWidth = w
             strokeCap = Paint.Cap.ROUND
@@ -323,9 +328,12 @@ internal fun RoundButton(icon: ImageVector, description: String, action: Action,
 
 /** Pause/Resume and Stop for a running activity; Stop only for a reward. */
 @Composable
-internal fun RunButtons(run: WRun, pauseBg: ColorProvider, pauseFg: ColorProvider, stopBg: ColorProvider, stopFg: ColorProvider, size: Dp = 44.dp, gap: Dp = 8.dp) {
+internal fun RunButtons(
+    run: WRun, pauseBg: ColorProvider, pauseFg: ColorProvider, stopBg: ColorProvider, stopFg: ColorProvider,
+    size: Dp = 44.dp, gap: Dp = 8.dp, stopOnly: Boolean = false,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!run.isReward) {
+        if (!run.isReward && !stopOnly) {
             if (run.paused) {
                 RoundButton(Icons.Default.PlayArrow, "Resume", actionRunCallback<ResumeAction>(), pauseBg, pauseFg, size)
             } else {
@@ -359,7 +367,13 @@ internal fun LiveTimer(context: Context, run: WRun, fontSize: TextUnit, color: P
     } else {
         views.setTextColor(R.id.chrono, color.first.toArgb())
     }
-    AndroidRemoteViews(views, modifier)
+    // The view inside doesn't size itself to its text, so give it the size of the digits it
+    // shows: "12:34", or "1:23:45" from an hour on (tabular figures are all the same width).
+    val span = if (run.stopAt != null) run.stopAt - now else run.pausedElapsed ?: (now - run.anchor)
+    val chars = if (span >= 3_600_000) 7 else 5
+    val width = (fontSize.value * 0.6f * chars + 4).dp
+    val height = (fontSize.value * 1.22f).dp
+    AndroidRemoteViews(views, modifier.width(width).height(height))
 }
 
 internal fun startAction(id: String): Action = actionRunCallback<StartActivityAction>(actionParametersOf(ActivityKey to id))
