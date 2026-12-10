@@ -708,13 +708,14 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
             style = MaterialTheme.typography.overline,
             color = colors.earn,
         )
-        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Bottom) {
+        // Coin centred on the digits, the same as on the Mac.
+        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 formatPoints(data.points).removeSuffix(" pts"),
                 style = MaterialTheme.typography.displayLarge,
                 color = colors.earn,
             )
-            Coin(colors.earn, Modifier.padding(start = 10.dp, bottom = 14.dp).size(28.dp))
+            Coin(colors.earn, Modifier.padding(start = 10.dp).size(28.dp))
         }
         val sub = buildList {
             if (data.weeklyReset) add("Resets Monday")
