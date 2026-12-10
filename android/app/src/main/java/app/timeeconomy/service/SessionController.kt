@@ -68,13 +68,27 @@ class SessionController @Inject constructor(
      * Starts today's work break (rule 20): rewards may be used for its length even before the day
      * is unlocked. A running activity stops, since a break isn't work. Once a day.
      */
-    suspend fun startBreak(): Boolean {
-        val live = economy.live.value ?: return false
+    /** What starting a break did: null when it couldn't start. */
+    data class BreakStarted(
+        /** The activity that was running and got stopped, if any. */
+        val stoppedName: String? = null,
+        /** Milli-points it earned; null when it ran under a minute (and was dropped). */
+        val earnedPoints: Long? = null,
+    )
+
+    suspend fun startBreak(): BreakStarted? {
+        val live = economy.live.value ?: return null
         val minutes = live.economy.config.rules.breakMinutes
-        if (minutes <= 0 || live.snapshot.breakTakenToday || live.snapshot.onBreak != null) return false
-        if (live.snapshot.active?.session?.kind == SessionKind.ACTIVITY) sessions.stopRunning()
+        if (minutes <= 0 || live.snapshot.breakTakenToday || live.snapshot.onBreak != null) return null
+        val running = live.snapshot.active?.takeIf { it.session.kind == SessionKind.ACTIVITY }
+        if (running != null) sessions.stopRunning()
         sessions.startBreak(minutes)
-        return true
+        if (running == null) return BreakStarted()
+        val ranMillis = java.time.Duration.between(running.session.start, live.snapshot.now).toMillis()
+        return BreakStarted(
+            stoppedName = live.economy.config.activity(running.session.targetId)?.name ?: "Activity",
+            earnedPoints = running.soFar.earnedPoints.takeIf { ranMillis >= 60_000 },
+        )
     }
 
     /** Ends the running break early. */

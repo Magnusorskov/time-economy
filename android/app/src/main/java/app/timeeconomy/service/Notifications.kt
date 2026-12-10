@@ -14,6 +14,7 @@ object Notifications {
     const val CHANNEL_ALERTS = "alerts"
     const val ID_SESSION = 1
     const val ID_ALERT = 2
+    const val ID_BLOCKER = 3
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -64,6 +65,23 @@ object Notifications {
             .build()
         try {
             context.getSystemService(NotificationManager::class.java).notify(ID_ALERT, n)
+        } catch (_: SecurityException) {
+            // Notification permission not granted.
+        }
+    }
+
+    /** After an update Android sometimes leaves the blocker switched on but not running. */
+    fun blockerRestart(context: Context, settings: Intent) {
+        val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentTitle("Blocker needs a restart")
+            .setContentText("Switch Time Economy off and on")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(PendingIntent.getActivity(context, 3, settings, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        try {
+            context.getSystemService(NotificationManager::class.java).notify(ID_BLOCKER, n)
         } catch (_: SecurityException) {
             // Notification permission not granted.
         }

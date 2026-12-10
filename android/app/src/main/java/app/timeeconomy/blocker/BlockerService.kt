@@ -268,6 +268,8 @@ class BlockerService : AccessibilityService() {
         // "Earn time" opens the app on Today to pick an activity; not while one is running.
         val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
         val earnLabel = if (running != null) null else "Earn time"
+        // A break on a locked day: bought time beyond it waits until the day unlocks.
+        val breakOnLockedDay = snap.onBreak?.takeIf { snap.blackout == null && !snap.unlock.unlocked }
 
         val state = when (block) {
             Block.Tamper -> {
@@ -314,6 +316,8 @@ class BlockerService : AccessibilityService() {
                         earnLabel = earnLabel,
                         buyMaxMinutes = (gate.buyableMillis / 60_000).toInt(),
                         buyMilliPerMinute = block.reward.cost.milliPerMinute,
+                        breakLeftMinutes = breakOnLockedDay?.let { (java.time.Duration.between(snap.now, it.end).toMillis() / 60_000).toInt() },
+                        breakEndsAt = breakOnLockedDay?.let { time(it.end, live) },
                     )
                     is Gate.NoSession -> LockOverlayState(
                         LockOverlayState.Kind.NO_SESSION, "$name is locked",

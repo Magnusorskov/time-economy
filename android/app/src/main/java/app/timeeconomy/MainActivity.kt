@@ -160,9 +160,13 @@ private fun AppNavigation() {
             popExitTransition = { ExitTransition.None },
         ) {
             composable(Routes.DASHBOARD) {
+                val context = androidx.compose.ui.platform.LocalContext.current
                 DashboardScreen(onNavigate = { intent ->
                     when (intent) {
                         DashboardNavIntent.OpenManage -> selectTab(Routes.MANAGE)
+                        DashboardNavIntent.OpenBlockerSettings -> runCatching {
+                            context.startActivity(app.timeeconomy.blocker.DeviceStatus(context).blockerSettingsIntent())
+                        }
                     }
                 })
             }

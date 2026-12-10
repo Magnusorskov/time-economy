@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import app.timeeconomy.ui.common.TimeEconomyTheme
 import app.timeeconomy.ui.common.Appearance
 import app.timeeconomy.ui.common.BuyPicker
+import app.timeeconomy.ui.common.Pill
+import androidx.compose.foundation.layout.widthIn
 
 /** Everything the lock screen shows. Built by the blocker from a [app.timeeconomy.core.Block]. */
 data class LockOverlayState(
@@ -50,6 +52,9 @@ data class LockOverlayState(
     val buyMaxMinutes: Int = 0,
     /** Price of the reward, milli-points per minute. */
     val buyMilliPerMinute: Int = 0,
+    /** A break on a locked day: minutes left in it, and when it ends ("12:30"). */
+    val breakLeftMinutes: Int? = null,
+    val breakEndsAt: String? = null,
 ) {
     enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED, BUY }
 }
@@ -69,8 +74,10 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
             LockOverlayState.Kind.BEDTIME, LockOverlayState.Kind.FOCUS_CAP, LockOverlayState.Kind.TAMPER -> colors.night
             else -> colors.spend
         }
+        // On a wide (unfolded) screen the buttons would stretch edge to edge: keep a phone width.
+        Box(Modifier.fillMaxSize().background(colors.background), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.fillMaxSize().background(colors.background).padding(32.dp),
+            Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -84,11 +91,17 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
             if (state.message.isNotBlank()) {
                 CoinText(state.message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             }
+            state.breakEndsAt?.let {
+                Spacer(Modifier.height(12.dp))
+                Pill("Break until $it", colors.night)
+            }
             Spacer(Modifier.height(32.dp))
             if (state.buyMaxMinutes > 0) {
-                BuyPicker(state.buyMaxMinutes, state.buyMilliPerMinute, colors.spend, colors.onSecondary, onBuy = {
-                    onAction(LockOverlayAction.Buy(it))
-                })
+                BuyPicker(
+                    state.buyMaxMinutes, state.buyMilliPerMinute, colors.spend, colors.onSecondary,
+                    onBuy = { onAction(LockOverlayAction.Buy(it)) },
+                    usableMinutes = state.breakLeftMinutes,
+                )
                 Spacer(Modifier.height(8.dp))
             }
             state.spendLabel?.let {
@@ -108,6 +121,7 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
                 Spacer(Modifier.height(8.dp))
             }
             OutlinedButton(onClick = { onAction(LockOverlayAction.Close) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Close") }
+        }
         }
     }
 }

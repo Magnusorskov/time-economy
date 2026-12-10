@@ -175,9 +175,11 @@ fun ProgressLine(label: String, value: String, fraction: Float, color: Color, mo
 
 /** A short coloured note with an icon, e.g. "Sleep until 06:30". */
 @Composable
-fun Notice(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier) {
+fun Notice(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(color.copy(alpha = 0.12f)).padding(12.dp),
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .background(color.copy(alpha = 0.12f)).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -297,5 +299,33 @@ fun RateChip(milliPerMinute: Int, earning: Boolean, modifier: Modifier = Modifie
             color = color,
         )
         Text("/min", style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f))
+    }
+}
+
+/**
+ * Shows [message] once as a snackbar (points drawn as the coin), then reports it shown.
+ * With [actionLabel], the snackbar offers that action (e.g. Undo) and calls [onAction].
+ */
+@androidx.compose.runtime.Composable
+fun CoinSnackbar(
+    message: String?,
+    onShown: () -> Unit,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+) {
+    val host = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    androidx.compose.runtime.LaunchedEffect(message) {
+        if (message == null) return@LaunchedEffect
+        val result = host.showSnackbar(message, actionLabel = actionLabel, duration = androidx.compose.material3.SnackbarDuration.Short)
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction()
+        onShown()
+    }
+    androidx.compose.material3.SnackbarHost(host, modifier.padding(16.dp)) { data ->
+        androidx.compose.material3.Snackbar(
+            action = data.visuals.actionLabel?.let { label ->
+                { androidx.compose.material3.TextButton(onClick = { data.performAction() }) { Text(label) } }
+            },
+        ) { CoinText(data.visuals.message, color = MaterialTheme.colorScheme.inverseOnSurface, ring = MaterialTheme.colorScheme.inverseSurface) }
     }
 }

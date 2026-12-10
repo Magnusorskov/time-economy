@@ -104,6 +104,9 @@ private func fillSample(_ store: Store) {
             Session(id: "s4", kind: .REWARD, targetId: "youtube", start: yAt(19, 0), end: yAt(19, 12)),
             Session(id: "s5", kind: .PURCHASE, targetId: browsingRewardId, start: yAt(21, 30), end: yAt(21, 30), minutes: 60),
             Session(id: "s8", kind: .REWARD, targetId: browsingRewardId, start: yAt(21, 30), end: yAt(21, 40)),
+            Session(id: "b1", kind: .BREAK, targetId: "break", start: yAt(12, 0), end: yAt(12, 30)),
+            // A glance under a minute: hidden in History.
+            Session(id: "g1", kind: .REWARD, targetId: "youtube", start: yAt(19, 20), end: yAt(19, 20) + 20_000),
             // Today, before getting up.
             Session(id: "s2", kind: .ACTIVITY, targetId: "studying", start: at(0, 2), end: at(0, 2) + 20 * minute),
         ]
