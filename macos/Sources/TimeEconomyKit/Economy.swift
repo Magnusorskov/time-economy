@@ -272,7 +272,7 @@ public struct Economy: Sendable {
         func economyAt(_ t: Millis) -> Economy {
             guard let version = history.last(where: { $0.since <= t }), version.config != config else { return self }
             if let e = past[version.config] { return e }
-            let e = Economy(config: version.config, timeZone: timeZone, breaks: breaks)
+            let e = Economy(config: version.config.withItems(from: config), timeZone: timeZone, breaks: breaks)
             past[version.config] = e
             return e
         }

@@ -195,6 +195,20 @@ final class PrepaidTests: XCTestCase {
         XCTAssertEqual(snap.points, (180 - 45) * P)
     }
 
+    func testActivityAndRewardLearnedOfLaterStillCountFromTheStart() {
+        // This device saved a version before the activity and reward synced to it; the device that
+        // made them already earned and bought with them, and both must agree on the balance.
+        var before = config
+        before.activities = []
+        before.rewards = []
+        let e = Economy(config: config, timeZone: cph,
+                        history: [ConfigVersion(since: 0, config: before), ConfigVersion(since: at("2026-12-07T12:00"), config: config)])
+        let snap = e.snapshot([earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:30", 15)],
+                              now: at("2026-12-07T13:00"))
+        XCTAssertEqual(snap.credit(youtube.id), 15 * MIN)
+        XCTAssertEqual(snap.points, (60 - 45) * P)
+    }
+
     func testNewRateOnlyCountsFromWhenChanged() {
         var double = config
         double.activities = [Activity(id: "coding", name: "Coding", earn: PointRate(2000))]

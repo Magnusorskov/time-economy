@@ -284,6 +284,20 @@ class PrepaidTest {
     }
 
     @Test
+    fun `an activity and reward this device learned of later still count from the start`() {
+        // This device saved a version before the activity and reward synced to it; the device that
+        // made them already earned and bought with them, and both must agree on the balance.
+        val before = config.copy(activities = emptyList(), rewards = emptyList())
+        val e = Economy(config, ZONE, listOf(ConfigVersion(Instant.EPOCH, before), ConfigVersion(at("2026-12-07T12:00"), config)))
+        val snap = e.snapshot(
+            listOf(earn("a", "2026-12-07T09:00", "2026-12-07T10:00"), buy("b", youtube, "2026-12-07T10:30", 15)),
+            at("2026-12-07T13:00"),
+        )
+        assertEquals(15 * MIN, snap.credit(youtube.id))
+        assertEquals((60 - 45) * P, snap.points)
+    }
+
+    @Test
     fun `a new rate only counts from when it was changed`() {
         val double = config.copy(activities = listOf(coding.copy(earn = PointRate(2000))))
         val e = Economy(double, ZONE, listOf(ConfigVersion(Instant.EPOCH, config), ConfigVersion(at("2026-12-07T12:00"), double)))

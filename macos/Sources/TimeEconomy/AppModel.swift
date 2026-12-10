@@ -64,7 +64,9 @@ final class AppModel: ObservableObject {
     }
 
     func startReward(_ id: String) {
-        if store.start(.REWARD, id) == nil {
+        if let started = store.start(.REWARD, id) {
+            startedRewardId = started.id
+        } else {
             message = "No time left"
         }
         afterChange()
@@ -161,6 +163,14 @@ final class AppModel: ObservableObject {
     private var lastMeterAt: Millis = 0
     /// The Browsing session this Mac started. Only that one is stopped here, so the Mac never ends
     /// a session the phone is metering. Kept across restarts.
+    /// The last reward session started on this Mac. Only that one is stopped here when its time
+    /// runs out; the device that started a session stops it, so two devices whose balances
+    /// differ slightly never end each other's sessions.
+    private var startedRewardId: String? {
+        get { UserDefaults.standard.string(forKey: "startedRewardId") }
+        set { UserDefaults.standard.set(newValue, forKey: "startedRewardId") }
+    }
+
     private var meteredSessionId: String? {
         get { UserDefaults.standard.string(forKey: "meteredSessionId") }
         set { UserDefaults.standard.set(newValue, forKey: "meteredSessionId") }
@@ -274,6 +284,7 @@ final class AppModel: ObservableObject {
         case .start(let rewardId):
             if let started = store.start(.REWARD, rewardId, now: now) {
                 meteredSessionId = started.id
+                startedRewardId = started.id
                 afterChange()
             }
         }
@@ -313,7 +324,8 @@ final class AppModel: ObservableObject {
     }
 
     private func enforce(_ now: Millis) {
-        guard let active = snapshot.active, active.session.kind == .REWARD, let mustStop = active.mustStopAt else { return }
+        guard let active = snapshot.active, active.session.kind == .REWARD, let mustStop = active.mustStopAt,
+              active.session.id == startedRewardId else { return }
         let name = config.reward(active.session.targetId)?.name ?? "Reward"
         if active.expired(now) {
             store.stop(active.session.id, at: mustStop)

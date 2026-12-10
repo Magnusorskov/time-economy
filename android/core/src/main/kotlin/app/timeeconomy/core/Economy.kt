@@ -157,7 +157,7 @@ class Economy(
     private fun at(t: Instant): Economy {
         val version = history.lastOrNull { !it.since.isAfter(t) } ?: return this
         if (version.config == config) return this
-        return past.getOrPut(version.config) { Economy(version.config, zone, breaks = breaks) }
+        return past.getOrPut(version.config) { Economy(version.config.withItemsFrom(config), zone, breaks = breaks) }
     }
 
     fun dayOf(t: Instant): LocalDate = t.atZone(zone).toLocalDate()
