@@ -27,7 +27,7 @@
     <application
         android:name=".TimeEconomyApp"
         android:allowBackup="false"
-        android:icon="@drawable/ic_timer"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
@@ -136,7 +136,7 @@
         <service
             android:name=".widget.SessionTileService"
             android:exported="true"
-            android:icon="@drawable/ic_timer"
+            android:icon="@drawable/ic_notification"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
