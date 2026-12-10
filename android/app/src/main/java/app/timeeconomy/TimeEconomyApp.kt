@@ -48,20 +48,30 @@ class TimeEconomyApp : Application() {
     }
 
     /**
-     * After an update (a new versionCode), check once that Android restarted the blocker; it
-     * sometimes leaves it switched on but not running. Give it a moment to bind first.
+     * After an update (the install time changed), check that Android restarted the blocker. It
+     * sometimes leaves it switched on but not running, or switches it off altogether. Give it a
+     * moment to bind first. Android starts the app after an update (MY_PACKAGE_REPLACED), so this
+     * runs even before the app is opened.
      */
     private fun checkBlockerAfterUpdate() {
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
-        val version = packageManager.getPackageInfo(packageName, 0).longVersionCode
-        val last = prefs.getLong("versionCode", -1)
-        if (last == version) return
-        prefs.edit().putLong("versionCode", version).apply()
+        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        val last = prefs.getLong(KEY_LAST_UPDATE, -1)
+        // Read before anything else can overwrite it.
+        val wasOn = prefs.getBoolean(app.timeeconomy.blocker.DeviceStatus.KEY_BLOCKER_WAS_ON, false)
+        if (last == installed) return
+        prefs.edit().putLong(KEY_LAST_UPDATE, installed).apply()
         if (last == -1L) return
         appScope.launch {
             kotlinx.coroutines.delay(15_000)
             val (on, running) = deviceStatus.blocker()
-            if (on && !running) Notifications.blockerRestart(this@TimeEconomyApp, deviceStatus.blockerSettingsIntent())
+            if ((wasOn && !on) || (on && !running)) {
+                Notifications.blockerRestart(this@TimeEconomyApp, deviceStatus.blockerSettingsIntent())
+            }
         }
+    }
+
+    private companion object {
+        const val KEY_LAST_UPDATE = "lastUpdateTime"
     }
 }
