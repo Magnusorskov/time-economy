@@ -59,7 +59,7 @@ struct SettingsView: View {
             Section {
                 ForEach(c.activities.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { a in
                     row(a.name, a.work ? workWeek(c.rules) : a.productive ? "Productive" : "Not productive",
-                        symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
+                        symbol: symbolFor(a.style, a.name, reward: false, work: a.work), tint: tintFor(a.style, theme.earn), rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
                 }
@@ -72,7 +72,7 @@ struct SettingsView: View {
                         ? (r.domains.isEmpty ? "No sites blocked yet" : r.domains.sorted().joined(separator: ", "))
                         : (r.packages.isEmpty ? "No apps" : r.packages.count == 1 ? "1 phone app" : "\(r.packages.count) phone apps")
                     row(r.name, sites,
-                        symbol: symbolFor(r.name, reward: true), tint: theme.spend, rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
+                        symbol: symbolFor(r.style, r.name, reward: true), tint: tintFor(r.style, theme.spend), rate: (r.cost.milliPerMinute, false)) { editing = .reward(r) }
                 }
                 Button("Add reward") { editing = .reward(nil) }
             } header: { Text("Rewards") }
@@ -270,6 +270,9 @@ struct ActivityEditor: View {
     @State private var name = ""
     @State private var rate = "1"
     @State private var productive = true
+    @State private var icon: String?
+    @State private var color: Int64?
+    @Environment(\.theme) private var theme
 
     private var isWork: Bool { original?.work == true }
 
@@ -280,10 +283,14 @@ struct ActivityEditor: View {
             TextField("Name", text: $name)
             TextField("Earns per minute", text: $rate)
             if !isWork { Toggle("Productive", isOn: $productive) }
+            Section("Icon and colour") {
+                StylePicker(icon: $icon, color: $color, defaultSymbol: symbolFor(name, reward: false, work: isWork), defaultTint: theme.earn)
+            }
         }
         .onAppear {
             guard let a = original else { return }
             name = a.name; rate = String((a.earn.milliPerMinute + 500) / 1000); productive = a.countsProductive
+            icon = a.style.icon; color = a.style.color
         }
     }
 
@@ -292,6 +299,7 @@ struct ActivityEditor: View {
         var a = original ?? Activity(id: UUID().uuidString.lowercased(), name: "", earn: earn,
                                      style: Style(position: model.config.activities.count))
         a.name = name.trimmingCharacters(in: .whitespaces); a.earn = earn; a.countsProductive = productive
+        a.style.icon = icon; a.style.color = color
         model.store.save(activity: a)
         model.configChanged()
     }
@@ -313,6 +321,9 @@ struct RewardEditor: View {
     @State private var sites: [String] = []
     @State private var newSite = ""
     @State private var hardBlock = true
+    @State private var icon: String?
+    @State private var color: Int64?
+    @Environment(\.theme) private var theme
 
     private var isBrowsing: Bool { original?.id == browsingRewardId }
 
@@ -345,7 +356,10 @@ struct RewardEditor: View {
                         }
                     }
                     HStack {
-                        TextField("Add a website, e.g. old.reddit.com", text: $newSite)
+                        // labelsHidden: in a grouped Form the title would take the row and leave no room to type.
+                        TextField("Website", text: $newSite, prompt: Text("Add a website, e.g. old.reddit.com"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
                             .onSubmit(addSite)
                         Button("Add", action: addSite).disabled(newHost == nil)
                     }
@@ -359,6 +373,9 @@ struct RewardEditor: View {
             } else {
                 Toggle("Block", isOn: $hardBlock)
             }
+            Section("Icon and colour") {
+                StylePicker(icon: $icon, color: $color, defaultSymbol: symbolFor(name, reward: true), defaultTint: theme.spend)
+            }
             if let r = original, !r.packages.isEmpty {
                 Text("Android apps: \(r.packages.sorted().joined(separator: ", ")) (edit on the phone)")
                     .font(.caption).foregroundStyle(.secondary)
@@ -368,6 +385,7 @@ struct RewardEditor: View {
             guard let r = original else { return }
             name = r.name; cost = String(max(1, (r.cost.milliPerMinute + 500) / 1000)); sites = r.domains.sorted()
             hardBlock = r.hardBlock
+            icon = r.style.icon; color = r.style.color
         }
     }
 
@@ -379,6 +397,7 @@ struct RewardEditor: View {
         if isBrowsing { addSite() } // a site typed but not added yet still counts
         r.domains = isBrowsing ? Set(sites) : []
         r.hardBlock = hardBlock || isBrowsing
+        r.style.icon = icon; r.style.color = color
         model.store.save(reward: r)
         model.configChanged()
     }

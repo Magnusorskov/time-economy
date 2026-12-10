@@ -153,6 +153,38 @@ public final class Store: ObservableObject {
         }
     }
 
+    /// Starts the daily work break (rule 20): rewards open for `minutes` even while the day is
+    /// locked. A running activity stops first, like on the phone. Nil when it isn't allowed now.
+    @discardableResult
+    public func startBreak(now: Millis = .now()) -> Session? {
+        let minutes = data.config.rules.breakMinutes
+        let snap = snapshot(now: now)
+        guard minutes > 0, snap.onBreak == nil, !snap.breakTakenToday else { return nil }
+        let session = Session(id: UUID().uuidString.lowercased(), kind: .BREAK, targetId: "break",
+                              start: now, end: now + Millis(minutes) * 60_000)
+        update { d in
+            if let i = d.sessions.lastIndex(where: { $0.end == nil && $0.kind == .ACTIVITY && !$0.deleted }) {
+                d.sessions[i].end = max(now, d.sessions[i].start)
+                d.unsyncedSessionIds.insert(d.sessions[i].id)
+                Self.dropShortActivities(&d)
+            }
+            d.sessions.append(session)
+            d.unsyncedSessionIds.insert(session.id)
+        }
+        return session
+    }
+
+    /// Ends the running break early.
+    public func endBreak(now: Millis = .now()) {
+        update { d in
+            for i in d.sessions.indices where d.sessions[i].kind == .BREAK && !d.sessions[i].deleted
+                && d.sessions[i].start <= now && (d.sessions[i].end ?? now) > now {
+                d.sessions[i].end = now
+                d.unsyncedSessionIds.insert(d.sessions[i].id)
+            }
+        }
+    }
+
     /// Deletes a session (rule 18). It syncs, so other devices drop it too.
     public func delete(_ id: String) {
         update { d in

@@ -1,4 +1,5 @@
 import SwiftUI
+import TimeEconomyKit
 
 /// Colour themes, matching the phone app. Each has an earn, spend and night accent.
 enum Palette: String, CaseIterable, Identifiable {
@@ -212,4 +213,98 @@ func coinText(_ s: String) -> Text {
         text = Text("\(text)\u{2009}\(Image(systemName: coinSymbol))\(part)")
     }
     return text
+}
+
+// ---- chosen icon and colour (same keys and colours as the phone, so both show the same) -------
+
+/// Icon keys to pick from, in the phone's order, with the SF Symbol for each.
+let iconChoices: [(key: String, symbol: String)] = [
+    ("code", "chevron.left.forwardslash.chevron.right"), ("laptop", "laptopcomputer"), ("school", "graduationcap.fill"),
+    ("book", "book.fill"), ("stories", "books.vertical.fill"), ("work", "briefcase.fill"),
+    ("science", "flask.fill"), ("calculate", "function"), ("translate", "character.bubble.fill"),
+    ("lightbulb", "lightbulb.fill"), ("psychology", "brain.head.profile"), ("edit", "pencil"),
+    ("draw", "pencil.and.scribble"), ("brush", "paintbrush.fill"), ("palette", "paintpalette.fill"),
+    ("music", "music.note"), ("piano", "pianokeys"), ("headphones", "headphones"),
+    ("mic", "mic.fill"), ("podcast", "antenna.radiowaves.left.and.right"), ("gym", "dumbbell.fill"),
+    ("yoga", "figure.mind.and.body"), ("hiking", "figure.hiking"), ("bike", "bicycle"),
+    ("pool", "figure.pool.swim"), ("soccer", "soccerball"), ("basketball", "basketball.fill"),
+    ("park", "tree.fill"), ("spa", "leaf.fill"), ("bed", "bed.double.fill"),
+    ("food", "fork.knife"), ("coffee", "cup.and.saucer.fill"), ("kitchen", "refrigerator.fill"),
+    ("cleaning", "bubbles.and.sparkles.fill"), ("laundry", "washer.fill"), ("garden", "camera.macro"),
+    ("shopping", "cart.fill"), ("pets", "pawprint.fill"), ("child", "figure.and.child.holdinghands"),
+    ("heart", "heart.fill"), ("home", "house.fill"), ("build", "wrench.and.screwdriver.fill"),
+    ("handyman", "hammer.fill"), ("savings", "banknote.fill"), ("money", "dollarsign.circle.fill"),
+    ("flight", "airplane"), ("car", "car.fill"), ("camera", "camera.fill"),
+    ("video", "video.fill"), ("youtube", "play.rectangle.fill"), ("tv", "tv.fill"),
+    ("live", "tv.and.mediabox.fill"), ("movie", "film.fill"), ("theater", "theatermasks.fill"),
+    ("games", "gamecontroller.fill"), ("gamepad", "dpad.fill"), ("casino", "die.face.5.fill"),
+    ("puzzle", "puzzlepiece.extension.fill"), ("forum", "bubble.left.and.bubble.right.fill"), ("email", "envelope.fill"),
+    ("phone", "phone.fill"), ("web", "globe"), ("explore", "binoculars.fill"),
+    ("news", "newspaper.fill"), ("party", "party.popper.fill"), ("trophy", "trophy.fill"),
+    ("bolt", "bolt.fill"), ("fire", "flame.fill"), ("star", "star.fill"),
+    ("timer", "timer"),
+]
+
+private let symbolsByKey = Dictionary(uniqueKeysWithValues: iconChoices.map { ($0.key, $0.symbol) })
+
+/// Colours to pick from (ARGB), the phone's list.
+let colorChoices: [Int64] = [
+    0xFF0B7A55, 0xFF795548, 0xFF00838F, 0xFF0B63B6, 0xFF3949AB, 0xFF6B45C2,
+    0xFFAD1F63, 0xFFC62E2E, 0xFFB93C0B, 0xFF9A5200, 0xFF6D6A00, 0xFF5D6670,
+]
+
+func argbColor(_ argb: Int64) -> Color {
+    Color(.sRGB, red: Double((argb >> 16) & 0xFF) / 255, green: Double((argb >> 8) & 0xFF) / 255,
+          blue: Double(argb & 0xFF) / 255, opacity: Double((argb >> 24) & 0xFF) / 255)
+}
+
+/// The chosen icon, or one guessed from the name.
+func symbolFor(_ style: Style, _ name: String, reward: Bool, work: Bool = false) -> String {
+    style.icon.flatMap { symbolsByKey[$0] } ?? symbolFor(name, reward: reward, work: work)
+}
+
+/// The chosen colour, or the theme's earn/spend colour.
+func tintFor(_ style: Style, _ fallback: Color) -> Color { style.color.map(argbColor) ?? fallback }
+
+/// Icon grid and colour row for the activity and reward editors, like the phone's.
+struct StylePicker: View {
+    @Binding var icon: String?
+    @Binding var color: Int64?
+    let defaultSymbol: String
+    let defaultTint: Color
+
+    var body: some View {
+        let tint = color.map(argbColor) ?? defaultTint
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                // First swatch: the theme's own colour.
+                swatch(defaultTint, selected: color == nil) { color = nil }.help("Theme colour")
+                ForEach(colorChoices, id: \.self) { c in swatch(argbColor(c), selected: color == c) { color = c } }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 10), alignment: .leading, spacing: 6) {
+                ForEach(iconChoices, id: \.key) { choice in
+                    let selected = (icon ?? "") == choice.key || (icon == nil && choice.symbol == defaultSymbol)
+                    Button { icon = choice.key } label: {
+                        Image(systemName: choice.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(selected ? Color.white : tint)
+                            .frame(width: 30, height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? tint : tint.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(choice.key)
+                    .accessibilityLabel("Icon \(choice.key)")
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func swatch(_ c: Color, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Circle().fill(c).frame(width: 20, height: 20)
+                .overlay(Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white).opacity(selected ? 1 : 0))
+        }
+        .buttonStyle(.plain)
+    }
 }
