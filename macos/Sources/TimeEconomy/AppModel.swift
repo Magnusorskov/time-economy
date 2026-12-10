@@ -34,6 +34,14 @@ final class AppModel: ObservableObject {
         Task { await sync.syncNow() }
     }
 
+    /// For offscreen screenshots (`--render-screens`): the given store only, with no sync,
+    /// ticker, notifications or website blocker.
+    init(previewStore store: Store) {
+        self.store = store
+        self.sync = SyncEngine(store: store)
+        self.snapshot = store.snapshot()
+    }
+
     var economy: Economy { store.economy }
 
     /// Make sure the Browsing reward exists (the phone creates the same one, with the same id).

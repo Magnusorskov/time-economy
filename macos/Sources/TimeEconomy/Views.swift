@@ -26,8 +26,8 @@ struct MenuContent: View {
                     Image(systemName: coinSymbol).font(.system(size: 22)).foregroundStyle(theme.earn)
                         .accessibilityLabel("points")
                 }
-                Text([model.config.rules.weeklyReset ? "Expire Monday 00:00" : nil,
-                      snap.blackout.map { "sleep until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
+                Text([model.config.rules.weeklyReset ? "Resets Monday" : nil,
+                      snap.blackout.map { "Sleep until \(formatTime($0.end))" }].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 if let active = snap.active { ActiveRow(active: active, now: snap.now).padding(.top, 8) }
             }
@@ -64,7 +64,7 @@ struct MenuContent: View {
                 // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
                 // Time is bought upfront. Browsing is used automatically while a blocked site is in front;
                 // other rewards (e.g. Reading) can't be seen on the Mac, so they keep a play button.
-                ForEach(model.config.rewards.filter { !$0.archived && $0.domains.isEmpty }) { r in
+                ForEach(model.config.rewards.filter { !$0.archived && ($0.domains.isEmpty || $0.id == browsingRewardId) }) { r in
                     let left = model.timeLeft(r.id)
                     let options = model.buyOptions(r.id)
                     let isBrowsing = r.id == browsingRewardId
@@ -262,12 +262,13 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            coinText(isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
+                            coinText(isActivity && s.earnedPoints == 0 ? formatMinutes(s.durationMillis)
+                                 : isActivity || isRefund ? "+\(formatPoints(s.earnedPoints))"
                                  : isPurchase || s.spentPoints > 0 ? "-\(formatPoints(s.spentPoints))" : formatMinutes(s.durationMillis)).monospacedDigit()
                         }
                     }
                 } header: {
-                    coinText("\(day.description) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))")
+                    coinText("\(dayTitle(day)) · +\(formatPoints(list.reduce(0) { $0 + $1.earnedPoints })) / -\(formatPoints(list.reduce(0) { $0 + $1.spentPoints }))")
                 }
             }
         }
@@ -377,4 +378,10 @@ func workLeft(_ u: UnlockStatus) -> String {
     if !u.workDay { return "Day off" }
     if u.workMet { return "Done today" }
     return "\(formatMinutes(u.workLeftMillis)) left"
+}
+
+/// "Wednesday 9 December", as on the phone.
+func dayTitle(_ d: Day) -> String {
+    guard let date = Calendar.current.date(from: DateComponents(year: d.year, month: d.month, day: d.day)) else { return d.description }
+    return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
 }

@@ -676,7 +676,7 @@ private fun Hero(data: DashboardScreenState.Data, onStop: () -> Unit) {
             Coin(colors.earn, Modifier.padding(start = 10.dp, bottom = 14.dp).size(28.dp))
         }
         val sub = buildList {
-            if (data.weeklyReset) add("Expire Monday 00:00")
+            if (data.weeklyReset) add("Resets Monday")
             if (data.blackoutEndsAt != null) add("sleep until ${data.blackoutEndsAt.format(TIME)}")
         }.joinToString(" · ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
