@@ -16,6 +16,8 @@ import app.timeeconomy.core.Meter
 import app.timeeconomy.core.MeterAction
 import app.timeeconomy.core.SessionKind
 import app.timeeconomy.core.SiteTracker
+import app.timeeconomy.core.PillSchedule
+import app.timeeconomy.data.PillSettingsRepository
 import app.timeeconomy.data.AppearanceRepository
 import app.timeeconomy.data.EconomyRepository
 import app.timeeconomy.data.EventLog
@@ -54,6 +56,7 @@ class BlockerService : AccessibilityService() {
     @Inject lateinit var sessionController: SessionController
     @Inject lateinit var appearanceRepository: AppearanceRepository
     @Inject lateinit var eventLog: EventLog
+    @Inject lateinit var pillSettings: PillSettingsRepository
 
     /** What's in front since when, for app usage stats: package, website host, start. */
     private var usage: Triple<String, String?, Long>? = null
@@ -360,7 +363,15 @@ class BlockerService : AccessibilityService() {
         overlay.show(state)
     }
 
-    /** The little time-left pill over a reward app while its time ticks (not over this app). */
+    /** The reward session the pill is following, since when it's in front, and the time left last seen. */
+    private var pillSession: String? = null
+    private var pillSince = 0L
+    private var pillLastLeft: Long? = null
+
+    /**
+     * The little time-left pill over a reward app while its time ticks (not over this app). It
+     * flashes on a schedule (see [PillSchedule]) and vibrates softly at the 5- and 1-minute marks.
+     */
     private fun updateBubble(live: EconomyRepository.Live, fg: Foreground?) {
         val active = live.snapshot.active
         val stopAt = active?.mustStopAt
@@ -368,11 +379,28 @@ class BlockerService : AccessibilityService() {
             fg == null || fg.packageName == packageName || overlay.isShowing
         ) {
             bubble.hide()
+            pillSession = null
             return
         }
+        val now = System.currentTimeMillis()
+        if (pillSession != active.session.id) {
+            pillSession = active.session.id
+            pillSince = now
+            pillLastLeft = null
+        }
+        val settings = pillSettings.settings.value
         val left = (stopAt.toEpochMilli() - live.snapshot.now.toEpochMilli()).coerceAtLeast(0)
+        // Events come many times a second; only a change in the time left can cross a mark.
+        if (left != pillLastLeft) {
+            if (PillSchedule.vibrate(pillLastLeft, left, settings)) Haptics.play(this, settings.vibration)
+            pillLastLeft = left
+        }
+        if (!PillSchedule.visible(left, now - pillSince, settings)) {
+            bubble.hide()
+            return
+        }
         val name = live.economy.config.reward(active.session.targetId)?.name ?: "Reward"
-        bubble.show("$name · ${formatClock(left)} left", lastMinute = left <= 60_000)
+        bubble.show("$name · ${formatClock(left)} left", red = PillSchedule.red(left))
     }
 
     private fun onOverlayAction(action: LockOverlayAction) {

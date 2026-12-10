@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the running session visible and enforced while the app is in the background:
- * a live notification, the 5-minute warning, and the automatic stop when time runs out or a
+ * a live notification and the automatic stop when time runs out or a
  * blackout begins. Elapsed time is always computed from the stored start time, so killing
  * the process or rebooting never loses time.
  */
@@ -36,9 +36,6 @@ class SessionService : LifecycleService() {
 
     private var observing = false
     private var lastNotification: Triple<String, String, Boolean?>? = null
-    private var warnedSessionId: String? = null
-    private var lastMinuteWarnedId: String? = null
-    private var seenSessionId: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -89,25 +86,7 @@ class SessionService : LifecycleService() {
         }
         val left = Duration.between(snap.now, mustStopAt).toMillis()
         update(name, "${formatClock(left)} left")
-
-        // Warn as the time left crosses 5 minutes and 1 minute, not when a session starts with
-        // little time already (opening an app with 2 minutes left isn't a "5 minutes left").
-        val why = if (active.mustStopReason == StopReason.BLACKOUT) "Sleep soon" else ""
-        // A session that starts with 5 minutes or less (e.g. 5 minutes just bought) gets no
-        // "5 minutes left": it never crossed the mark.
-        if (session.id != seenSessionId) {
-            seenSessionId = session.id
-            if (left <= 300_000) warnedSessionId = session.id
-            if (left <= 60_000) lastMinuteWarnedId = session.id
-        }
-        if (left in 240_001..300_000 && warnedSessionId != session.id) {
-            warnedSessionId = session.id
-            Notifications.alert(this, "5 minutes left on $name", why)
-        }
-        if (left in 1..60_000 && lastMinuteWarnedId != session.id) {
-            lastMinuteWarnedId = session.id
-            Notifications.alert(this, "1 minute left on $name", why)
-        }
+        // The time-left pill (BlockerService) marks 5 and 1 minutes left.
     }
 
     private fun stopMessage(reason: StopReason?) = when (reason) {

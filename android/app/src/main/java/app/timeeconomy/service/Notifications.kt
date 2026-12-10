@@ -26,7 +26,7 @@ object Notifications {
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Time warnings", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "5-minute warnings and automatic stops"
+                description = "Automatic stops"
             },
         )
     }

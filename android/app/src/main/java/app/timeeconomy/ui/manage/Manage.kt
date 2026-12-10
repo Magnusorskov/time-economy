@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Schedule
@@ -76,6 +77,7 @@ sealed class ManageNavIntent {
     data object Protection : ManageNavIntent()
     data object Account : ManageNavIntent()
     data object Appearance : ManageNavIntent()
+    data object Pill : ManageNavIntent()
 }
 
 @HiltViewModel
@@ -127,6 +129,8 @@ fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit
                     CardRow("Block suggestions", icon = Icons.Default.Insights, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Suggestions) }) { Chevron() }
                     RowDivider()
                     CardRow("Blocking & protection", icon = Icons.Default.Shield, tint = colors.night, onClick = { onNavigate(ManageNavIntent.Protection) }) { Chevron() }
+                    RowDivider()
+                    CardRow("Time-left pill", icon = Icons.Default.Timer, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Pill) }) { Chevron() }
                 }
                 SectionTitle("App")
                 AppCard(ScreenPadding) {
