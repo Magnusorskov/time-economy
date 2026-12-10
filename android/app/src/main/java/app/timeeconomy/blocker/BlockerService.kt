@@ -93,6 +93,7 @@ class BlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         running = true
+        DeviceStatus(this).remember(true)
         overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
         bubble = TimerBubble(this)

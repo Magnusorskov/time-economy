@@ -28,7 +28,23 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         val service = ComponentName(context, BlockerService::class.java).flattenToString()
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val on = enabled.split(':').any { it.equals(service, ignoreCase = true) }
+        remember(on)
         return on to BlockerService.running
+    }
+
+    /**
+     * Keeps whether the blocker was switched on the last time the app looked, so after an update
+     * it can tell "Android switched it off" from "it was never on". Written only on change.
+     */
+    fun remember(on: Boolean) {
+        if (lastRemembered == on) return
+        lastRemembered = on
+        context.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean(KEY_BLOCKER_WAS_ON, on).apply()
+    }
+
+    companion object {
+        const val KEY_BLOCKER_WAS_ON = "blockerWasOn"
+        @Volatile private var lastRemembered: Boolean? = null
     }
 
     /**
@@ -44,6 +60,7 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val power = context.getSystemService(PowerManager::class.java)
         val on = enabled.split(':').any { it.equals(service, ignoreCase = true) }
+        remember(on)
         return DeviceProtectionStatus(
             accessibilityOn = on && BlockerService.running,
             blockerStuck = on && !BlockerService.running,
