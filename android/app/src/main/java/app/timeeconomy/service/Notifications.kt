@@ -43,7 +43,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(context, CHANNEL_SESSION)
-            .setSmallIcon(R.drawable.ic_timer)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -64,7 +64,7 @@ object Notifications {
 
     fun alert(context: Context, title: String, text: String) {
         val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_timer)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
@@ -81,7 +81,7 @@ object Notifications {
     /** After an update Android sometimes leaves the blocker switched on but not running. */
     fun blockerRestart(context: Context, settings: Intent) {
         val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_timer)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Blocker needs a restart")
             .setContentText("Android stopped it during the update. Tap to switch it back on.")
             .setStyle(NotificationCompat.BigTextStyle().bigText("Android stopped it during the update. Tap, then switch Time Economy on (or off and on if it already is)."))
