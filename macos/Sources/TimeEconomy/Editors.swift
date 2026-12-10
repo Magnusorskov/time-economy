@@ -58,7 +58,7 @@ struct SettingsView: View {
         List {
             Section {
                 ForEach(c.activities.filter { !$0.archived }.sorted { ($0.style.position, $0.name) < ($1.style.position, $1.name) }) { a in
-                    row(a.name, a.work ? "Work" : a.productive ? "Productive" : "Not productive",
+                    row(a.name, a.work ? "Work hours" : a.productive ? "Productive" : "Not productive",
                         symbol: symbolFor(a.name, reward: false, work: a.work), tint: theme.earn, rate: (a.earn.milliPerMinute, true)) {
                         editing = .activity(a)
                     }
@@ -175,7 +175,7 @@ private struct ChromeSuggestions: View {
 
 // ---- sheets -----------------------------------------------------------------------------------
 
-private struct EditorFrame<Content: View>: View {
+struct EditorFrame<Content: View>: View {
     let title: String
     let canSave: Bool
     let onSave: () -> Void
@@ -199,7 +199,7 @@ private struct EditorFrame<Content: View>: View {
     }
 }
 
-private struct ActivityEditor: View {
+struct ActivityEditor: View {
     let original: Activity?
     @EnvironmentObject var model: AppModel
     @State private var name = ""
@@ -240,7 +240,7 @@ private struct ActivityEditor: View {
     }
 }
 
-private struct RewardEditor: View {
+struct RewardEditor: View {
     let original: Reward?
     @EnvironmentObject var model: AppModel
     @State private var name = ""
@@ -323,7 +323,7 @@ private struct RewardEditor: View {
     }
 }
 
-private struct GrantEditor: View {
+struct GrantEditor: View {
     let original: DailyGrant?
     let rewards: [Reward]
     @EnvironmentObject var model: AppModel
@@ -358,7 +358,7 @@ private struct GrantEditor: View {
     }
 }
 
-private struct WindowEditor: View {
+struct WindowEditor: View {
     let original: ScheduleWindow?
     @EnvironmentObject var model: AppModel
     @State private var type: WindowType = .BLACKOUT
@@ -382,8 +382,8 @@ private struct WindowEditor: View {
                     Text("Fixed break").tag(WindowType.FOCUS)
                 }
             }
-            TextField(type == .BLACKOUT ? "Bedtime (HH:MM)" : "Starts (HH:MM)", text: $start)
-            TextField(type == .BLACKOUT ? "Wake up (HH:MM)" : "Ends (HH:MM)", text: $end)
+            TextField(type == .BLACKOUT ? "Bedtime" : "Starts", text: $start)
+            TextField(type == .BLACKOUT ? "Wake up" : "Ends", text: $end)
             LabeledContent("Starts on") { DayPicker(days: $days) }
             if type == .FOCUS { TextField("Max minutes of rewards", text: $cap) }
         }
@@ -404,7 +404,7 @@ private struct WindowEditor: View {
 }
 
 /// Inline editor for the unlock rules, with its own Save button.
-private struct RulesEditor: View {
+struct RulesEditor: View {
     let saved: Rules
     @EnvironmentObject var model: AppModel
     /// Hours per ISO weekday (index 0 = Mon), as typed: "6:18" or "6.3".
@@ -476,7 +476,7 @@ private struct RulesEditor: View {
                 }
             if workOn { workFields }
             Toggle("Productive time", isOn: $productiveOn).font(.headline)
-            if productiveOn { TextField("Minutes per day", text: $productive) }
+            if productiveOn { minutesField("Minutes per day", $productive) }
             Toggle("Reset points every Monday", isOn: $weeklyReset)
             HStack {
                 Spacer()
@@ -520,7 +520,7 @@ private struct RulesEditor: View {
                 }
             }
             Toggle("Work break", isOn: $breakOn)
-            if breakOn { TextField("Break length (minutes)", text: $breakLength) }
+            if breakOn { minutesField("Break length", $breakLength) }
         }
     }
 
@@ -543,3 +543,14 @@ private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 func parseHours(_ text: String) -> Int? { Hours.parse(text) }
 
 func formatHours(_ minutes: Int) -> String { Hours.format(minutes) }
+
+/// A labelled minutes field: in a List the TextField's own title is only a placeholder, so a
+/// filled-in value would show without saying what it is.
+func minutesField(_ title: String, _ text: Binding<String>) -> some View {
+    LabeledContent(title) {
+        HStack(spacing: 4) {
+            TextField("0", text: text).frame(width: 60).multilineTextAlignment(.trailing)
+            Text("min").foregroundStyle(.secondary)
+        }
+    }
+}

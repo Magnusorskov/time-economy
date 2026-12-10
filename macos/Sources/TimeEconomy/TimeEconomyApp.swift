@@ -5,6 +5,14 @@ import TimeEconomyKit
 struct TimeEconomyApp: App {
     @StateObject private var model = AppModel()
 
+    init() {
+        // Developer tool: draw the screens on sample data into PNGs and quit.
+        if let i = CommandLine.arguments.firstIndex(of: "--render-screens"), i + 1 < CommandLine.arguments.count {
+            renderScreens(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+            exit(0)
+        }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuContent()

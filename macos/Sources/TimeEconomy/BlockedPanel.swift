@@ -58,7 +58,7 @@ final class BlockedPanel {
     }
 }
 
-private struct BlockedCard: View {
+struct BlockedCard: View {
     let info: BlockedInfo
     let onBuy: (Int) -> Void
     let onClose: () -> Void
