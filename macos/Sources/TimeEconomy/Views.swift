@@ -63,7 +63,8 @@ struct MenuContent: View {
                 SectionLabel("Spend")
                 // Websites are unlocked all at once with Browsing, so per-site rewards aren't started here.
                 // Time is bought upfront. Browsing is used automatically while a blocked site is in front;
-                // other rewards (e.g. Reading) can't be seen on the Mac, so they keep a play button.
+                // other rewards (e.g. Reading) can't be seen on the Mac, so they get a play button, but only
+                // once there is time to use.
                 ForEach(model.config.rewards.filter { !$0.archived && ($0.domains.isEmpty || $0.id == browsingRewardId) }) { r in
                     let left = model.timeLeft(r.id)
                     let options = model.buyOptions(r.id)
@@ -75,7 +76,7 @@ struct MenuContent: View {
                         : snap.blackout != nil ? "Sleep" : options.isEmpty ? "Locked" : "Buy time"
                     Row(symbol: symbolFor(r.name, reward: true), tint: theme.spend, title: r.name, subtitle: subtitle,
                         rate: r.cost.milliPerMinute, earning: false, enabled: left > 0 && economy.spendable(r.id, snap) > 0,
-                        showPlay: !isBrowsing, buyOptions: options, cost: r.cost,
+                        showPlay: !isBrowsing && left > 0, buyOptions: options, cost: r.cost,
                         onBuy: { model.buy(r.id, minutes: $0) }) { model.startReward(r.id) }
                 }
 
@@ -138,6 +139,7 @@ private struct Row: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .focusEffectDisabled()
                 .fixedSize()
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(tint.opacity(0.15)))
@@ -149,6 +151,8 @@ private struct Row: View {
                         .frame(width: 24, height: 24).background(Circle().fill(enabled ? tint : Color.secondary.opacity(0.4)))
                 }
                 .buttonStyle(.plain)
+                // No keyboard focus ring: the menu opens with focus on the first button otherwise.
+                .focusEffectDisabled()
                 .disabled(!enabled)
                 .accessibilityLabel("Start \(title)")
             }
