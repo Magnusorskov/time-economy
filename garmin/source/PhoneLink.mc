@@ -18,6 +18,7 @@ module PhoneLink {
     function onMessage(msg as Communications.PhoneAppMessage) as Void {
         var data = msg.data;
         if (data instanceof Dictionary && "snap".equals((data as Dictionary)["t"] as Object?)) {
+            Snapshot.syncClock((data as Dictionary)["now"] as Number?);
             Snapshot.save(data as Dictionary);
             WatchUi.requestUpdate();
         }
@@ -64,7 +65,15 @@ module PhoneLink {
             return;
         }
         sending = true;
-        Communications.transmit(queue[0] as Communications.TransmitType, null, new SendListener());
+        // Stamp the send time so the phone can correct any clock difference left.
+        var stored = queue[0] as Dictionary;
+        var event = {} as Dictionary;
+        var keys = stored.keys();
+        for (var i = 0; i < keys.size(); i++) {
+            event[keys[i]] = stored[keys[i]];
+        }
+        event["sent"] = Snapshot.now();
+        Communications.transmit(event as Communications.TransmitType, null, new SendListener());
     }
 
     function onSent() as Void {

@@ -15,8 +15,17 @@ module Snapshot {
         Application.Storage.setValue("snap", snap as Dictionary<Application.Storage.KeyType, Application.Storage.ValueType>);
     }
 
+    // The phone's clock is the reference: remember how far ours is off whenever a snapshot arrives.
+    function syncClock(phoneNow as Number?) as Void {
+        if (phoneNow != null) {
+            Application.Storage.setValue("skew", phoneNow - Time.now().value());
+        }
+    }
+
+    // Now in the phone's clock, so start times agree on both screens.
     function now() as Number {
-        return Time.now().value();
+        var skew = Application.Storage.getValue("skew");
+        return Time.now().value() + (skew == null ? 0 : skew as Number);
     }
 
     // Whole points.
