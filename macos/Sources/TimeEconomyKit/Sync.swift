@@ -125,6 +125,18 @@ public actor SupabaseClient {
         return try await json(req) as? [[String: Any]] ?? []
     }
 
+    /// Inserts rows, leaving any that are already there (same primary key) as they are.
+    public func insertNew(_ table: String, _ rows: [[String: Any]]) async throws {
+        guard !rows.isEmpty else { return }
+        var req = URLRequest(url: config.url.appendingPathComponent("rest/v1/\(table)"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("resolution=ignore-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
+        req.httpBody = try JSONSerialization.data(withJSONObject: rows)
+        try await authorize(&req)
+        _ = try await raw(req)
+    }
+
     public func upsert(_ table: String, _ rows: [[String: Any]]) async throws {
         guard !rows.isEmpty else { return }
         var req = URLRequest(url: config.url.appendingPathComponent("rest/v1/\(table)"))
@@ -193,7 +205,7 @@ public final class SyncEngine: ObservableObject {
         if create { try await client.signUp(email: email, password: password) }
         else { try await client.signIn(email: email, password: password) }
         self.email = client.signedInEmail
-        store.update { $0.cursors = [:] }
+        store.update { Self.forgetPulled(&$0) }
         realtime?.reconnect()
         await syncNow()
     }
@@ -205,7 +217,7 @@ public final class SyncEngine: ObservableObject {
     public func signOut() async {
         await client.signOut()
         email = nil
-        store.update { $0.cursors = [:] }
+        store.update { Self.forgetPulled(&$0) }
     }
 
     public func syncNow() async {
@@ -220,6 +232,7 @@ public final class SyncEngine: ObservableObject {
         do {
             try await push()
             try await pull()
+            await syncSharedHistory()
             store.moveSitesToBrowsing()
             store.update { $0.lastSyncedAt = .now() }
             lastError = nil
@@ -289,6 +302,81 @@ public final class SyncEngine: ObservableObject {
         try await pullTable("rules") { row in self.store.applyRemote(rules: Self.rules(row)) }
         try await pullTable("sessions") { row in Self.session(row).map { self.store.applyRemote(session: $0) } }
         store.commitRemote()
+    }
+
+    /// Pull cursors and the shared settings history, forgotten when the account changes.
+    private static func forgetPulled(_ d: inout StoredData) {
+        d.cursors = [:]
+        d.sharedHistory = nil
+        d.sharedHistoryUploadedFor = nil
+    }
+
+    // ---- shared settings history (supabase config_history) ------------------------------------
+
+    /// Uploads this Mac's own history once, then pulls new rows. Never fails sync: until the table
+    /// exists the Mac keeps using its own history.
+    private func syncSharedHistory() async {
+        do {
+            let userId = try await client.userId()
+            if store.data.sharedHistoryUploadedFor != userId {
+                // The phone made most edits, so it supplies the first version (the past); the Mac
+                // only adds changes it made later. The primary key makes a second upload harmless.
+                let rows = ConfigTimeline.changes(of: store.data.configHistory ?? [], includeFirst: false)
+                    .compactMap { Self.historyRow($0, userId: userId) }
+                for start in stride(from: 0, to: rows.count, by: 500) {
+                    try await client.insertNew("config_history", Array(rows[start..<min(start + 500, rows.count)]))
+                }
+                store.update { $0.sharedHistoryUploadedFor = userId }
+            }
+            // PostgREST returns at most 1000 rows at a time.
+            for _ in 0..<50 {
+                let rows = try await client.changed("config_history", since: store.data.cursors["config_history"])
+                let changes = rows.compactMap(Self.change)
+                let cursor = rows.last?["updated_at"] as? String
+                store.update { d in
+                    var byKey = Dictionary((d.sharedHistory ?? []).map { ($0.key, $0) }, uniquingKeysWith: { $1 })
+                    for c in changes { byKey[c.key] = c }
+                    d.sharedHistory = byKey.values.sorted { ($0.since, $0.key) < ($1.since, $1.key) }
+                    if let cursor { d.cursors["config_history"] = cursor }
+                }
+                if rows.count < 1000 { break }
+            }
+        } catch {
+            NSLog("TimeEconomy: couldn't sync the settings history; using this Mac's own: \(error)")
+        }
+    }
+
+    /// A history row as an item change; nil when it can't be read.
+    static func change(_ row: [String: Any]) -> ItemChange? {
+        guard let kind = row["kind"] as? String, let itemId = row["item_id"] as? String,
+              let since = (row["since_at"] as? String).flatMap(parse), let data = row["data"] as? [String: Any] else { return nil }
+        if data["deleted"] as? Bool == true { return ItemChange(kind: kind, itemId: itemId, since: since, item: nil) }
+        let item: ConfigItem?
+        switch kind {
+        case ConfigTimeline.activities: item = activity(data).map(ConfigItem.activity)
+        case ConfigTimeline.rewards: item = reward(data).map(ConfigItem.reward)
+        case ConfigTimeline.grants: item = grant(data).map(ConfigItem.grant)
+        case ConfigTimeline.windows: item = window(data).map(ConfigItem.window)
+        case ConfigTimeline.rules: item = .rules(rules(data))
+        default: return nil
+        }
+        guard let item else { return nil }
+        return ItemChange(kind: kind, itemId: itemId, since: since, item: item)
+    }
+
+    /// An item change as a history row, its data in the item table's own columns.
+    static func historyRow(_ c: ItemChange, userId: String) -> [String: Any]? {
+        var data: [String: Any]
+        switch c.item {
+        case nil: data = ["id": c.itemId, "deleted": true]
+        case .activity(let a): data = json(a)
+        case .reward(let r): data = json(r)
+        case .grant(let g): data = json(g, deleted: false)
+        case .window(let w): data = json(w, deleted: false)
+        case .rules(let r): data = json(r, userId: userId); data["user_id"] = nil
+        }
+        return ["kind": c.kind, "item_id": c.kind == ConfigTimeline.rules ? userId : c.itemId,
+                "since_at": iso(c.since), "data": data]
     }
 
     private func pullTable(_ table: String, apply: ([String: Any]) -> Void) async throws {

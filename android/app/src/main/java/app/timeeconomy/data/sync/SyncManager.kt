@@ -60,6 +60,7 @@ class SyncManager @Inject constructor(
     private val configRepository: ConfigRepository,
     private val appScope: CoroutineScope,
     private val realtime: Realtime,
+    private val sharedHistory: SharedHistory,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -97,7 +98,10 @@ class SyncManager @Inject constructor(
     }
 
     /** Forget pull cursors, e.g. after signing in to a different account. */
-    fun resetCursors() = prefs.edit { clear() }
+    fun resetCursors() {
+        prefs.edit { clear() }
+        sharedHistory.reset()
+    }
 
     suspend fun syncNow(): Boolean = mutex.withLock {
         if (api.account.value == null) return false
@@ -105,6 +109,7 @@ class SyncManager @Inject constructor(
         return try {
             push()
             pull()
+            sharedHistory.sync()
             configRepository.moveSitesToBrowsing()
             val now = Instant.now()
             prefs.edit { putLong("last", now.toEpochMilli()) }
@@ -202,29 +207,29 @@ private fun parseMillis(value: String) = OffsetDateTime.parse(value).toInstant()
 
 private fun JSONArray.strings(): Set<String> = (0 until length()).map { get(it).toString() }.toSet()
 
-private fun ActivityEntity.toJson() = JSONObject()
+internal fun ActivityEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
     .put("earn_milli", earnMilli).put("work", work)
     .put("archived", archived).put("counts_productive", countsProductive)
     .put("position", position).put("icon", icon ?: JSONObject.NULL).put("color", color ?: JSONObject.NULL)
 
-private fun RewardEntity.toJson() = JSONObject()
+internal fun RewardEntity.toJson() = JSONObject()
     .put("id", id).put("name", name)
     .put("packages", JSONArray(packages.toList())).put("domains", JSONArray(domains.toList()))
     .put("hard_block", hardBlock).put("archived", archived).put("cost_milli", costMilli)
     .put("position", position).put("icon", icon ?: JSONObject.NULL).put("color", color ?: JSONObject.NULL)
 
-private fun GrantEntity.toJson() = JSONObject()
+internal fun GrantEntity.toJson() = JSONObject()
     .put("id", id).put("name", name).put("minutes_per_day", minutesPerDay)
     .put("reward_ids", JSONArray(rewardIds.toList())).put("deleted", deleted)
 
-private fun WindowEntity.toJson() = JSONObject()
+internal fun WindowEntity.toJson() = JSONObject()
     .put("id", id).put("type", type.name)
     .put("start_minute", startMinute).put("end_minute", endMinute)
     .put("days", JSONArray(days.mapNotNull { it.toIntOrNull() })).put("cap_minutes", capMinutes)
     .put("deleted", deleted)
 
-private fun RulesEntity.toJson(userId: String) = JSONObject()
+internal fun RulesEntity.toJson(userId: String) = JSONObject()
     .put("user_id", userId)
     .put("work_minutes", JSONArray((parseWeek(workMinutes) ?: emptyMap()).let { m -> DayOfWeek.entries.map { m[it] ?: 0 } }))
     .put("work_minutes_b", JSONArray((parseWeek(workMinutesB) ?: emptyMap()).let { m -> DayOfWeek.entries.map { m[it] ?: 0 } }))
@@ -237,7 +242,7 @@ private fun JSONObject.weekText(key: String): String {
     return if (a.length() == 7) (0 until 7).joinToString(",") { a.optInt(it).toString() } else ""
 }
 
-private fun rulesFrom(o: JSONObject) = RulesEntity(
+internal fun rulesFrom(o: JSONObject) = RulesEntity(
     workMinutesPerDay = o.optInt("work_minutes_per_day"), workMinutesPerWeek = o.optInt("work_minutes_per_week"),
     workDays = o.optJSONArray("work_days")?.strings() ?: emptySet(),
     workMinutes = o.weekText("work_minutes"), workMinutesB = o.weekText("work_minutes_b"),
@@ -253,7 +258,7 @@ private fun SessionEntity.toJson() = JSONObject()
     .put("paused_ms", pausedMillis).put("paused_at", pausedAt?.let(::iso) ?: JSONObject.NULL)
     .put("device", android.os.Build.MODEL)
 
-private fun activityFrom(o: JSONObject) = ActivityEntity(
+internal fun activityFrom(o: JSONObject) = ActivityEntity(
     id = o.getString("id"), name = o.getString("name"),
     earnMilli = o.optInt("earn_milli", 1000), work = o.optBoolean("work"),
     archived = o.optBoolean("archived"), countsProductive = o.optBoolean("counts_productive", true),
@@ -264,7 +269,7 @@ private fun activityFrom(o: JSONObject) = ActivityEntity(
 private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).ifBlank { null }
 private fun JSONObject.optLongOrNull(key: String): Long? = if (isNull(key)) null else optLong(key)
 
-private fun rewardFrom(o: JSONObject) = RewardEntity(
+internal fun rewardFrom(o: JSONObject) = RewardEntity(
     id = o.getString("id"), name = o.getString("name"),
     packages = o.getJSONArray("packages").strings(), domains = o.getJSONArray("domains").strings(),
     hardBlock = o.optBoolean("hard_block", true), archived = o.optBoolean("archived"),
@@ -273,12 +278,12 @@ private fun rewardFrom(o: JSONObject) = RewardEntity(
     dirty = false, updatedAt = 0,
 )
 
-private fun grantFrom(o: JSONObject) = GrantEntity(
+internal fun grantFrom(o: JSONObject) = GrantEntity(
     id = o.getString("id"), name = o.getString("name"), minutesPerDay = o.getInt("minutes_per_day"),
     rewardIds = o.getJSONArray("reward_ids").strings(), deleted = o.optBoolean("deleted"), dirty = false, updatedAt = 0,
 )
 
-private fun windowFrom(o: JSONObject) = WindowEntity(
+internal fun windowFrom(o: JSONObject) = WindowEntity(
     id = o.getString("id"), type = WindowType.valueOf(o.getString("type")),
     startMinute = o.getInt("start_minute"), endMinute = o.getInt("end_minute"),
     days = o.getJSONArray("days").strings(), capMinutes = o.optInt("cap_minutes"),

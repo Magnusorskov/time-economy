@@ -21,6 +21,10 @@ public struct StoredData: Codable, Sendable {
     public var pendingEvents: [AppEvent]?
     /// Each version of the settings, kept on this device only (rule 16: edits never rewrite the past).
     public var configHistory: [ConfigVersion]?
+    /// The settings history all devices share (supabase config_history), once pulled.
+    public var sharedHistory: [ItemChange]?
+    /// The account this Mac's own history was uploaded to the shared history for.
+    public var sharedHistoryUploadedFor: String?
 
     public init() {}
 }
@@ -51,7 +55,7 @@ public struct AppEvent: Codable, Hashable, Sendable {
 /// Local state for the Mac app: config, sessions and the sync outbox, persisted to disk.
 @MainActor
 public final class Store: ObservableObject {
-    @Published public private(set) var data: StoredData
+    @Published public private(set) var data: StoredData { didSet { sharedVersions = nil } }
     private let url: URL
 
     public init(url: URL = Store.defaultURL) {
@@ -74,7 +78,11 @@ public final class Store: ObservableObject {
     public var economy: Economy {
         var config = data.config
         config.rules.prepaid = true
-        let history = (data.configHistory ?? []).map { v -> ConfigVersion in
+        // The history all devices share once it has been pulled (so every device shows the same
+        // balance), else this Mac's own.
+        if sharedVersions == nil { sharedVersions = ConfigTimeline.versions(data.sharedHistory ?? [], current: data.config) }
+        let shared = sharedVersions ?? []
+        let history = (shared.isEmpty ? data.configHistory ?? [] : shared).map { v -> ConfigVersion in
             var v = v
             v.config.rules.prepaid = true
             return v
@@ -83,6 +91,9 @@ public final class Store: ObservableObject {
     }
 
     public func snapshot(now: Millis = .now()) -> Snapshot { economy.snapshot(data.sessions, now: now) }
+
+    /// The shared history as config versions, worked out again after each change.
+    private var sharedVersions: [ConfigVersion]?
 
     /// Mutate and persist.
     public func update(_ change: (inout StoredData) -> Void) {

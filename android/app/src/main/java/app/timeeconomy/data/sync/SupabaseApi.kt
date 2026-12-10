@@ -140,6 +140,17 @@ class SupabaseApi @Inject constructor(@ApplicationContext context: Context) {
         )
     }
 
+    /** Insert rows, leaving any that are already there (same primary key) as they are. */
+    suspend fun insertNew(table: String, rows: JSONArray) {
+        if (rows.length() == 0) return
+        execute(
+            authorized(Request.Builder().url("$baseUrl/rest/v1/$table"))
+                .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                .post(rows.toString().toRequestBody(json))
+                .build(),
+        )
+    }
+
     private suspend fun authorized(builder: Request.Builder): Request.Builder =
         builder.header("apikey", apiKey).header("Authorization", "Bearer ${accessToken()}")
 

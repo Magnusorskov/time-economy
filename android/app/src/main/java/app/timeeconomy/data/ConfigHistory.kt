@@ -39,6 +39,9 @@ interface ConfigVersionDao {
     @Query("SELECT * FROM config_versions ORDER BY sinceMillis")
     fun all(): Flow<List<ConfigVersionEntity>>
 
+    @Query("SELECT * FROM config_versions ORDER BY sinceMillis")
+    suspend fun allOnce(): List<ConfigVersionEntity>
+
     @Query("SELECT * FROM config_versions ORDER BY sinceMillis DESC LIMIT 1")
     suspend fun latest(): ConfigVersionEntity?
 
@@ -56,6 +59,10 @@ class ConfigHistory @Inject constructor(private val dao: ConfigVersionDao, priva
     val versions: Flow<List<ConfigVersion>> = dao.all().map { list ->
         list.mapNotNull { v -> runCatching { ConfigVersion(Instant.ofEpochMilli(v.sinceMillis), ConfigCodec.decode(v.json)) }.getOrNull() }
     }
+
+    /** This device's own history, read once. */
+    suspend fun current(): List<ConfigVersion> =
+        dao.allOnce().mapNotNull { v -> runCatching { ConfigVersion(Instant.ofEpochMilli(v.sinceMillis), ConfigCodec.decode(v.json)) }.getOrNull() }
 
     /** Records [config] if it differs from the last version. The first version covers all of the past. */
     suspend fun record(config: Config) {
