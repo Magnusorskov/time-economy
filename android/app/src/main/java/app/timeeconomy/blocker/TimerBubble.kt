@@ -41,12 +41,12 @@ class TimerBubble(private val service: AccessibilityService) {
     private var view: ComposeView? = null
     private var owner: Owner? = null
     private val text = mutableStateOf("")
-    /** True in the last minute, to turn the dot red. */
+    /** True with 5 minutes or less left: the pill turns red. */
     private val urgent = mutableStateOf(false)
 
-    fun show(label: String, lastMinute: Boolean) {
+    fun show(label: String, red: Boolean) {
         text.value = label
-        urgent.value = lastMinute
+        urgent.value = red
         if (view != null) return
         val owner = Owner().also { it.start() }
         val composeView = ComposeView(service).apply {
@@ -100,12 +100,12 @@ private fun Pill(text: String, urgent: Boolean) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0xE61C1F1D))
+            .background(if (urgent) Color(0xF2C62828) else Color(0xE61C1F1D))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (urgent) Color(0xFFE5534B) else Color(0xFF5CC48A)))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (urgent) Color.White else Color(0xFF5CC48A)))
         Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }

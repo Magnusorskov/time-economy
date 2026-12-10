@@ -102,6 +102,7 @@ private object Routes {
     const val PROTECTION = "manage/protection"
     const val ACCOUNT = "manage/account"
     const val APPEARANCE = "manage/appearance"
+    const val PILL = "manage/pill"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -188,6 +189,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Protection -> Routes.PROTECTION
                             ManageNavIntent.Account -> Routes.ACCOUNT
                             ManageNavIntent.Appearance -> Routes.APPEARANCE
+                            ManageNavIntent.Pill -> Routes.PILL
                         },
                     )
                 })
@@ -215,6 +217,7 @@ private fun AppNavigation() {
             composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { nav.popBackStack() }) }
             composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { nav.popBackStack() }) }
+            composable(Routes.PILL) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { nav.popBackStack() }) }
         }
     }
 }
