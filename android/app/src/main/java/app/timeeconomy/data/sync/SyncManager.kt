@@ -143,11 +143,12 @@ class SyncManager @Inject constructor(
             rules.forEach { configDao.markRulesClean(it.id, it.updatedAt) }
         }
 
-        // Test points from the developer tool never leave the device.
-        val sessions = sessionDao.unsynced().filter { it.kind != SessionKind.BONUS.name }
+        // Test points from the developer tool never leave the device. Mark them done anyway (e.g.
+        // after one is deleted), so they don't sit in the outbox forever.
+        val (bonus, sessions) = sessionDao.unsynced().partition { it.kind == SessionKind.BONUS.name }
         api.upsert("sessions", JSONArray(sessions.map { it.toJson() }))
         val now = System.currentTimeMillis()
-        sessions.forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
+        (sessions + bonus).forEach { sessionDao.markSynced(it.id, it.endMillis, now) }
 
         // Events only go up; ids make a retried batch harmless. A failure here (e.g. the events
         // table isn't there yet) must not stop the rest of sync, so it's retried next time.
