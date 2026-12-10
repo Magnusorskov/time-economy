@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
 private object Routes {
     const val DASHBOARD = "dashboard"
     const val HISTORY = "history"
+    const val STATS = "stats"
     const val MANAGE = "manage"
     const val ACTIVITIES = "manage/activities"
     const val REWARDS = "manage/rewards"
@@ -107,6 +109,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.DASHBOARD, "Today", Icons.Default.Home),
     Tab(Routes.HISTORY, "History", Icons.Default.History),
+    Tab(Routes.STATS, "Stats", Icons.Default.BarChart),
     Tab(Routes.MANAGE, "Settings", Icons.Default.Tune),
 )
 
@@ -171,6 +174,7 @@ private fun AppNavigation() {
                 })
             }
             composable(Routes.HISTORY) { HistoryScreen() }
+            composable(Routes.STATS) { app.timeeconomy.ui.stats.StatsScreen() }
             composable(Routes.MANAGE) {
                 ManageScreen(onNavigate = { intent ->
                     nav.navigate(

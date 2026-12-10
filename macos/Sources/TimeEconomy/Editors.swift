@@ -286,6 +286,10 @@ struct RewardEditor: View {
                             .onSubmit(addSite)
                         Button("Add", action: addSite).disabled(newHost == nil)
                     }
+                    if let whole = newHost.flatMap(parentSite), !sites.contains(whole) {
+                        // old.reddit.com typed: reddit.com covers it and every other subdomain.
+                        Button("Block all of \(whole)") { sites.append(whole); sites.sort(); newSite = "" }
+                    }
                 } header: {
                     Text("Blocked websites")
                 }
@@ -551,6 +555,15 @@ private let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 func parseHours(_ text: String) -> Int? { Hours.parse(text) }
 
 func formatHours(_ minutes: Int) -> String { Hours.format(minutes) }
+
+/// For a subdomain like old.reddit.com, the whole site (reddit.com), which blocks every subdomain.
+/// Two-part endings such as co.uk keep three labels. Nil when it's already the whole site.
+func parentSite(_ host: String) -> String? {
+    let labels = host.split(separator: ".").map(String.init)
+    let twoPart = labels.count >= 3 && ["co", "com", "org", "net", "ac", "gov"].contains(labels[labels.count - 2]) && labels.last!.count == 2
+    let keep = twoPart ? 3 : 2
+    return labels.count > keep ? labels.suffix(keep).joined(separator: ".") : nil
+}
 
 /// An "HH:MM" text as a Date today, for DatePicker; picking writes "HH:MM" back.
 func timeBinding(_ text: Binding<String>) -> Binding<Date> {

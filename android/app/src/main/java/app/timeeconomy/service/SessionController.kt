@@ -24,6 +24,8 @@ class SessionController @Inject constructor(
             .filter { it.session.kind == SessionKind.ACTIVITY }
             .mapNotNull { config.activity(it.session.targetId) }
             .firstOrNull { !it.archived }
+            // Nothing used yet: the first activity in the list that isn't Work.
+            ?: config.activities.firstOrNull { !it.archived && !it.work }
     }
 
     suspend fun startActivity(activityId: String) {
