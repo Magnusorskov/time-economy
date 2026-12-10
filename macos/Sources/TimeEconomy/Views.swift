@@ -20,7 +20,8 @@ struct MenuContent: View {
                     Spacer()
                     if sync.running { ProgressView().controlSize(.mini) }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // Centred, not on the baseline: the coin sat low next to the big digits.
+                HStack(alignment: .center, spacing: 6) {
                     Text(formatPoints(snap.points).replacingOccurrences(of: " pts", with: ""))
                         .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(theme.earn)
                     Image(systemName: coinSymbol).font(.system(size: 22)).foregroundStyle(theme.earn)
