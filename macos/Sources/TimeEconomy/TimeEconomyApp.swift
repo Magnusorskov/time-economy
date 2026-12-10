@@ -39,9 +39,10 @@ struct TimeEconomyApp: App {
 struct MenuBarLabel: View {
     let snapshot: Snapshot
 
-    /// Menu bar labels show a single Text best, so the symbol is interpolated into it.
-    private func item(_ symbol: String, _ text: String) -> Text {
-        Text("\(Image(systemName: symbol)) \(text)")
+    /// A Label with title and icon: a symbol interpolated into one Text was dropped by the menu bar,
+    /// leaving only the number.
+    private func item(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol).labelStyle(.titleAndIcon)
     }
 
     var body: some View {
