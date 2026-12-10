@@ -7,10 +7,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideOutHorizontally
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
@@ -33,14 +29,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.timeeconomy.ui.account.AccountScreen
+import app.timeeconomy.ui.common.Motion
 import app.timeeconomy.ui.common.TimeEconomyTheme
+import app.timeeconomy.ui.common.page
 import app.timeeconomy.ui.common.isDark
 import app.timeeconomy.ui.dashboard.DashboardNavIntent
 import app.timeeconomy.ui.dashboard.DashboardScreen
@@ -123,18 +121,24 @@ private fun AppNavigation() {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
 
-    // Back by a tap (a Back arrow, the Today tab) is instant, like all other navigation. Only the
-    // back gesture shows a peek, which follows the finger and snaps back if let go early.
-    val instantBack = remember { object { var on = false } }
+    // Back by a tap (a Back arrow, the Today tab) plays shared axis backwards; only the back
+    // gesture plays predictive back. Both pop the same way, so taps mark theirs.
+    val tapBack = remember { object { var on = false } }
     fun popNow(pop: () -> Unit) {
-        instantBack.on = true
+        tapBack.on = true
         pop()
     }
     // Reset once the pop is done: the page change is worked out after this effect runs.
     LaunchedEffect(backStack) {
         kotlinx.coroutines.delay(500)
-        instantBack.on = false
+        tapBack.on = false
     }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val axisPx = with(density) { 30.dp.roundToPx() }
+    val peekPx = with(density) { 24.dp.roundToPx() }
+    // The tab a page belongs to: Settings' pages (manage/...) belong to Settings.
+    fun tabOf(entry: androidx.navigation.NavBackStackEntry): String? =
+        entry.destination.route?.let { r -> if (r.startsWith("manage/")) Routes.MANAGE else r }
 
     // Tabs always open on their front page: a sub-screen left behind (e.g. in Settings) isn't kept.
     fun selectTab(route: String) {
@@ -173,17 +177,30 @@ private fun AppNavigation() {
         NavHost(nav, startDestination = Routes.DASHBOARD, modifier = Modifier
                 .padding(bottom = padding.calculateBottomPadding())
                 .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
-            // No animations between pages. The back gesture (predictive back) slides the page
-            // away under the finger, showing the one behind it.
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
+            // Material 3 motion (see Motion): fade through between tabs, shared axis within a tab,
+            // predictive back for the back gesture.
+            enterTransition = {
+                if (tabOf(initialState) != tabOf(targetState)) Motion.fadeThroughIn else Motion.axisIn(axisPx, forward = true)
+            },
+            exitTransition = {
+                if (tabOf(initialState) != tabOf(targetState)) Motion.fadeThroughOut else Motion.axisOut(axisPx, forward = true)
+            },
+            popEnterTransition = {
+                when {
+                    !tapBack.on -> Motion.predictiveIn
+                    tabOf(initialState) != tabOf(targetState) -> Motion.fadeThroughIn
+                    else -> Motion.axisIn(axisPx, forward = false)
+                }
+            },
             popExitTransition = {
-                if (instantBack.on) ExitTransition.None
-                else slideOutHorizontally { it } + scaleOut(targetScale = 0.9f)
+                when {
+                    !tapBack.on -> Motion.predictiveOut(peekPx)
+                    tabOf(initialState) != tabOf(targetState) -> Motion.fadeThroughOut
+                    else -> Motion.axisOut(axisPx, forward = false)
+                }
             },
         ) {
-            composable(Routes.DASHBOARD) {
+            page(Routes.DASHBOARD, rounded = { !tapBack.on }) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 DashboardScreen(onNavigate = { intent ->
                     when (intent) {
@@ -194,9 +211,9 @@ private fun AppNavigation() {
                     }
                 })
             }
-            composable(Routes.HISTORY) { HistoryScreen() }
-            composable(Routes.STATS) { app.timeeconomy.ui.stats.StatsScreen() }
-            composable(Routes.MANAGE) {
+            page(Routes.HISTORY, rounded = { !tapBack.on }) { HistoryScreen() }
+            page(Routes.STATS, rounded = { !tapBack.on }) { app.timeeconomy.ui.stats.StatsScreen() }
+            page(Routes.MANAGE, rounded = { !tapBack.on }) {
                 ManageScreen(onNavigate = { intent ->
                     nav.navigate(
                         when (intent) {
@@ -214,11 +231,11 @@ private fun AppNavigation() {
                     )
                 })
             }
-            composable(Routes.ACTIVITIES) { ActivitiesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.REWARDS) { RewardsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.GRANTS) { GrantsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.UNLOCK_RULES) { UnlockRulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.SUGGESTIONS) {
+            page(Routes.ACTIVITIES, rounded = { !tapBack.on }) { ActivitiesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.REWARDS, rounded = { !tapBack.on }) { RewardsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.GRANTS, rounded = { !tapBack.on }) { GrantsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.UNLOCK_RULES, rounded = { !tapBack.on }) { UnlockRulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.SUGGESTIONS, rounded = { !tapBack.on }) {
                 val context = LocalContext.current
                 SuggestionsScreen(onNavigate = { intent ->
                     when (intent) {
@@ -233,11 +250,11 @@ private fun AppNavigation() {
                     }
                 })
             }
-            composable(Routes.SCHEDULES) { SchedulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.PROTECTION) { ProtectionScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.ACCOUNT) { AccountScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.APPEARANCE) { AppearanceScreen(onNavigate = { popNow { nav.popBackStack() } }) }
-            composable(Routes.PILL) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.SCHEDULES, rounded = { !tapBack.on }) { SchedulesScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.PROTECTION, rounded = { !tapBack.on }) { ProtectionScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.ACCOUNT, rounded = { !tapBack.on }) { AccountScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.APPEARANCE, rounded = { !tapBack.on }) { AppearanceScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.PILL, rounded = { !tapBack.on }) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
         }
     }
 }
