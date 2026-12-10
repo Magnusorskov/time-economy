@@ -30,6 +30,7 @@
         android:icon="@drawable/ic_timer"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.TimeEconomy">
 
         <activity
