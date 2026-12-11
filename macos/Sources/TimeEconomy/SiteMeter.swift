@@ -48,15 +48,46 @@ enum SiteMeter {
         }
     }
 
-    /// Sends the active tab of the frontmost browser to a neutral page.
-    static func leaveFrontTab() {
+    /// Sends the active tab of the frontmost browser to [page] (a neutral one by default).
+    static func leaveFrontTab(to page: String = "https://www.google.com/") {
         guard let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return }
-        let page = "https://www.google.com/"
+        let page = page.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         if let name = chromeFamily[id] {
             _ = run("tell application \"\(name)\" to set URL of active tab of front window to \"\(page)\"")
         } else if let name = safari[id] {
             _ = run("tell application \"\(name)\" to set URL of front document to \"\(page)\"")
         }
+    }
+
+    /// Sends every tab of every running Chrome-family browser or Safari that is on a blocked site
+    /// to a blank page, so a video in a background tab or window doesn't keep playing.
+    /// Returns how many tabs were left.
+    @discardableResult
+    static func leaveBlockedTabs(_ domains: Set<String>) -> Int {
+        var left = 0
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        for (id, name) in chromeFamily.merging(safari, uniquingKeysWith: { a, _ in a }) where running.contains(id) {
+            // One line per tab: "<window>\t<tab>\t<url>".
+            let list = """
+            tell application "\(name)"
+              set out to ""
+              repeat with w from 1 to count of windows
+                repeat with t from 1 to count of tabs of window w
+                  set out to out & w & tab & t & tab & (URL of tab t of window w) & linefeed
+                end repeat
+              end repeat
+              return out
+            end tell
+            """
+            guard let text = run(list) else { continue }
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 2).map(String.init)
+                guard parts.count == 3, isBlocked(parts[2], domains) else { continue }
+                _ = run("tell application \"\(name)\" to set URL of tab \(parts[1]) of window \(parts[0]) to \"about:blank\"")
+                left += 1
+            }
+        }
+        return left
     }
 
     private static func run(_ source: String) -> String? {
