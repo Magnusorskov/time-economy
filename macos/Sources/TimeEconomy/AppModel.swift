@@ -176,15 +176,26 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "meteredSessionId") }
     }
 
-    /// Every 2 seconds: what's in front, for usage stats, block stats and metering.
+    /// Every second: what's in front, for usage stats, block stats and metering.
     private func watchFront(_ now: Millis) {
-        guard now - lastMeterAt >= 2_000 else { return }
+        guard now - lastMeterAt >= 1_000 else { return }
         lastMeterAt = now
         let front = SiteMeter.current()
         trackUsage(front, now)
         logBlocked(front)
         meter(front, now)
         updateBlockedPanel(front)
+        leaveBackgroundTabs()
+    }
+
+    /// Without Browsing time, blocked sites in other tabs and windows are left too (a video there
+    /// would otherwise keep playing, as the hosts file only stops new lookups).
+    private func leaveBackgroundTabs() {
+        guard config.reward(browsingRewardId).map({ !$0.archived }) == true else { return }
+        switch economy.gate(browsingRewardId, snapshot) {
+        case .open, .noSession: return
+        default: SiteMeter.leaveBlockedTabs(blockedDomains)
+        }
     }
 
     /// App (and website) in front since when, for APP_USAGE events.
@@ -230,12 +241,15 @@ final class AppModel: ObservableObject {
     }
 
     private let blockedPanel = BlockedPanel()
+    private var leaveTab = LeaveTab()
 
     /// While a blocked site is in front and can't open now, say so (instead of "no internet").
     private func updateBlockedPanel(_ front: SiteMeter.Front) {
+        let now = Millis.now()
         guard case .browser(_, let url?) = front, let host = DomainMatcher.host(of: url),
               blockedDomains.contains(where: { DomainMatcher.matches(host: host, domain: $0) }) else {
-            blockedPanel.hide()
+            // Just left a blocked page: keep the card up a moment to say why.
+            if !leaveTab.holdsCard(now: now) { blockedPanel.hide() }
             return
         }
         let cost = config.reward(browsingRewardId)?.cost ?? .one
@@ -256,13 +270,20 @@ final class AppModel: ObservableObject {
         case .needsPurchase:
             info = BlockedInfo(host: host, title: "Buy Browsing time", message: "You have \(formatPoints(snapshot.points)).", buyOptions: buyOptions(browsingRewardId), cost: cost)
         }
+        // The hosts file only stops new lookups: a page (or video) already loaded keeps going behind
+        // the card, so leave it.
+        if leaveTab.leave(url, now: now) { SiteMeter.leaveFrontTab(to: "about:blank") }
         blockedPanel.show(info, onBuy: { [weak self] minutes in
-            self?.buy(browsingRewardId, minutes: minutes)
-            self?.blockedPanel.hide()
+            guard let self else { return }
+            self.buy(browsingRewardId, minutes: minutes)
+            self.blockedPanel.hide()
+            let back = self.leaveTab.takeBack(now: Millis.now())
             // Give the helper a moment to unblock, then load the page again.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { SiteMeter.reloadFrontTab() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if let back { SiteMeter.leaveFrontTab(to: back) } else { SiteMeter.reloadFrontTab() }
+            }
         }, onClose: { [weak self] in
-            SiteMeter.leaveFrontTab()
+            self?.leaveTab.reset()
             self?.blockedPanel.hide()
         })
     }
