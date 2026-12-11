@@ -243,6 +243,41 @@ extension EconomyTests {
         XCTAssertFalse(e.snapshot([], now: at("2026-12-09T09:00")).unlock.workDay)
     }
 
+    private func off(_ id: String, _ from: String, _ afterLast: String, _ why: String = DayOff.sick) -> Session {
+        Session(id: id, kind: .DAY_OFF, targetId: why, start: at(from + "T00:00"), end: at(afterLast + "T00:00"))
+    }
+
+    func testADayOffNeedsNoWork() {
+        let e = Economy(config: gated, timeZone: cph)
+        let sick = [off("off", "2026-12-10", "2026-12-12")]
+        let thu = e.snapshot(sick + [act("c", coding, "2026-12-10T09:00", "2026-12-10T09:30")], now: at("2026-12-10T10:00"))
+        XCTAssertEqual(thu.unlock.dayOff, DayOff.sick)
+        XCTAssertEqual(thu.unlock.workNeededMillis, 0)
+        XCTAssertTrue(thu.unlock.unlocked)
+        XCTAssertFalse(e.snapshot(sick, now: at("2026-12-11T10:00")).unlock.productiveMet)
+        XCTAssertEqual(e.snapshot(sick, now: at("2026-12-11T10:00")).unlock.workNeededMillis, 0)
+        XCTAssertEqual(e.snapshot(sick, now: at("2026-12-09T10:00")).unlock.workNeededMillis, 450 * MIN)
+        XCTAssertEqual(e.snapshot(sick, now: at("2026-12-14T10:00")).unlock.workNeededMillis, 450 * MIN)
+    }
+
+    func testAMissedDayOffKeepsEarlierExtraWork() {
+        let e = Economy(config: gated, timeZone: cph)
+        let s = [act("w", work, "2026-12-07T07:00", "2026-12-07T16:30"), off("off", "2026-12-08", "2026-12-09", DayOff.holiday)]
+        XCTAssertEqual(e.snapshot(s, now: at("2026-12-09T08:00")).unlock.workNeededMillis, 330 * MIN)
+        let planned = e.snapshot(s, now: at("2026-12-07T06:00"))
+        XCTAssertEqual(planned.daysOff[Day(year: 2026, month: 12, day: 8)], DayOff.holiday)
+        XCTAssertEqual(planned.unlock.workNeededMillis, 450 * MIN)
+    }
+
+    func testADeletedDayOffIsANormalDay() {
+        let e = Economy(config: gated, timeZone: cph)
+        var deleted = off("off", "2026-12-10", "2026-12-11")
+        deleted.deleted = true
+        let snap = e.snapshot([off("off", "2026-12-10", "2026-12-11"), deleted], now: at("2026-12-10T10:00"))
+        XCTAssertNil(snap.unlock.dayOff)
+        XCTAssertEqual(snap.unlock.workNeededMillis, 450 * MIN)
+    }
+
     func testAlternatingWeeks() {
         var c = gated
         c.rules = Rules(workMinutes: [2: 468], weekAMonday: Day(year: 2026, month: 12, day: 14), workMinutesB: [2: 505], productiveMinutesPerDay: 30)

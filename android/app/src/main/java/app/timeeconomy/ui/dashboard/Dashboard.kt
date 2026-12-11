@@ -142,7 +142,11 @@ data class DashboardScreenState(
     val confirmStart: String? = null,
     /** A short note shown at the bottom once, e.g. "Coding stopped · +12 pts". */
     val snackbar: String? = null,
+    /** The day-off dialog (rule 22): null when closed. */
+    val dayOff: DayOffUi? = null,
 ) {
+    data class DayOffUi(val wrongPassword: Boolean = false)
+
     data class Data(
         /** Balance in milli-points. */
         val points: Long,
@@ -165,6 +169,13 @@ data class DashboardScreenState(
         val blockerStuck: Boolean = false,
         /** The blocker is switched off in Android's accessibility settings. */
         val blockerOff: Boolean = false,
+        val today: LocalDate = LocalDate.now(),
+        /** Work hours are set, so days off can be taken. */
+        val workRule: Boolean = false,
+        /** Today's and planned days off (rule 22). */
+        val daysOff: List<DayOffRange> = emptyList(),
+        /** Days off need the emergency password. */
+        val dayOffNeedsPassword: Boolean = false,
     )
 
     data class ActiveSession(
@@ -212,6 +223,10 @@ sealed class DashboardEvent {
     data object DismissBuy : DashboardEvent()
     data object StartBreak : DashboardEvent()
     data object EndBreak : DashboardEvent()
+    data object OpenDayOff : DashboardEvent()
+    data object DismissDayOff : DashboardEvent()
+    data class TakeDayOff(val from: LocalDate, val through: LocalDate, val why: String, val password: String) : DashboardEvent()
+    data class CancelDayOff(val day: LocalDate) : DashboardEvent()
     /** New order after a long-press drag on the Today page (same order as in Settings). */
     data class ReorderActivities(val ids: List<String>) : DashboardEvent()
     data class ReorderRewards(val ids: List<String>) : DashboardEvent()
@@ -231,6 +246,8 @@ class DashboardViewModel @Inject constructor(
     private val controller: SessionController,
     private val configRepository: ConfigRepository,
     private val deviceStatus: DeviceStatus,
+    private val protection: app.timeeconomy.data.ProtectionRepository,
+    private val sessionRepository: app.timeeconomy.data.SessionRepository,
     installedApps: app.timeeconomy.data.InstalledApps,
 ) : ViewModel() {
 
@@ -245,14 +262,15 @@ class DashboardViewModel @Inject constructor(
     private val buying = MutableStateFlow<String?>(null)
     private val confirmStart = MutableStateFlow<String?>(null)
     private val snackbar = MutableStateFlow<String?>(null)
+    private val dayOff = MutableStateFlow<DashboardScreenState.DayOffUi?>(null)
 
     val state: StateFlow<DashboardScreenState> = combine(
         economyRepository.live.filterNotNull(),
         message,
-        buying,
+        combine(buying, dayOff) { b, d -> b to d },
         confirmStart,
         snackbar,
-    ) { live, msg, buyingId, startId, note ->
+    ) { live, msg, (buyingId, dayOffUi), startId, note ->
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
@@ -312,12 +330,17 @@ class DashboardViewModel @Inject constructor(
                     },
                     blockerStuck = blockerOn && !blockerRunning,
                     blockerOff = !blockerOn,
+                    today = snap.today,
+                    workRule = e.config.rules.workMinutesInWeek(false) + e.config.rules.workMinutesInWeek(true) > 0,
+                    daysOff = rangesOf(snap.daysOff.filterKeys { !it.isBefore(snap.today) }),
+                    dayOffNeedsPassword = protection.hasPassword,
                 ),
             ),
             message = msg,
             buying = buyingId,
             confirmStart = startId,
             snackbar = note,
+            dayOff = dayOffUi,
         )
     }
         // The per-reward maths runs every second; keep it off the main thread.
@@ -355,6 +378,18 @@ class DashboardViewModel @Inject constructor(
             }
             DashboardEvent.SnackbarShown -> snackbar.value = null
             DashboardEvent.EndBreak -> viewModelScope.launch { controller.endBreak() }
+            DashboardEvent.OpenDayOff -> dayOff.value = DashboardScreenState.DayOffUi()
+            DashboardEvent.DismissDayOff -> dayOff.value = null
+            is DashboardEvent.TakeDayOff -> viewModelScope.launch {
+                if (!protection.checkPassword(event.password, "DAY_OFF")) {
+                    dayOff.value = DashboardScreenState.DayOffUi(wrongPassword = true)
+                    return@launch
+                }
+                sessionRepository.takeDaysOff(event.from, event.through, event.why)
+                dayOff.value = null
+                snackbar.value = dayOffTitle(event.why) + if (event.from == event.through) "" else " · ${formatRange(event.from, event.through)}"
+            }
+            is DashboardEvent.CancelDayOff -> viewModelScope.launch { sessionRepository.cancelDayOff(event.day) }
             is DashboardEvent.ReorderActivities -> viewModelScope.launch { configRepository.reorderActivityIds(event.ids) }
             is DashboardEvent.ReorderRewards -> viewModelScope.launch { configRepository.reorderRewardIds(event.ids) }
         }
@@ -437,7 +472,27 @@ fun DashboardScreenContent(
                     )
                 }
             }
-            full { UnlockCard(data.unlock, inFocus = data.focus.isNotEmpty()) }
+            full {
+                UnlockCard(
+                    data.unlock,
+                    inFocus = data.focus.isNotEmpty(),
+                    onDayOff = if (data.workRule && data.unlock.dayOff == null) ({ onEvent(DashboardEvent.OpenDayOff) }) else null,
+                )
+            }
+            data.unlock.dayOff?.let { why ->
+                full {
+                    AppCard(ScreenPadding, color = colors.earn.copy(alpha = 0.12f)) {
+                        CardRow(
+                            title = dayOffTitle(why),
+                            subtitle = data.daysOff.firstOrNull { it.from <= data.today }?.takeIf { it.through > it.from }
+                                ?.let { formatRange(it.from, it.through) },
+                            icon = dayOffIcon(why),
+                            tint = colors.earn,
+                            onClick = { onEvent(DashboardEvent.OpenDayOff) },
+                        ) { TextButton(onClick = { onEvent(DashboardEvent.CancelDayOff(data.today)) }) { Text("Undo") } }
+                    }
+                }
+            }
             data.blackoutEndsAt?.let { end ->
                 full { Notice(Icons.Default.Bedtime, "Sleep until ${end.format(TIME)}", colors.night, ScreenPadding) }
             }
@@ -492,6 +547,7 @@ fun DashboardScreenContent(
                             running -> "Running"
                             // The name already says Work: show what's left of today's hours instead.
                             a.work -> when {
+                                data.unlock.dayOff != null -> dayOffTitle(data.unlock.dayOff)
                                 !data.unlock.workDay -> "Day off"
                                 data.unlock.workMet -> "Done today"
                                 else -> "${formatMinutes(data.unlock.workLeftMillis)} left"
@@ -546,6 +602,17 @@ fun DashboardScreenContent(
         }
         state.buying?.let { id -> data.rewards.firstOrNull { it.reward.id == id } }?.let { r ->
             BuyDialog(r, data, onEvent)
+        }
+        state.dayOff?.let { ui ->
+            DayOffDialog(
+                today = data.today,
+                planned = data.daysOff,
+                needsPassword = data.dayOffNeedsPassword,
+                wrongPassword = ui.wrongPassword,
+                onTake = { from, through, why, password -> onEvent(DashboardEvent.TakeDayOff(from, through, why, password)) },
+                onCancel = { onEvent(DashboardEvent.CancelDayOff(it)) },
+                onDismiss = { onEvent(DashboardEvent.DismissDayOff) },
+            )
         }
         state.confirmStart?.let { id -> data.activities.firstOrNull { it.id == id } }?.let { a ->
             StartSheet(
@@ -794,13 +861,17 @@ private fun ActiveCard(active: DashboardScreenState.ActiveSession, onEvent: (Das
 }
 
 @Composable
-private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
+private fun UnlockCard(u: UnlockStatus, inFocus: Boolean, onDayOff: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val showWork = u.workDay
     val showProductive = u.productiveNeededMillis > 0
     if (!showWork && !showProductive) return
     AppCard(ScreenPadding) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.padding(start = 16.dp, end = if (onDayOff != null) 4.dp else 16.dp, top = 14.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (showWork) {
                 val done = u.workMet
                 Ring(
@@ -823,6 +894,11 @@ private fun UnlockCard(u: UnlockStatus, inFocus: Boolean) {
                     color = colors.earn,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            if (onDayOff != null) {
+                androidx.compose.material3.IconButton(onClick = onDayOff) {
+                    Icon(dayOffIcon(null), contentDescription = "Day off", tint = colors.onSurfaceVariant)
+                }
             }
         }
     }

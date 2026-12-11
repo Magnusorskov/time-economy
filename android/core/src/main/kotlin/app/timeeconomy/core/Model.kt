@@ -218,6 +218,18 @@ enum class SessionKind {
      * at [Session.start]. Instant, kept on the device only (never synced).
      */
     BONUS,
+    /**
+     * Days off (rule 22): no work is needed on the days from [Session.start] (local midnight of the
+     * first day) until [Session.end] (local midnight after the last day). [Session.targetId] says
+     * why: [DayOff.SICK] or [DayOff.HOLIDAY]. Taken behind the emergency password; can be deleted.
+     */
+    DAY_OFF,
+}
+
+/** Why a [SessionKind.DAY_OFF] was taken (its target id). */
+object DayOff {
+    const val SICK = "sick"
+    const val HOLIDAY = "holiday"
 }
 
 /**

@@ -84,6 +84,8 @@ data class UnlockStatus(
     val dayTargetMillis: Long,
     val productiveMillis: Long,
     val productiveNeededMillis: Long,
+    /** Why today is a day off ([DayOff]), or null on a normal day (rule 22). */
+    val dayOff: String? = null,
 ) {
     val workDay: Boolean get() = dayTargetMillis > 0
     /** Today's work is already covered by extra work earlier in the week. */
@@ -110,6 +112,8 @@ data class Snapshot(
     val breakTakenToday: Boolean = false,
     /** Every work break in the log, so questions about this snapshot see them. */
     val breaks: List<Interval> = emptyList(),
+    /** Every day off in the log and why ([DayOff]), past and planned (rule 22). */
+    val daysOff: Map<LocalDate, String> = emptyMap(),
 ) {
     /** Balance in milli-points. */
     val points: Long get() = state.points
@@ -149,6 +153,8 @@ class Economy(
     val history: List<ConfigVersion> = emptyList(),
     /** Work breaks taken (rule 20), from the session log; filled in by [snapshot]. */
     val breaks: List<Interval> = emptyList(),
+    /** Days off (rule 22) and why ([DayOff]), from the session log; filled in by [snapshot]. */
+    val daysOff: Map<LocalDate, String> = emptyMap(),
 ) {
 
     private val past = HashMap<Config, Economy>()
@@ -157,7 +163,7 @@ class Economy(
     private fun at(t: Instant): Economy {
         val version = history.lastOrNull { !it.since.isAfter(t) } ?: return this
         if (version.config == config) return this
-        return past.getOrPut(version.config) { Economy(version.config.withItemsFrom(config), zone, breaks = breaks) }
+        return past.getOrPut(version.config) { Economy(version.config.withItemsFrom(config), zone, breaks = breaks, daysOff = daysOff) }
     }
 
     fun dayOf(t: Instant): LocalDate = t.atZone(zone).toLocalDate()
@@ -172,7 +178,7 @@ class Economy(
         // earning (activities and test points) can be deleted (rule 18): spending stays, so a
         // deletion never refunds points.
         val unique = sessions.groupBy { it.id }.values
-            .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS) } }.map { copies ->
+            .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS || it.kind == SessionKind.DAY_OFF) } }.map { copies ->
             val chosen = copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
             copies.fold(chosen) { merged, c -> merged.withPauseOf(c) }
         }
@@ -180,7 +186,7 @@ class Economy(
         // Purchases are instant and breaks run alongside sessions: neither takes part in the
         // single-active-session rule.
         val purchases = unique.filter { it.kind == SessionKind.PURCHASE || it.kind == SessionKind.BONUS }.map { it.copy(end = it.start) }
-        val breaks = unique.filter { it.kind == SessionKind.BREAK && it.end != null }
+        val breaks = unique.filter { (it.kind == SessionKind.BREAK || it.kind == SessionKind.DAY_OFF) && it.end != null }
         val timed = unique.filter { it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.REWARD }.sortedWith(order)
         val trimmed = timed.mapIndexed { i, s ->
             val next = timed.getOrNull(i + 1) ?: return@mapIndexed s
@@ -196,10 +202,11 @@ class Economy(
         val now = nowPrecise.truncatedTo(ChronoUnit.MILLIS)
         val taken = normalize(sessions).filter { it.kind == SessionKind.BREAK && !it.start.isAfter(now) }
             .map { Interval(it.start, it.end!!) }
-        if (taken != breaks) return Economy(config, zone, history, taken).snapshot(sessions, nowPrecise)
+        val off = daysOffIn(sessions)
+        if (taken != breaks || off != daysOff) return Economy(config, zone, history, taken, off).snapshot(sessions, nowPrecise)
         // A running reward is settled last, so time bought while it runs counts for it. A running
         // activity is settled before purchases made while it runs, so its points can pay for them.
-        val all = normalize(sessions).filter { !it.start.isAfter(now) }
+        val all = normalize(sessions).filter { !it.start.isAfter(now) && it.kind != SessionKind.DAY_OFF }
         val running = all.firstOrNull { it.end == null }
         val normalized = if (running?.kind == SessionKind.ACTIVITY) {
             all.filter { it.end != null && it.start.isBefore(running.start) } + running +
@@ -244,10 +251,11 @@ class Economy(
                 FocusStatus(f, occ, focusRemaining(f, occ, state))
             }
         }
-        val settled = settlements.filter { it.session.kind != SessionKind.BREAK }
+        val settled = settlements.filter { it.session.kind != SessionKind.BREAK && it.session.kind != SessionKind.DAY_OFF }
         return Snapshot(
             now, today, state, settled, active, blackoutAt(now), focus, unlockStatus(today, state),
             onBreak = breakAt(now), breakTakenToday = breaks.any { dayOf(it.start) == today }, breaks = breaks,
+            daysOff = daysOff,
         )
     }
 
@@ -261,12 +269,23 @@ class Economy(
      * Millis the given reward could run if a session started at [Snapshot.now]: limited by its
      * grants and the balance at its price, the focus cap, the unlock rules and the next bedtime.
      */
+    /** Every day covered by a day off in [sessions] (rule 22), past and planned, and why. */
+    fun daysOffIn(sessions: Collection<Session>): Map<LocalDate, String> =
+        normalize(sessions).filter { it.kind == SessionKind.DAY_OFF }.flatMap { s ->
+            val first = dayOf(s.start)
+            val last = dayOf(s.end!!).minusDays(1)
+            generateSequence(first) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.take(366).map { it to s.targetId }.toList()
+        }.toMap()
+
+    /** Work needed on [day]: none on a day off (rule 22). */
+    fun workTarget(day: LocalDate): Long = if (day in daysOff) 0L else config.rules.workMinutesOn(day) * MINUTE
+
     /** This economy with [snapshot]'s work breaks, for questions about that snapshot. */
     private fun with(snapshot: Snapshot): Economy =
-        if (snapshot.breaks == breaks) this else Economy(config, zone, history, snapshot.breaks)
+        if (snapshot.breaks == breaks && snapshot.daysOff == daysOff) this else Economy(config, zone, history, snapshot.breaks, snapshot.daysOff)
 
     fun spendable(rewardId: String, snapshot: Snapshot): Long {
-        if (snapshot.breaks != breaks) return with(snapshot).spendable(rewardId, snapshot)
+        if (snapshot.breaks != breaks || snapshot.daysOff != daysOff) return with(snapshot).spendable(rewardId, snapshot)
         if (snapshot.blackout != null) return 0
         val probe = Session(PROBE_ID, SessionKind.REWARD, rewardId, snapshot.now)
         return settle(probe, snapshot.now.plus(HORIZON), snapshot.state).first.durationMillis
@@ -290,7 +309,7 @@ class Economy(
 
     /** Like [gate], but only asks whether a session for [rewardId] is running (ignores hardBlock). */
     fun sessionGate(rewardId: String, snapshot: Snapshot): Gate {
-        if (snapshot.breaks != breaks) return with(snapshot).sessionGate(rewardId, snapshot)
+        if (snapshot.breaks != breaks || snapshot.daysOff != daysOff) return with(snapshot).sessionGate(rewardId, snapshot)
         val active = snapshot.active
         if (active != null && active.session.kind == SessionKind.REWARD &&
             active.session.targetId == rewardId && !active.expired(snapshot.now)
@@ -315,16 +334,17 @@ class Economy(
         var surplus = 0L
         var d = mondayOf(day)
         while (d.isBefore(day)) {
-            surplus += (state.workByDay[d] ?: 0) - rules.workMinutesOn(d) * MINUTE
+            surplus += (state.workByDay[d] ?: 0) - workTarget(d)
             d = d.plusDays(1)
         }
-        val target = rules.workMinutesOn(day) * MINUTE
+        val target = workTarget(day)
         return UnlockStatus(
             workMillis = state.workByDay[day] ?: 0,
             workNeededMillis = (target - surplus.coerceAtLeast(0)).coerceAtLeast(0),
             dayTargetMillis = target,
             productiveMillis = state.productiveByDay[day] ?: 0,
             productiveNeededMillis = rules.productiveMinutesPerDay * MINUTE,
+            dayOff = daysOff[day],
         )
     }
 
@@ -342,7 +362,7 @@ class Economy(
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
             SessionKind.REWARD -> settleReward(session, end, day, state)
             SessionKind.PURCHASE -> settlePurchase(session, day, state)
-            SessionKind.BREAK -> Settlement(session, day, session.end ?: session.start, null) to state
+            SessionKind.BREAK, SessionKind.DAY_OFF -> Settlement(session, day, session.end ?: session.start, null) to state
             SessionKind.BONUS -> {
                 val points = session.minutes.coerceAtLeast(0) * 1000L
                 Settlement(session, day, session.start, null, earnedPoints = points) to state.copy(points = state.points + points)

@@ -83,3 +83,10 @@ session log. The reference implementation is `android/core` and its tests.
     shows running time only, so it freezes while paused and carries on from there. Stopping a
     paused session (or starting another session) ends it where its pause began. Copies merge to
     the later pause state: paused time only grows, and a pause follows the resume before it.
+22. **Days off.** A sick day or holiday is a `DAY_OFF` session from local midnight of its first day
+    to local midnight after its last day (`target_id` `sick` or `holiday`). No work is needed on
+    those days; the weekly hours in the rules don't change, so the rules history stays as it was.
+    Productive minutes are still needed. Work done on a day off counts as extra for later days of
+    the week, and a day off isn't a shortfall that eats earlier extra work. Days off are taken on
+    the phone behind the emergency password (any day from this week's Monday on, planned ones too)
+    and cancelled by deleting the session (a range is cancelled as a whole).

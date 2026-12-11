@@ -256,6 +256,10 @@ interface SessionDao {
         "endMillis - startMillis - pausedMillis - (CASE WHEN pausedAt IS NULL THEN 0 ELSE MAX(0, endMillis - pausedAt) END) < 60000")
     suspend fun dropShortActivities()
 
+    /** Days off (rule 22) that end after [afterMillis]: today's and planned ones. */
+    @Query("SELECT * FROM sessions WHERE kind = 'DAY_OFF' AND deleted = 0 AND endMillis > :afterMillis")
+    suspend fun daysOffEndingAfter(afterMillis: Long): List<SessionEntity>
+
     /** Rule 18: deleted sessions are ignored everywhere; the flag syncs to other devices. */
     @Query("UPDATE sessions SET deleted = 1, syncedAt = NULL WHERE id = :id")
     suspend fun delete(id: String)
