@@ -551,6 +551,7 @@ struct BlockingView: View {
 
 /// Subtitle for the Work row: what's left of today's hours (the name already says Work).
 func workLeft(_ u: UnlockStatus) -> String {
+    if let why = u.dayOff { return why == DayOff.holiday ? "Holiday" : "Sick day" }
     if !u.workDay { return "Day off" }
     if u.workMet { return "Done today" }
     return "\(formatMinutes(u.workLeftMillis)) left"

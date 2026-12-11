@@ -152,6 +152,7 @@ class GarminBridge @Inject constructor(
                 SessionKind.REWARD, SessionKind.PURCHASE -> config.reward(s.targetId)?.name
                 SessionKind.BREAK -> "Break"
                 SessionKind.BONUS -> "Test points"
+                SessionKind.DAY_OFF -> "Day off"
             } ?: "?"
             out["act"] = buildMap<String, Any> {
                 put("kind", s.kind.name)

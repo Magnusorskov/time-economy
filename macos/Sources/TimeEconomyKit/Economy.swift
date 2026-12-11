@@ -69,6 +69,8 @@ public struct UnlockStatus: Hashable, Sendable {
     public var dayTargetMillis: Millis
     public var productiveMillis: Millis
     public var productiveNeededMillis: Millis
+    /// Why today is a day off (`DayOff`), or nil on a normal day (rule 22).
+    public var dayOff: String? = nil
 
     public var workDay: Bool { dayTargetMillis > 0 }
     /// Today's work is already covered by extra work earlier in the week.
@@ -95,6 +97,8 @@ public struct Snapshot: Sendable {
     public var breakTakenToday = false
     /// Every work break in the log, so questions about this snapshot see them.
     public var breaks: [Interval] = []
+    /// Every day off in the log and why (`DayOff`), past and planned (rule 22).
+    public var daysOff: [Day: String] = [:]
     /// Balance in milli-points.
     public var points: Millis { state.points }
     /// Bought time left for a reward (prepaid).
@@ -128,12 +132,16 @@ public struct Economy: Sendable {
     public let history: [ConfigVersion]
     /// Work breaks taken (rule 20), from the session log; filled in by `snapshot`.
     public let breaks: [Interval]
+    /// Days off (rule 22) and why (`DayOff`), from the session log; filled in by `snapshot`.
+    public let daysOff: [Day: String]
     private let calendar: Calendar
 
     public static let horizon: Millis = 48 * 60 * minuteMillis
 
-    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = [], breaks: [Interval] = []) {
+    public init(config: Config, timeZone: TimeZone = .current, history: [ConfigVersion] = [], breaks: [Interval] = [],
+                daysOff: [Day: String] = [:]) {
         self.config = config
+        self.daysOff = daysOff
         self.timeZone = timeZone
         self.history = history
         self.breaks = breaks
@@ -229,7 +237,7 @@ public struct Economy: Sendable {
     public func normalize(_ sessions: [Session]) -> [Session] {
         // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
         // Only earning can be deleted: spending stays, so a deletion never refunds points.
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && $0.kind == .ACTIVITY } }.map { copies in
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && ($0.kind == .ACTIVITY || $0.kind == .DAY_OFF) } }.map { copies in
             let chosen = copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
             return copies.reduce(chosen) { $0.withPause(of: $1) }
         }
@@ -237,8 +245,8 @@ public struct Economy: Sendable {
         // Purchases are instant and don't take part in the single-active-session rule.
         let purchases = unique.filter { $0.kind == .PURCHASE }.map { p -> Session in var p = p; p.end = p.start; return p }
         // Breaks run alongside sessions and don't take part in the single-active rule either.
-        let breaks = unique.filter { $0.kind == .BREAK && $0.end != nil }
-        let sorted = unique.filter { $0.kind != .PURCHASE && $0.kind != .BREAK }.sorted(by: order)
+        let breaks = unique.filter { ($0.kind == .BREAK || $0.kind == .DAY_OFF) && $0.end != nil }
+        let sorted = unique.filter { $0.kind != .PURCHASE && $0.kind != .BREAK && $0.kind != .DAY_OFF }.sorted(by: order)
         let trimmed: [Session] = sorted.enumerated().map { i, s in
             guard i + 1 < sorted.count else { return s }
             let next = sorted[i + 1]
@@ -253,10 +261,13 @@ public struct Economy: Sendable {
 
     public func snapshot(_ sessions: [Session], now: Millis) -> Snapshot {
         let taken = normalize(sessions).filter { $0.kind == .BREAK && $0.start <= now }.map { Interval(start: $0.start, end: $0.end!) }
-        if taken != breaks { return Economy(config: config, timeZone: timeZone, history: history, breaks: taken).snapshot(sessions, now: now) }
+        let off = daysOffIn(sessions)
+        if taken != breaks || off != daysOff {
+            return Economy(config: config, timeZone: timeZone, history: history, breaks: taken, daysOff: off).snapshot(sessions, now: now)
+        }
         // A running reward is settled last, so time bought while it runs counts for it. A running
         // activity is settled before purchases made while it runs, so its points can pay for them.
-        let all = normalize(sessions).filter { $0.start <= now }
+        let all = normalize(sessions).filter { $0.start <= now && $0.kind != .DAY_OFF }
         let normalized: [Session]
         if let running = all.first(where: { $0.end == nil }), running.kind == .ACTIVITY {
             normalized = all.filter { $0.end != nil && $0.start < running.start } + [running]
@@ -272,7 +283,7 @@ public struct Economy: Sendable {
         func economyAt(_ t: Millis) -> Economy {
             guard let version = history.last(where: { $0.since <= t }), version.config != config else { return self }
             if let e = past[version.config] { return e }
-            let e = Economy(config: version.config.withItems(from: config), timeZone: timeZone, breaks: breaks)
+            let e = Economy(config: version.config.withItems(from: config), timeZone: timeZone, breaks: breaks, daysOff: daysOff)
             past[version.config] = e
             return e
         }
@@ -306,9 +317,21 @@ public struct Economy: Sendable {
         let focus: [FocusStatus] = config.focusWindows.compactMap { f in
             containing(f.window, now).map { FocusStatus(focus: f, occurrence: $0, remainingMillis: focusRemaining(f, $0, state)) }
         }
-        return Snapshot(now: now, today: today, state: state, settlements: settlements.filter { $0.session.kind != .BREAK },
+        return Snapshot(now: now, today: today, state: state, settlements: settlements.filter { $0.session.kind != .BREAK && $0.session.kind != .DAY_OFF },
                         active: active, blackout: blackoutAt(now), focus: focus, unlock: unlockStatus(today, state),
-                        onBreak: breakAt(now), breakTakenToday: breaks.contains { dayOf($0.start) == today }, breaks: breaks)
+                        onBreak: breakAt(now), breakTakenToday: breaks.contains { dayOf($0.start) == today }, breaks: breaks, daysOff: daysOff)
+    }
+
+    /// Every day covered by a day off in `sessions` (rule 22), past and planned, and why.
+    public func daysOffIn(_ sessions: [Session]) -> [Day: String] {
+        var out: [Day: String] = [:]
+        for s in normalize(sessions) where s.kind == .DAY_OFF {
+            let last = addDays(dayOf(s.end!), -1)
+            var d = dayOf(s.start)
+            var n = 0
+            while d <= last && n < 366 { out[d] = s.targetId; d = addDays(d, 1); n += 1 }
+        }
+        return out
     }
 
     public func eligibleGrants(_ rewardId: String) -> [DailyGrant] {
@@ -324,11 +347,12 @@ public struct Economy: Sendable {
     /// Time the reward could run if started now: grants, points at its price, focus cap, unlock rules, bedtime.
     /// This economy with the snapshot's work breaks, for questions about that snapshot.
     private func with(_ snap: Snapshot) -> Economy {
-        snap.breaks == breaks ? self : Economy(config: config, timeZone: timeZone, history: history, breaks: snap.breaks)
+        snap.breaks == breaks && snap.daysOff == daysOff ? self
+            : Economy(config: config, timeZone: timeZone, history: history, breaks: snap.breaks, daysOff: snap.daysOff)
     }
 
     public func spendable(_ rewardId: String, _ snap: Snapshot) -> Millis {
-        if snap.breaks != breaks { return with(snap).spendable(rewardId, snap) }
+        if snap.breaks != breaks || snap.daysOff != daysOff { return with(snap).spendable(rewardId, snap) }
         if snap.blackout != nil { return 0 }
         let probe = Session(id: "~probe", kind: .REWARD, targetId: rewardId, start: snap.now)
         return settle(probe, requestedEnd: snap.now + Self.horizon, state: snap.state).0.durationMillis
@@ -398,7 +422,8 @@ public struct Economy: Sendable {
             workMillis: state.workByDay[day] ?? 0, workNeededMillis: max(0, target - max(0, surplus)),
             dayTargetMillis: target,
             productiveMillis: state.productiveByDay[day] ?? 0,
-            productiveNeededMillis: Millis(r.productiveMinutesPerDay) * minuteMillis)
+            productiveNeededMillis: Millis(r.productiveMinutesPerDay) * minuteMillis,
+            dayOff: daysOff[day])
     }
 
     /// True when `day` falls in a B week of alternating weeks.
@@ -411,6 +436,7 @@ public struct Economy: Sendable {
 
     /// Work expected on `day`, from its A or B week.
     public func workTarget(_ day: Day) -> Millis {
+        if daysOff[day] != nil { return 0 }
         let r = config.rules
         return Millis(max(0, (isWeekB(day) ? r.workMinutesB : r.workMinutes)[isoWeekday(day)] ?? 0)) * minuteMillis
     }
@@ -430,7 +456,7 @@ public struct Economy: Sendable {
     public func canStartReward(_ rewardId: String, _ snap: Snapshot) -> Bool { spendable(rewardId, snap) > 0 }
 
     public func gate(_ rewardId: String, _ snap: Snapshot) -> Gate {
-        if snap.breaks != breaks { return with(snap).gate(rewardId, snap) }
+        if snap.breaks != breaks || snap.daysOff != daysOff { return with(snap).gate(rewardId, snap) }
         if let r = config.reward(rewardId), !r.hardBlock { return .open }
         if let a = snap.active, a.session.kind == .REWARD, a.session.targetId == rewardId, !a.expired(snap.now) { return .open }
         if let b = snap.blackout { return .blackout(endsAt: b.end) }
@@ -469,7 +495,7 @@ public struct Economy: Sendable {
             return (Settlement(session: session, day: day, effectiveEnd: end, stopReason: nil, earnedPoints: earned), next)
         case .REWARD:
             return settleReward(session, requestedEnd: end, day: day, state: state)
-        case .BREAK:
+        case .BREAK, .DAY_OFF:
             return (Settlement(session: session, day: day, effectiveEnd: session.end ?? session.start, stopReason: nil), state)
         case .PURCHASE:
             guard config.rules.prepaid, let reward = config.reward(session.targetId) else {
