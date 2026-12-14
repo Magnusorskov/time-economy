@@ -102,6 +102,18 @@ class BlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         running = true
+        instance = this
+        // Switched back on after a banking pause: the fallback stops, and the user is sent away
+        // from the accessibility list (strict mode would otherwise cover it, since it names this app).
+        if (BankingPause.isPaused(this)) {
+            BankingPause.end(this)
+            eventLog.log(EventLog.Type.PROTECTION, detail = mapOf("action" to "BANKING_RESUME"))
+            android.widget.Toast.makeText(this, "Blocking is back on", android.widget.Toast.LENGTH_SHORT).show()
+            scope.launch {
+                delay(700)
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }
         DeviceStatus(this).remember(true)
         overlay = OverlayController(this) { appearanceRepository.appearance.value }
         overlay.onAction = ::onOverlayAction
@@ -244,7 +256,8 @@ class BlockerService : AccessibilityService() {
 
     private fun setForeground(pkg: String) {
         if (pkg != foreground?.packageName) Log.d(TAG, "Front: $pkg")
-        if (pkg !in GUARDED_PACKAGES) UsageAccessPass.revoke()
+        // This app in between (e.g. the banking pause opening Settings) keeps a pass just granted.
+        if (pkg !in GUARDED_PACKAGES && pkg != packageName) SettingsPass.revoke()
         // This app in front is a plain app (nothing to cover), so metering stops a running reward.
         foreground = if (pkg == packageName) Foreground(pkg).also { site.window(pkg) } else read(pkg)
         // Settings screens (App info, the accessibility list) often fill in after the window
@@ -280,8 +293,21 @@ class BlockerService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    /** Switches this service off for a banking pause (see [BankingPause]). */
+    fun switchOff() {
+        Log.d(TAG, "Switching off for a banking pause")
+        disableSelf()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        running = false
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         running = false
+        if (instance === this) instance = null
         runCatching { unregisterReceiver(screenOff) }
         if (::overlay.isInitialized) overlay.destroy()
         if (::bubble.isInitialized) bubble.hide()
@@ -314,7 +340,7 @@ class BlockerService : AccessibilityService() {
         } == true
         val url = if (pkg in BROWSER_URL_IDS) site.addressBar(pkg, bar, startPage) else null.also { site.window(pkg) }
         // Granting Usage access (for block suggestions) lists this app too, but can't switch blocking off.
-        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || UsageAccessPass.isActive()
+        val usageAccessScreen = windowClass?.contains("UsageAccess", ignoreCase = true) == true || SettingsPass.isActive()
         val name = getString(R.string.app_name)
         // The active window can still be the previous one during a transition, so check every
         // window that belongs to the guarded app.
@@ -359,78 +385,8 @@ class BlockerService : AccessibilityService() {
             }
             return
         }
-        val config = live.economy.config
-        val snap = live.snapshot
-        // "Earn time" opens the app on Today to pick an activity; not while one is running.
-        val running = snap.active?.session?.takeIf { it.kind == SessionKind.ACTIVITY }?.let { config.activity(it.targetId) }
-        val earnLabel = if (running != null) null else "Earn time"
-        val startLastLabel = if (running != null) null else sessionController.lastActivity()?.let { "Start ${it.name}" }
-        // A break on a locked day: bought time beyond it waits until the day unlocks.
-        val breakOnLockedDay = snap.onBreak?.takeIf { snap.blackout == null && !snap.unlock.unlocked }
-
-        val state = when (block) {
-            Block.Tamper -> {
-                lockedRewardId = null
-                LockOverlayState(
-                    LockOverlayState.Kind.TAMPER,
-                    "Protected",
-                    "Strict mode is on.",
-                )
-            }
-            is Block.LockedReward -> {
-                lockedRewardId = block.reward.id
-                // Blocked websites are all unlocked by one Browsing session.
-                val name = if (block.reward.id == BROWSING_REWARD_ID) {
-                    fg?.url?.let(RewardMatcher::hostOf)?.removePrefix("www.") ?: "This website"
-                } else {
-                    block.reward.name
-                }
-                when (val gate = block.gate) {
-                    is Gate.Blackout -> LockOverlayState(
-                        LockOverlayState.Kind.BEDTIME, "Sleep", "Until ${time(gate.endsAt, live)}",
-                    )
-                    is Gate.FocusCapReached -> LockOverlayState(
-                        LockOverlayState.Kind.FOCUS_CAP, "Break used up",
-                        "Until ${time(gate.windowEndsAt, live)}",
-                        earnLabel = earnLabel,
-                        startLastLabel = startLastLabel,
-                    )
-                    is Gate.Locked -> LockOverlayState(
-                        LockOverlayState.Kind.LOCKED, "Not yet",
-                        buildList {
-                            if (!gate.unlock.workMet) add("${formatMinutes(gate.unlock.workLeftMillis)} work")
-                            if (!gate.unlock.productiveMet) add("${formatMinutes(gate.unlock.productiveLeftMillis)} productive")
-                        }.joinToString(" · ") + " left",
-                        earnLabel = earnLabel,
-                        startLastLabel = startLastLabel,
-                    )
-                    Gate.ZeroBalance -> LockOverlayState(
-                        LockOverlayState.Kind.ZERO_BALANCE, "Out of points",
-                        running?.let { "${it.name} is running" } ?: "You have ${formatPoints(snap.points)}",
-                        earnLabel = earnLabel,
-                        startLastLabel = startLastLabel,
-                    )
-                    is Gate.NeedsPurchase -> LockOverlayState(
-                        LockOverlayState.Kind.BUY, "$name is locked",
-                        "You have ${formatPoints(snap.points)}",
-                        earnLabel = earnLabel,
-                        startLastLabel = startLastLabel,
-                        buyMaxMinutes = (gate.buyableMillis / 60_000).toInt(),
-                        buyMilliPerMinute = block.reward.cost.milliPerMinute,
-                        breakLeftMinutes = breakOnLockedDay?.let { (java.time.Duration.between(snap.now, it.end).toMillis() / 60_000).toInt() },
-                        breakEndsAt = breakOnLockedDay?.let { time(it.end, live) },
-                    )
-                    is Gate.NoSession -> LockOverlayState(
-                        LockOverlayState.Kind.NO_SESSION, "$name is locked",
-                        "${formatMinutes(gate.spendableMillis)} available",
-                        earnLabel = earnLabel,
-                        startLastLabel = startLastLabel,
-                        spendLabel = "Start ${block.reward.name} (${formatMinutes(gate.spendableMillis)})",
-                    )
-                    Gate.Open -> return
-                }
-            }
-        }
+        val state = LockStates.build(block, fg, live, sessionController) ?: return
+        lockedRewardId = (block as? Block.LockedReward)?.reward?.id
         val front = fg ?: return
         val host = front.url?.let(RewardMatcher::hostOf)
         val key = "${front.packageName}|$host|${state.kind}"
@@ -523,6 +479,8 @@ class BlockerService : AccessibilityService() {
                 scope.launch { sessionController.buy(id, action.minutes) }
             }
             LockOverlayAction.Close -> leave()
+            // Only shown while paused for banking, when this service isn't running.
+            LockOverlayAction.ResumeBlocking -> Unit
         }
     }
 
@@ -598,12 +556,13 @@ class BlockerService : AccessibilityService() {
         return config.reward(BROWSING_REWARD_ID)?.takeIf { !it.archived }?.id ?: blocked.id
     }
 
-    private fun time(instant: Instant, live: EconomyRepository.Live): String =
-        instant.atZone(live.economy.zone).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
-
     companion object {
         /** True while Android has this service connected (see [DeviceStatus]). */
         @Volatile var running = false
+            private set
+
+        /** The connected service, so a banking pause can switch it off (only it can). */
+        @Volatile var instance: BlockerService? = null
             private set
 
         /** How long the lock stays down after Close or Earn time, while the user is sent away. */

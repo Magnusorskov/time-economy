@@ -16,6 +16,8 @@ data class DeviceProtectionStatus(
     val batteryUnrestricted: Boolean,
     /** Switched on in Settings, but Android hasn't started it (happens after some updates). */
     val blockerStuck: Boolean = false,
+    /** Switched off for a banking pause (see [BankingPause]). */
+    val bankingPaused: Boolean = false,
 )
 
 /** Reads which system permissions the blocker currently has. */
@@ -42,6 +44,8 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         context.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean(KEY_BLOCKER_WAS_ON, on).apply()
     }
 
+    fun bankingPaused(): Boolean = BankingPause.isPaused(context)
+
     companion object {
         const val KEY_BLOCKER_WAS_ON = "blockerWasOn"
         @Volatile private var lastRemembered: Boolean? = null
@@ -64,6 +68,7 @@ class DeviceStatus @Inject constructor(@ApplicationContext private val context: 
         return DeviceProtectionStatus(
             accessibilityOn = on && BlockerService.running,
             blockerStuck = on && !BlockerService.running,
+            bankingPaused = BankingPause.isPaused(context),
             adminOn = dpm.isAdminActive(adminComponent),
             notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled(),
             batteryUnrestricted = power.isIgnoringBatteryOptimizations(context.packageName),

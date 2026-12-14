@@ -171,6 +171,8 @@ data class DashboardScreenState(
         val blockerStuck: Boolean = false,
         /** The blocker is switched off in Android's accessibility settings. */
         val blockerOff: Boolean = false,
+        /** Switched off for a banking pause: apps are still blocked through Usage access. */
+        val bankingPaused: Boolean = false,
         val today: LocalDate = LocalDate.now(),
         /** Work hours are set, so days off can be taken. */
         val workRule: Boolean = false,
@@ -337,6 +339,7 @@ class DashboardViewModel @Inject constructor(
                     },
                     blockerStuck = blockerOn && !blockerRunning,
                     blockerOff = !blockerOn,
+                    bankingPaused = !blockerOn && deviceStatus.bankingPaused(),
                     today = snap.today,
                     workRule = e.config.rules.workMinutesInWeek(false) + e.config.rules.workMinutesInWeek(true) > 0,
                     daysOff = rangesOf(snap.daysOff.filterKeys { !it.isBefore(snap.today) }),
@@ -515,8 +518,11 @@ fun DashboardScreenContent(
                 full {
                     Notice(
                         Icons.Default.Shield,
-                        if (data.blockerStuck) "Android stopped the blocker. Tap, then switch Time Economy off and on."
-                        else "Blocking is off. Tap to turn it on.",
+                        when {
+                            data.blockerStuck -> "Android stopped the blocker. Tap, then switch Time Economy off and on."
+                            data.bankingPaused -> "Paused for banking. Tap to switch blocking back on."
+                            else -> "Blocking is off. Tap to turn it on."
+                        },
                         colors.error,
                         ScreenPadding,
                         onClick = { onNavigate(DashboardNavIntent.OpenBlockerSettings) },

@@ -58,8 +58,10 @@ data class LockOverlayState(
     /** A break on a locked day: minutes left in it, and when it ends ("12:30"). */
     val breakLeftMinutes: Int? = null,
     val breakEndsAt: String? = null,
+    /** Paused for banking: opens Android's accessibility settings to switch blocking back on. */
+    val resumeLabel: String? = null,
 ) {
-    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED, BUY }
+    enum class Kind { ZERO_BALANCE, NO_SESSION, FOCUS_CAP, BEDTIME, TAMPER, LOCKED, BUY, PAUSED }
 }
 
 sealed class LockOverlayAction {
@@ -67,6 +69,7 @@ sealed class LockOverlayAction {
     data object StartLast : LockOverlayAction()
     data object StartReward : LockOverlayAction()
     data object Close : LockOverlayAction()
+    data object ResumeBlocking : LockOverlayAction()
     data class Buy(val minutes: Int) : LockOverlayAction()
 }
 
@@ -75,7 +78,8 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
     TimeEconomyTheme(appearance) {
         val colors = MaterialTheme.colorScheme
         val accent = when (state.kind) {
-            LockOverlayState.Kind.BEDTIME, LockOverlayState.Kind.FOCUS_CAP, LockOverlayState.Kind.TAMPER -> colors.night
+            LockOverlayState.Kind.BEDTIME, LockOverlayState.Kind.FOCUS_CAP, LockOverlayState.Kind.TAMPER,
+            LockOverlayState.Kind.PAUSED -> colors.night
             else -> colors.spend
         }
         // On a wide (unfolded) screen the buttons would stretch edge to edge: keep a phone width.
@@ -106,6 +110,14 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
                     onBuy = { onAction(LockOverlayAction.Buy(it)) },
                     usableMinutes = state.breakLeftMinutes,
                 )
+                Spacer(Modifier.height(8.dp))
+            }
+            state.resumeLabel?.let {
+                Button(
+                    onClick = { onAction(LockOverlayAction.ResumeBlocking) },
+                    Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.night, contentColor = colors.onPrimary),
+                ) { Text(it) }
                 Spacer(Modifier.height(8.dp))
             }
             state.spendLabel?.let {
@@ -146,6 +158,6 @@ fun LockOverlay(state: LockOverlayState, appearance: Appearance, onAction: (Lock
 private fun iconFor(kind: LockOverlayState.Kind): ImageVector = when (kind) {
     LockOverlayState.Kind.BEDTIME -> Icons.Default.Bedtime
     LockOverlayState.Kind.FOCUS_CAP -> Icons.Default.WorkOutline
-    LockOverlayState.Kind.TAMPER -> Icons.Default.Shield
+    LockOverlayState.Kind.TAMPER, LockOverlayState.Kind.PAUSED -> Icons.Default.Shield
     else -> Icons.Default.Lock
 }

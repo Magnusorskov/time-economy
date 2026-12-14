@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Banking pause: the lock screen is drawn over apps while the accessibility service is off. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Block suggestions: per-app screen time. The user grants it in Settings > Usage access. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -50,6 +52,34 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Live focus/reward timer that must keep counting and enforce limits while the app is closed." />
+        </service>
+
+        <!-- Banking pause: app blocking through Usage access while the blocker is switched off. -->
+        <service
+            android:name=".blocker.PausedBlockerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps blocking apps the user has limited while the accessibility blocker is paused for a banking app." />
+        </service>
+        <activity
+            android:name=".blocker.BankingPauseActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TimeEconomy.Dialog" />
+        <service
+            android:name=".blocker.BankingTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Banking pause"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <service
