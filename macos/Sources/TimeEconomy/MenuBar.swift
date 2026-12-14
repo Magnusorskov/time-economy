@@ -67,7 +67,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func updateLabel() {
         guard let button = statusItem.button else { return }
         let compact = UserDefaults.standard.string(forKey: "menuBarStyle") == MenuBarStyle.icon.rawValue
-        let (symbol, text, spoken) = menuBarLabel(model.snapshot)
+        let (symbol, text, spoken) = menuBarLabel(model.snapshot, model.config)
         let shown = compact ? nil : text
         let key = "\(symbol)|\(shown ?? "")"
         guard key != lastLabelKey else { return }
@@ -194,16 +194,20 @@ enum MenuBarStyle: String, CaseIterable {
     case icon = "Icon only"
 }
 
-/// Menu bar icon, text and spoken label: time left on a reward, elapsed on an activity,
-/// otherwise the balance.
-func menuBarLabel(_ snapshot: Snapshot) -> (symbol: String, text: String, spoken: String) {
+/// Menu bar icon, text and spoken label: time left on a reward, elapsed on an activity (with its
+/// own icon, as in the popup), otherwise the balance.
+func menuBarLabel(_ snapshot: Snapshot, _ config: Config) -> (symbol: String, text: String, spoken: String) {
     if let active = snapshot.active {
+        let id = active.session.targetId
         if let stop = active.mustStopAt {
             let t = formatClock(stop - snapshot.now)
-            return ("play.tv", t, "\(t) left")
+            let symbol = config.reward(id).map { symbolFor($0.style, $0.name, reward: true) } ?? "play.fill"
+            return (symbol, t, "\(t) left")
         }
         let t = formatClock(active.session.activeMillis(snapshot.now))
-        return (active.session.paused ? "pause" : "hammer", t, "\(t) \(active.session.paused ? "paused" : "running")")
+        if active.session.paused { return ("pause.fill", t, "\(t) paused") }
+        let symbol = config.activity(id).map { symbolFor($0.style, $0.name, reward: false, work: $0.work) } ?? "timer"
+        return (symbol, t, "\(t) running")
     }
     if snapshot.blackout != nil { return ("moon.zzz", "Sleep", "Sleep") }
     let points = formatPoints(snapshot.points).replacingOccurrences(of: " pts", with: "")
