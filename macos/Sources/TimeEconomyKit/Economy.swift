@@ -237,16 +237,18 @@ public struct Economy: Sendable {
     public func normalize(_ sessions: [Session]) -> [Session] {
         // A deleted copy wins, so a deletion synced from any device removes the session (rule 18).
         // Only earning can be deleted: spending stays, so a deletion never refunds points.
-        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && ($0.kind == .ACTIVITY || $0.kind == .DAY_OFF) } }.map { copies in
+        let unique: [Session] = Dictionary(grouping: sessions, by: { $0.id }).values.filter { !$0.contains { $0.deleted && ($0.kind == .ACTIVITY || $0.kind == .DAY_OFF || $0.kind == .LOGGED_WORK) } }.map { copies in
             let chosen = copies.filter { $0.end != nil }.min { $0.end! < $1.end! } ?? copies[0]
             return copies.reduce(chosen) { $0.withPause(of: $1) }
         }
         let order: (Session, Session) -> Bool = { ($0.start, $0.id) < ($1.start, $1.id) }
         // Purchases are instant and don't take part in the single-active-session rule.
         let purchases = unique.filter { $0.kind == .PURCHASE }.map { p -> Session in var p = p; p.end = p.start; return p }
-        // Breaks run alongside sessions and don't take part in the single-active rule either.
-        let breaks = unique.filter { ($0.kind == .BREAK || $0.kind == .DAY_OFF) && $0.end != nil }
-        let sorted = unique.filter { $0.kind != .PURCHASE && $0.kind != .BREAK && $0.kind != .DAY_OFF }.sorted(by: order)
+        // Breaks and logged work run alongside sessions and don't take part in the single-active
+        // rule either (logged work is checked for overlaps when it's added).
+        let alongside: Set<SessionKind> = [.BREAK, .DAY_OFF, .LOGGED_WORK]
+        let breaks = unique.filter { alongside.contains($0.kind) && $0.end != nil }
+        let sorted = unique.filter { $0.kind != .PURCHASE && !alongside.contains($0.kind) }.sorted(by: order)
         let trimmed: [Session] = sorted.enumerated().map { i, s in
             guard i + 1 < sorted.count else { return s }
             let next = sorted[i + 1]
@@ -479,12 +481,13 @@ public struct Economy: Sendable {
         let end = max(requestedEnd, session.start)
         let day = dayOf(session.start)
         switch session.kind {
-        case .ACTIVITY:
+        case .ACTIVITY, .LOGGED_WORK:
             let activity = config.activity(session.targetId)
             // Paused time earns nothing and isn't logged as work or productive time.
             let duration = session.activeMillis(end)
             // Points come in whole numbers, per full minute (rule 17).
-            let earned = (activity?.earn.points(for: duration / minuteMillis * minuteMillis) ?? 0) / 1000 * 1000
+            // Logged work (rule 23) counts as work time but earns nothing.
+            let earned = session.kind == .LOGGED_WORK ? 0 : (activity?.earn.points(for: duration / minuteMillis * minuteMillis) ?? 0) / 1000 * 1000
             var next = state
             next.points += earned
             if activity?.work == true {

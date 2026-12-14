@@ -144,6 +144,8 @@ data class DashboardScreenState(
     val snackbar: String? = null,
     /** The day-off dialog (rule 22): null when closed. */
     val dayOff: DayOffUi? = null,
+    /** The "add forgotten work" dialog (rule 23): null when closed. */
+    val logWork: LogWorkUi? = null,
 ) {
     data class DayOffUi(val wrongPassword: Boolean = false)
 
@@ -227,6 +229,9 @@ sealed class DashboardEvent {
     data object DismissDayOff : DashboardEvent()
     data class TakeDayOff(val from: LocalDate, val through: LocalDate, val why: String, val password: String) : DashboardEvent()
     data class CancelDayOff(val day: LocalDate) : DashboardEvent()
+    data object OpenLogWork : DashboardEvent()
+    data object DismissLogWork : DashboardEvent()
+    data class LogWork(val from: LocalTime, val to: LocalTime, val password: String) : DashboardEvent()
     /** New order after a long-press drag on the Today page (same order as in Settings). */
     data class ReorderActivities(val ids: List<String>) : DashboardEvent()
     data class ReorderRewards(val ids: List<String>) : DashboardEvent()
@@ -242,12 +247,13 @@ sealed class DashboardNavIntent {
 
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
-    economyRepository: EconomyRepository,
+    private val economyRepository: EconomyRepository,
     private val controller: SessionController,
     private val configRepository: ConfigRepository,
     private val deviceStatus: DeviceStatus,
     private val protection: app.timeeconomy.data.ProtectionRepository,
     private val sessionRepository: app.timeeconomy.data.SessionRepository,
+    private val workReminder: app.timeeconomy.data.WorkReminderRepository,
     installedApps: app.timeeconomy.data.InstalledApps,
 ) : ViewModel() {
 
@@ -263,14 +269,15 @@ class DashboardViewModel @Inject constructor(
     private val confirmStart = MutableStateFlow<String?>(null)
     private val snackbar = MutableStateFlow<String?>(null)
     private val dayOff = MutableStateFlow<DashboardScreenState.DayOffUi?>(null)
+    private val logWork = MutableStateFlow<LogWorkUi?>(null)
 
     val state: StateFlow<DashboardScreenState> = combine(
         economyRepository.live.filterNotNull(),
         message,
-        combine(buying, dayOff) { b, d -> b to d },
+        combine(buying, dayOff, logWork) { b, d, l -> Triple(b, d, l) },
         confirmStart,
         snackbar,
-    ) { live, msg, (buyingId, dayOffUi), startId, note ->
+    ) { live, msg, (buyingId, dayOffUi, logWorkUi), startId, note ->
         val e = live.economy
         val snap = live.snapshot
         val zone = e.zone
@@ -311,7 +318,7 @@ class DashboardViewModel @Inject constructor(
                     activities = e.config.activities.filter {
                         !it.archived && !(it.work && e.config.rules.workMinutesInWeek(false) + e.config.rules.workMinutesInWeek(true) == 0)
                     },
-                    todayMillis = (snap.settlements.filter { it.day == snap.today && it.session.kind == SessionKind.ACTIVITY }
+                    todayMillis = (snap.settlements.filter { it.day == snap.today && (it.session.kind == SessionKind.ACTIVITY || it.session.kind == SessionKind.LOGGED_WORK) }
                         .map { it.session.targetId to it.durationMillis } +
                         listOfNotNull(snap.active?.takeIf { it.session.kind == SessionKind.ACTIVITY }
                             ?.let { it.session.targetId to it.soFar.durationMillis }))
@@ -341,11 +348,31 @@ class DashboardViewModel @Inject constructor(
             confirmStart = startId,
             snackbar = note,
             dayOff = dayOffUi,
+            logWork = logWorkUi,
         )
     }
         // The per-reward maths runs every second; keep it off the main thread.
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardScreenState())
+
+    /** Today's workday start (minutes since midnight) from Work hours, or null when none is set. */
+    private fun todayStartMinute(): Int? = workReminder.settings.value.starts[LocalDate.now().dayOfWeek]
+
+    /** Opens the dialog suggesting the gap after the last session today, from the workday start on. */
+    private fun logWorkUi(): LogWorkUi {
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.ZonedDateTime.now(zone)
+        val earliest = app.timeeconomy.core.WorkLog.earliest(now.toInstant(), zone, todayStartMinute())
+        val snap = economyRepository.live.value?.snapshot
+        val ends = snap?.settlements.orEmpty().filter { it.session.kind != app.timeeconomy.core.SessionKind.PURCHASE }.map { it.effectiveEnd } +
+            snap?.breaks.orEmpty().map { it.end }
+        val lastEnd = ends.filter { it.isAfter(earliest) && !it.isAfter(now.toInstant()) }.maxOrNull()
+        fun local(t: java.time.Instant) = t.atZone(zone).toLocalTime().withSecond(0).withNano(0)
+        val latest = now.toLocalTime().withSecond(0).withNano(0)
+        // A session ending mid-minute: start from the next full minute so it doesn't overlap.
+        val from = lastEnd?.let { local(it.plusSeconds(59)) } ?: local(earliest)
+        return LogWorkUi(earliest = local(earliest), suggestedFrom = minOf(from, latest), latest = latest)
+    }
 
     fun onEvent(event: DashboardEvent) {
         when (event) {
@@ -390,6 +417,30 @@ class DashboardViewModel @Inject constructor(
                 snackbar.value = dayOffTitle(event.why) + if (event.from == event.through) "" else " · ${formatRange(event.from, event.through)}"
             }
             is DashboardEvent.CancelDayOff -> viewModelScope.launch { sessionRepository.cancelDayOff(event.day) }
+            DashboardEvent.OpenLogWork -> {
+                confirmStart.value = null
+                logWork.value = logWorkUi()
+            }
+            DashboardEvent.DismissLogWork -> logWork.value = null
+            is DashboardEvent.LogWork -> viewModelScope.launch {
+                val ui = logWork.value ?: return@launch
+                if (!protection.checkPassword(event.password, "LOG_WORK")) {
+                    logWork.value = ui.copy(wrongPassword = true, problem = null)
+                    return@launch
+                }
+                val config = economyRepository.live.value?.economy?.config ?: return@launch
+                val zone = java.time.ZoneId.systemDefault()
+                val today = LocalDate.now(zone)
+                val start = today.atTime(event.from).atZone(zone).toInstant()
+                val end = today.atTime(event.to).atZone(zone).toInstant()
+                val problem = sessionRepository.logWork(config, start, end, todayStartMinute())
+                if (problem != null) {
+                    logWork.value = ui.copy(problem = problem, wrongPassword = false)
+                } else {
+                    logWork.value = null
+                    snackbar.value = "Work added · ${formatMinutes(Duration.between(start, end).toMillis())}"
+                }
+            }
             is DashboardEvent.ReorderActivities -> viewModelScope.launch { configRepository.reorderActivityIds(event.ids) }
             is DashboardEvent.ReorderRewards -> viewModelScope.launch { configRepository.reorderRewardIds(event.ids) }
         }
@@ -623,6 +674,15 @@ fun DashboardScreenContent(
                 stops = data.active?.name,
                 onStart = { onEvent(DashboardEvent.StartActivity(a.id)) },
                 onDismiss = { onEvent(DashboardEvent.DismissStart) },
+                onLogWork = if (a.work) ({ onEvent(DashboardEvent.OpenLogWork) }) else null,
+            )
+        }
+        state.logWork?.let { ui ->
+            LogWorkDialog(
+                ui = ui,
+                needsPassword = data.dayOffNeedsPassword,
+                onAdd = { from, to, password -> onEvent(DashboardEvent.LogWork(from, to, password)) },
+                onDismiss = { onEvent(DashboardEvent.DismissLogWork) },
             )
         }
         Box(
@@ -662,6 +722,8 @@ private fun StartSheet(
     stops: String?,
     onStart: () -> Unit,
     onDismiss: () -> Unit,
+    /** Work only: add work done earlier today without the timer (rule 23). */
+    onLogWork: (() -> Unit)? = null,
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -688,6 +750,9 @@ private fun StartSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(52.dp),
                 ) { Text("Start timer", style = MaterialTheme.typography.titleMedium) }
+                if (onLogWork != null) {
+                    TextButton(onClick = onLogWork, modifier = Modifier.fillMaxWidth()) { Text("Forgot to start? Add earlier work") }
+                }
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
             }
         }

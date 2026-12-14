@@ -283,6 +283,20 @@ class SessionRepository @Inject constructor(
         dao.insert(Session(newId(), SessionKind.DAY_OFF, why, start, end).toEntity())
     }
 
+    /**
+     * Adds today's work from [start] to [end] that ran without the timer (rule 23): it counts as
+     * work time and earns nothing. [startMinuteOfDay] is today's workday start (minutes since
+     * midnight), or null when none is set. Returns what's wrong instead when it can't be added.
+     */
+    suspend fun logWork(config: app.timeeconomy.core.Config, start: Instant, end: Instant, startMinuteOfDay: Int?): app.timeeconomy.core.WorkLog.Problem? {
+        val now = clock.now()
+        val sessions = dao.all().first().map { it.toDomain() }
+        app.timeeconomy.core.WorkLog.check(start, end, now, clock.zone(), startMinuteOfDay, config, sessions)?.let { return it }
+        val session = app.timeeconomy.core.WorkLog.session(newId(), config, start, end) ?: return app.timeeconomy.core.WorkLog.Problem.NO_WORK
+        dao.insert(session.toEntity())
+        return null
+    }
+
     /** Cancels every day off that covers [day] (a range is cancelled as a whole). */
     suspend fun cancelDayOff(day: LocalDate) {
         val zone = clock.zone()

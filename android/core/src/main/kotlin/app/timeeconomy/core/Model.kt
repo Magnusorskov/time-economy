@@ -224,6 +224,13 @@ enum class SessionKind {
      * why: [DayOff.SICK] or [DayOff.HOLIDAY]. Taken behind the emergency password; can be deleted.
      */
     DAY_OFF,
+    /**
+     * Work done while the timer wasn't running, added afterwards (rule 23): [Session.targetId] is
+     * the Work activity, from [Session.start] to [Session.end], both today and in the past. Counts
+     * as work time like a Work session but earns no points. Added behind the emergency password;
+     * can be deleted.
+     */
+    LOGGED_WORK,
 }
 
 /** Why a [SessionKind.DAY_OFF] was taken (its target id). */

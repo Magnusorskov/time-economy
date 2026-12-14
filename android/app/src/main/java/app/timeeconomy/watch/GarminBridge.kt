@@ -148,7 +148,7 @@ class GarminBridge @Inject constructor(
         snap.active?.let { active ->
             val s = active.session
             val name = when (s.kind) {
-                SessionKind.ACTIVITY -> config.activity(s.targetId)?.name
+                SessionKind.ACTIVITY, SessionKind.LOGGED_WORK -> config.activity(s.targetId)?.name
                 SessionKind.REWARD, SessionKind.PURCHASE -> config.reward(s.targetId)?.name
                 SessionKind.BREAK -> "Break"
                 SessionKind.BONUS -> "Test points"
