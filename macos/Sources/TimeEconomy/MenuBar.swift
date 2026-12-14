@@ -37,15 +37,20 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             button.imagePosition = .imageOnly
         }
 
+        // The hosting controller's view follows the content's size (intrinsicContentSize), so the
+        // panel is always exactly as tall as the content; windowDidResize keeps its top edge fixed.
+        // No safe areas: next to the menu bar and notch they pushed the content up inside the panel.
         let content = MenuContent()
             .environmentObject(model)
             .environmentObject(model.sync)
             .themed()
-            .fixedSize(horizontal: false, vertical: true)
-            .background(SizeReader { [weak self] size in self?.resizePanel(to: size) })
-        let host = NSHostingView(rootView: content)
-        host.sizingOptions = []
-        panel.setContent(host)
+            .background(PopoverBackground())
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .ignoresSafeArea()
+        let controller = NSHostingController(rootView: content)
+        controller.sizingOptions = [.intrinsicContentSize]
+        controller.safeAreaRegions = []
+        panel.contentViewController = controller
         panel.delegate = self
 
         model.$snapshot.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateLabel() }.store(in: &bag)
@@ -137,16 +142,21 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.setFrameTopLeftPoint(NSPoint(x: x, y: item.minY - 4))
     }
 
-    private func resizePanel(to size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        let rounded = CGSize(width: ceil(size.width), height: ceil(size.height))
-        guard panel.frame.size != rounded else { return }
-        let top = panel.frame.maxY
-        var frame = panel.frame
-        frame.size = rounded
-        frame.origin.y = top - rounded.height
-        panel.setFrame(frame, display: true)
-        if !panel.isVisible { positionPanel() }
+    nonisolated func windowDidResize(_ notification: Notification) {
+        Task { @MainActor in self.positionPanel() }
+    }
+
+    /// Developer tool (`--render-screens`): opens the popup, draws it into a PNG and logs its size
+    /// next to the content's, which must match.
+    func renderPanel(to file: URL) {
+        openPanel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        if let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: file)
+            print("\(file.lastPathComponent): window \(panel.frame.size), content view \(view.frame), fitting \(view.fittingSize)")
+        }
+        closePanel()
     }
 
     // ---- main window -------------------------------------------------------------------------
@@ -201,7 +211,7 @@ func menuBarLabel(_ snapshot: Snapshot) -> (symbol: String, text: String, spoken
     return (coinSymbol, points, "\(points) points")
 }
 
-/// Borderless panel with the system popover look and rounded corners.
+/// Borderless, transparent panel: the content draws its own rounded popover background.
 final class MenuPanel: NSPanel {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400),
@@ -217,38 +227,20 @@ final class MenuPanel: NSPanel {
         animationBehavior = .utilityWindow
     }
 
-    func setContent(_ view: NSView) {
-        let effect = NSVisualEffectView()
-        effect.material = .popover
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
-        effect.layer?.masksToBounds = true
-        view.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: effect.topAnchor),
-            view.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-        ])
-        contentView = effect
-    }
-
     override var canBecomeKey: Bool { true }
 
     override func cancelOperation(_ sender: Any?) { AppWindows.closeMenu() }
 }
 
-/// Reports a view's size whenever it changes.
-private struct SizeReader: View {
-    let onChange: (CGSize) -> Void
-    var body: some View {
-        GeometryReader { g in
-            Color.clear
-                .onAppear { onChange(g.size) }
-                .onChange(of: g.size) { onChange(g.size) }
-        }
+/// The system popover material behind the panel's content.
+private struct PopoverBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
     }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
