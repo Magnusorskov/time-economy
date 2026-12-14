@@ -6,7 +6,6 @@ import TimeEconomyKit
 struct MenuContent: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var sync: SyncEngine
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -99,10 +98,7 @@ struct MenuContent: View {
 
                 Divider().padding(.top, 2)
                 HStack {
-                    Button("Open Time Economy") {
-                        openWindow(id: "main")
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
+                    Button("Open Time Economy") { AppWindows.openMain() }
                     Spacer()
                     Button("Quit") { NSApp.terminate(nil) }
                 }

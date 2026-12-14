@@ -168,9 +168,18 @@ func applyAppearanceMode() {
 struct AppearanceView: View {
     @AppStorage("palette") private var palette = Palette.mint.rawValue
     @AppStorage("appearanceMode") private var mode = AppearanceMode.system
+    @AppStorage("menuBarStyle") private var menuBarStyle = MenuBarStyle.full
 
     var body: some View {
         Form {
+            Section {
+                Picker("Menu bar", selection: $menuBarStyle) {
+                    ForEach(MenuBarStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            } header: {
+                Text("Menu bar")
+            }
             Section("Mode") {
                 Picker("Mode", selection: $mode) {
                     ForEach(AppearanceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
