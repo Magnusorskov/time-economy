@@ -2,6 +2,8 @@
 /// video that was already loaded (the hosts file only stops new lookups) stops playing. The card
 /// stays up for a moment after, to say why the page went away, and a purchase brings the page back.
 public struct LeaveTab {
+    /// Where the tab is sent.
+    public static let blankPage = "about:blank"
     /// Keep the card up this long after leaving, though the blocked page is no longer in front.
     public let hold: Millis
     /// Don't leave again within this long: the browser may still report the old URL while it navigates.
