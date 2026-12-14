@@ -115,7 +115,7 @@ class BlockerService : AccessibilityService() {
             }
         }
         DeviceStatus(this).remember(true)
-        overlay = OverlayController(this) { appearanceRepository.appearance.value }
+        overlay = OverlayController(this, appearance = { appearanceRepository.appearance.value })
         overlay.onAction = ::onOverlayAction
         overlay.prepare()
         bubble = TimerBubble(this)
