@@ -73,7 +73,7 @@ class WorkLogTest {
         val snap = Economy(config, zone).snapshot(listOf(logged), now)
         assertEquals(0L, snap.points)
         assertEquals(210 * min, snap.unlock.workMillis)
-        assertEquals(240 * min, snap.unlock.workNeededMillis)
+        assertEquals(450 * min, snap.unlock.workNeededMillis) // the day's target, not what's left
         assertEquals(0L, snap.settlements.single().earnedPoints)
     }
 
