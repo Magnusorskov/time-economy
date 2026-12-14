@@ -438,8 +438,17 @@ public final class SyncEngine: ObservableObject {
          "days": Array(w.window.days), "cap_minutes": w.capMinutes, "deleted": deleted]
     }
 
+    /// target_id is a uuid column, but a break has no target: locally it's "break", which Postgres
+    /// rejected, failing the whole sessions push. On the server a break's target is the nil UUID.
+    static let breakRemoteTargetId = "00000000-0000-0000-0000-000000000000"
+    static let breakTargetId = "break"
+
+    static func remoteTargetId(_ s: Session) -> String {
+        s.kind == .BREAK ? breakRemoteTargetId : s.targetId
+    }
+
     static func json(_ s: Session) -> [String: Any] {
-        ["id": s.id, "kind": s.kind.rawValue, "target_id": s.targetId, "start_at": iso(s.start),
+        ["id": s.id, "kind": s.kind.rawValue, "target_id": remoteTargetId(s), "start_at": iso(s.start),
          "end_at": s.end.map { iso($0) as Any } ?? NSNull(), "minutes": s.minutes, "deleted": s.deleted,
          "paused_ms": s.pausedMillis, "paused_at": s.pausedAt.map { iso($0) as Any } ?? NSNull(),
          "device": Host.current().localizedName ?? "Mac"]
@@ -505,7 +514,7 @@ public final class SyncEngine: ObservableObject {
     static func session(_ o: [String: Any]) -> Session? {
         guard let id = o["id"] as? String, let kind = (o["kind"] as? String).flatMap(SessionKind.init(rawValue:)),
               let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
-        return Session(id: id.lowercased(), kind: kind, targetId: target.lowercased(), start: start,
+        return Session(id: id.lowercased(), kind: kind, targetId: kind == .BREAK ? breakTargetId : target.lowercased(), start: start,
                        end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0,
                        deleted: o["deleted"] as? Bool ?? false,
                        pausedMillis: (o["paused_ms"] as? NSNumber)?.int64Value ?? 0,
