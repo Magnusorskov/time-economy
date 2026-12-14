@@ -104,6 +104,7 @@ private object Routes {
     const val ACCOUNT = "manage/account"
     const val APPEARANCE = "manage/appearance"
     const val PILL = "manage/pill"
+    const val WORK_REMINDER = "manage/work-reminder"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -227,6 +228,7 @@ private fun AppNavigation() {
                             ManageNavIntent.Account -> Routes.ACCOUNT
                             ManageNavIntent.Appearance -> Routes.APPEARANCE
                             ManageNavIntent.Pill -> Routes.PILL
+                            ManageNavIntent.WorkReminder -> Routes.WORK_REMINDER
                         },
                     )
                 })
@@ -255,6 +257,7 @@ private fun AppNavigation() {
             page(Routes.ACCOUNT, rounded = { !tapBack.on }) { AccountScreen(onNavigate = { popNow { nav.popBackStack() } }) }
             page(Routes.APPEARANCE, rounded = { !tapBack.on }) { AppearanceScreen(onNavigate = { popNow { nav.popBackStack() } }) }
             page(Routes.PILL, rounded = { !tapBack.on }) { app.timeeconomy.ui.pill.PillSettingsScreen(onNavigate = { popNow { nav.popBackStack() } }) }
+            page(Routes.WORK_REMINDER, rounded = { !tapBack.on }) { app.timeeconomy.ui.reminder.WorkReminderScreen(onNavigate = { popNow { nav.popBackStack() } }) }
         }
     }
 }
