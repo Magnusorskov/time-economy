@@ -8,6 +8,7 @@ import app.timeeconomy.core.WorkReminder
 import app.timeeconomy.core.WorkReminderSettings
 import app.timeeconomy.service.WorkReminderReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
@@ -17,8 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The "start work?" reminder: its time, a delay the user picked, and the alarm that checks.
- * Local to this phone; not synced.
+ * The "start work?" reminder: whether it's on, each workday's start time (set with the work hours
+ * in Unlock rules), a delay the user picked, and the alarm that checks. Local to this phone; not synced.
  */
 @Singleton
 class WorkReminderRepository @Inject constructor(@ApplicationContext private val context: Context) {
@@ -27,9 +28,11 @@ class WorkReminderRepository @Inject constructor(@ApplicationContext private val
     private val state = MutableStateFlow(load())
     val settings: StateFlow<WorkReminderSettings> = state.asStateFlow()
 
-    fun update(change: (WorkReminderSettings) -> WorkReminderSettings) {
-        val s = change(state.value)
-        prefs.edit().putBoolean(KEY_ENABLED, s.enabled).putInt(KEY_TIME, s.minuteOfDay).apply()
+    fun save(s: WorkReminderSettings) {
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, s.enabled)
+            .putString(KEY_STARTS, s.starts.entries.sortedBy { it.key }.joinToString(",") { "${it.key.value}=${it.value}" })
+            .apply()
         state.value = s
         schedule()
     }
@@ -69,13 +72,17 @@ class WorkReminderRepository @Inject constructor(@ApplicationContext private val
         val d = WorkReminderSettings()
         return WorkReminderSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, d.enabled),
-            minuteOfDay = prefs.getInt(KEY_TIME, d.minuteOfDay),
+            starts = prefs.getString(KEY_STARTS, null)?.split(",")?.mapNotNull { entry ->
+                val (day, minute) = entry.split("=").takeIf { it.size == 2 } ?: return@mapNotNull null
+                val weekday = day.toIntOrNull()?.takeIf { it in 1..7 }?.let(DayOfWeek::of) ?: return@mapNotNull null
+                weekday to (minute.toIntOrNull() ?: return@mapNotNull null)
+            }?.toMap() ?: d.starts,
         )
     }
 
     private companion object {
         const val KEY_ENABLED = "enabled"
-        const val KEY_TIME = "time"
+        const val KEY_STARTS = "starts"
         const val KEY_DELAYED_UNTIL = "delayedUntil"
     }
 }

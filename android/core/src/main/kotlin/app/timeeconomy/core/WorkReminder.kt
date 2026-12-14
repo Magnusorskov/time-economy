@@ -1,14 +1,15 @@
 package app.timeeconomy.core
 
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** The "start the work timer?" prompt once the usual start of the workday has passed. */
+/** The "start the work timer?" prompt once the workday's start time has passed. */
 data class WorkReminderSettings(
     val enabled: Boolean = true,
-    /** When the workday usually starts, in minutes since midnight. */
-    val minuteOfDay: Int = 9 * 60,
+    /** When each workday starts, in minutes since midnight (set alongside the work hours). Missing = no prompt that day. */
+    val starts: Map<DayOfWeek, Int> = emptyMap(),
 )
 
 object WorkReminder {
@@ -17,15 +18,19 @@ object WorkReminder {
 
     /**
      * When to check next: the delay the user picked while it is still ahead, else the next
-     * occurrence of the reminder time. Null when the reminder is off.
+     * workday start still ahead. Null when the reminder is off or no start time is set.
      */
     fun nextCheck(now: Instant, zone: ZoneId, settings: WorkReminderSettings, delayedUntil: Instant?): Instant? {
-        if (!settings.enabled) return null
+        if (!settings.enabled || settings.starts.isEmpty()) return null
         if (delayedUntil != null && delayedUntil.isAfter(now)) return delayedUntil
-        val time = LocalTime.of(settings.minuteOfDay / 60 % 24, settings.minuteOfDay % 60)
         val today = now.atZone(zone).toLocalDate()
-        val todayAt = today.atTime(time).atZone(zone).toInstant()
-        return if (todayAt.isAfter(now)) todayAt else today.plusDays(1).atTime(time).atZone(zone).toInstant()
+        return (0L..7L).asSequence()
+            .map { today.plusDays(it) }
+            .mapNotNull { day ->
+                val m = settings.starts[day.dayOfWeek] ?: return@mapNotNull null
+                day.atTime(LocalTime.of(m / 60 % 24, m % 60)).atZone(zone).toInstant()
+            }
+            .firstOrNull { it.isAfter(now) }
     }
 
     /**

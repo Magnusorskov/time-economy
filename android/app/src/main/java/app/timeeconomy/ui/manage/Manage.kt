@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LockClock
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Palette
@@ -79,7 +78,6 @@ sealed class ManageNavIntent {
     data object Account : ManageNavIntent()
     data object Appearance : ManageNavIntent()
     data object Pill : ManageNavIntent()
-    data object WorkReminder : ManageNavIntent()
 }
 
 @HiltViewModel
@@ -123,8 +121,6 @@ fun ManageScreenContent(state: ManageScreenState, onEvent: (ManageEvent) -> Unit
                     CardRow("Daily allowances", icon = Icons.Default.Today, tint = colors.spend, onClick = { onNavigate(ManageNavIntent.Grants) }) { Chevron() }
                     RowDivider()
                     CardRow("Unlock rules", icon = Icons.Default.LockClock, tint = colors.night, onClick = { onNavigate(ManageNavIntent.UnlockRules) }) { Chevron() }
-                    RowDivider()
-                    CardRow("Work reminder", icon = Icons.Default.NotificationsActive, tint = colors.earn, onClick = { onNavigate(ManageNavIntent.WorkReminder) }) { Chevron() }
                 }
                 SectionTitle("Blocking")
                 AppCard(ScreenPadding) {

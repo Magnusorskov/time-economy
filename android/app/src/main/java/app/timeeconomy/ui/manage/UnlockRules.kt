@@ -35,6 +35,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.timeeconomy.core.Hours
 import app.timeeconomy.core.Rules
+import app.timeeconomy.core.WorkReminderSettings
+import app.timeeconomy.data.WorkReminderRepository
 import app.timeeconomy.data.ConfigRepository
 import app.timeeconomy.ui.common.BackTopBar
 import androidx.compose.material.icons.Icons
@@ -78,9 +80,12 @@ data class UnlockRulesForm(
     val workOn: Boolean = true,
     val productiveOn: Boolean = true,
     val breakOn: Boolean = true,
+    /** When each weekday's work starts ("08:30", blank = not set), for the "Start work?" reminder. Phone only. */
+    val starts: List<String> = List(7) { "" },
+    val remind: Boolean = true,
 ) {
     companion object {
-        fun from(r: Rules, today: LocalDate) = UnlockRulesForm(
+        fun from(r: Rules, today: LocalDate, reminder: WorkReminderSettings = WorkReminderSettings()) = UnlockRulesForm(
             weekA = DayOfWeek.entries.map { formatHours(r.workMinutes[it] ?: 0) },
             weekB = DayOfWeek.entries.map { formatHours(r.workMinutesB[it] ?: 0) },
             alternating = r.weekAMonday != null,
@@ -91,6 +96,8 @@ data class UnlockRulesForm(
             workOn = r.workMinutes.values.any { it > 0 } || r.workMinutesB.values.any { it > 0 },
             productiveOn = r.productiveMinutesPerDay > 0,
             breakOn = r.breakMinutes > 0,
+            starts = DayOfWeek.entries.map { d -> reminder.starts[d]?.let(::formatClockTime) ?: "" },
+            remind = reminder.enabled,
         )
     }
 }
@@ -104,6 +111,13 @@ fun UnlockRulesForm.withWork(on: Boolean): UnlockRulesForm {
 }
 
 fun formatHours(minutes: Int): String = Hours.format(minutes)
+
+fun formatClockTime(minuteOfDay: Int): String = "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
+
+private fun parseClockTime(text: String): Int? {
+    val (h, m) = text.trim().split(":").takeIf { it.size == 2 }?.map { it.toIntOrNull() ?: return null } ?: return null
+    return if (h in 0..23 && m in 0..59) h * 60 + m else null
+}
 
 fun parseHours(text: String): Int? = Hours.parse(text)
 
@@ -119,9 +133,19 @@ data class UnlockRulesScreenState(
     /** Shown once as a snackbar, e.g. after saving. */
     val message: String? = null,
 ) {
-    data class Data(val saved: Rules, val today: LocalDate)
+    data class Data(val saved: Rules, val today: LocalDate, val reminder: WorkReminderSettings = WorkReminderSettings())
 
-    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today) }
+    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today, it.reminder) }
+
+    /** The reminder as edited: on/off and the start time of each weekday that has one. */
+    val parsedReminder: WorkReminderSettings?
+        get() {
+            val f = shown ?: return null
+            val starts = DayOfWeek.entries.zip(f.starts)
+                .filter { it.second.isNotBlank() }
+                .associate { (d, t) -> d to (parseClockTime(t) ?: return null) }
+            return WorkReminderSettings(enabled = f.remind, starts = starts)
+        }
 
     /** Total minutes of a week as typed, or null if a day can't be read. */
     fun total(week: List<String>): Int? = week.toWeek()?.values?.sum()
@@ -156,7 +180,12 @@ data class UnlockRulesScreenState(
             )
         }
 
-    val canSave: Boolean get() = form != null && parsed != null && parsed != data.data?.saved
+    val canSave: Boolean
+        get() {
+            val rules = parsed ?: return false
+            val reminder = parsedReminder ?: return false
+            return form != null && (rules != data.data?.saved || reminder != data.data?.reminder)
+        }
 }
 
 sealed class UnlockRulesEvent {
@@ -170,21 +199,27 @@ sealed class UnlockRulesNavIntent {
 }
 
 @HiltViewModel
-class UnlockRulesViewModel @Inject constructor(private val repo: ConfigRepository) : ViewModel() {
+class UnlockRulesViewModel @Inject constructor(
+    private val repo: ConfigRepository,
+    private val reminder: WorkReminderRepository,
+) : ViewModel() {
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
     private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, form, message) { rules, f, msg ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now())), f, msg)
+    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, reminder.settings, form, message) { rules, r, f, msg ->
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now(), r)), f, msg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
         when (event) {
             is UnlockRulesEvent.FormChanged -> form.value = event.form
             UnlockRulesEvent.Save -> {
-                val rules = state.value.parsed ?: return
+                val s = state.value
+                val rules = s.parsed ?: return
+                val schedule = s.parsedReminder ?: return
                 viewModelScope.launch {
-                    repo.save(rules)
+                    if (rules != s.data.data?.saved) repo.save(rules)
+                    if (schedule != s.data.data?.reminder) reminder.save(schedule)
                     form.value = null
                     message.value = "Saved"
                 }
@@ -243,12 +278,14 @@ fun UnlockRulesScreenContent(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(48.dp))
-                            Text(if (form.alternating) "Week A" else "Every week", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            Text("Starts", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            Text(if (form.alternating) "Week A" else "Hours", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                             if (form.alternating) Text("Week B", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                         }
                         DayOfWeek.entries.forEachIndexed { i, d ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(d.getDisplayName(TextStyle.SHORT, Locale.getDefault()), Modifier.width(48.dp))
+                                StartField(form.starts[i], Modifier.weight(1f)) { v -> change(form.copy(starts = form.starts.toMutableList().also { it[i] = v })) }
                                 HoursField(form.weekA[i], Modifier.weight(1f)) { v -> change(form.copy(weekA = form.weekA.toMutableList().also { it[i] = v })) }
                                 if (form.alternating) {
                                     HoursField(form.weekB[i], Modifier.weight(1f)) { v -> change(form.copy(weekB = form.weekB.toMutableList().also { it[i] = v })) }
@@ -257,10 +294,15 @@ fun UnlockRulesScreenContent(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Week", Modifier.width(48.dp), style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.weight(1f))
                             Text(state.total(form.weekA)?.let(::formatHours)?.ifEmpty { "0:00" } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                             if (form.alternating) {
                                 Text(state.total(form.weekB)?.let(::formatHours)?.ifEmpty { "0:00" } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                             }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Ask to start work", Modifier.weight(1f))
+                            Switch(checked = form.remind, onCheckedChange = { change(form.copy(remind = it)) })
                         }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                         RuleHeader(Icons.Default.Coffee, colors.night, "Work break", form.breakOn) { change(form.copy(breakOn = it)) }
@@ -320,5 +362,13 @@ private fun HoursField(value: String, modifier: Modifier, onChange: (String) -> 
     app.timeeconomy.ui.common.TimeField(
         text = value, minutes = parseHours(value), onPick = { onChange(formatHours(it)) }, modifier = modifier,
         placeholder = "0:00", dialogTitle = "Work hours", duration = true, isError = parseHours(value) == null,
+    )
+}
+
+@Composable
+private fun StartField(value: String, modifier: Modifier, onChange: (String) -> Unit) {
+    app.timeeconomy.ui.common.TimeField(
+        text = value, minutes = parseClockTime(value), onPick = { onChange(formatClockTime(it)) }, modifier = modifier,
+        placeholder = "–", dialogTitle = "Work starts",
     )
 }

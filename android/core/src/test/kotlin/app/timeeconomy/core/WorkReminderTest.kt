@@ -1,5 +1,6 @@
 package app.timeeconomy.core
 
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -14,7 +15,7 @@ private val ZONE: ZoneId = ZoneId.of("Europe/Copenhagen")
 private fun at(s: String): Instant = LocalDateTime.parse(s).atZone(ZONE).toInstant()
 
 class WorkReminderTest {
-    private val nine = WorkReminderSettings(minuteOfDay = 9 * 60)
+    private val nine = WorkReminderSettings(starts = DayOfWeek.entries.filter { it.value <= 5 }.associateWith { 9 * 60 })
     private val work = Activity("work", "Work", PointRate(500), work = true)
     private val coding = Activity("coding", "Coding", PointRate(1000))
     private val config = Config(
@@ -31,6 +32,18 @@ class WorkReminderTest {
         assertEquals(at("2026-12-14T09:00"), WorkReminder.nextCheck(at("2026-12-14T07:00"), ZONE, nine, null))
         assertEquals(at("2026-12-15T09:00"), WorkReminder.nextCheck(at("2026-12-14T09:00"), ZONE, nine, null))
         assertEquals(at("2026-12-15T09:00"), WorkReminder.nextCheck(at("2026-12-14T12:00"), ZONE, nine, null))
+        // Friday after the start: Monday, as the weekend has no start time.
+        assertEquals(at("2026-12-21T09:00"), WorkReminder.nextCheck(at("2026-12-18T12:00"), ZONE, nine, null))
+    }
+
+    @Test
+    fun `each workday has its own start, and days without one are skipped`() {
+        val starts = WorkReminderSettings(starts = mapOf(DayOfWeek.MONDAY to 8 * 60, DayOfWeek.FRIDAY to 10 * 60))
+        assertEquals(at("2026-12-14T08:00"), WorkReminder.nextCheck(at("2026-12-14T07:00"), ZONE, starts, null))
+        assertEquals(at("2026-12-18T10:00"), WorkReminder.nextCheck(at("2026-12-14T08:00"), ZONE, starts, null))
+        // Friday after the start: next Monday.
+        assertEquals(at("2026-12-21T08:00"), WorkReminder.nextCheck(at("2026-12-18T11:00"), ZONE, starts, null))
+        assertNull(WorkReminder.nextCheck(at("2026-12-14T07:00"), ZONE, WorkReminderSettings(), null))
     }
 
     @Test
