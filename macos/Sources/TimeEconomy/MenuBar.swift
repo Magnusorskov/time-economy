@@ -37,8 +37,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             button.imagePosition = .imageOnly
         }
 
-        // The hosting controller's view follows the content's size (intrinsicContentSize), so the
-        // panel is always exactly as tall as the content; windowDidResize keeps its top edge fixed.
+        // The panel is resized to the content's fitting size whenever it changes (FittingHostingView),
+        // so it's always exactly as tall as the content, with its top edge kept under the item.
         // No safe areas: next to the menu bar and notch they pushed the content up inside the panel.
         let content = MenuContent()
             .environmentObject(model)
@@ -47,10 +47,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .background(PopoverBackground())
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .ignoresSafeArea()
-        let controller = NSHostingController(rootView: content)
-        controller.sizingOptions = [.intrinsicContentSize]
-        controller.safeAreaRegions = []
-        panel.contentViewController = controller
+        let host = FittingHostingView(rootView: content)
+        host.safeAreaRegions = []
+        host.onFit = { [weak self] in self?.positionPanel() }
+        panel.contentView = host
         panel.delegate = self
 
         model.$snapshot.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateLabel() }.store(in: &bag)
@@ -105,6 +105,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     private func openPanel() {
         model.reloadSnapshot()
+        if let host = panel.contentView { panel.setContentSize(host.fittingSize) }
         positionPanel()
         statusItem.button?.highlight(true)
         panel.makeKeyAndOrderFront(nil)
@@ -142,10 +143,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.setFrameTopLeftPoint(NSPoint(x: x, y: item.minY - 4))
     }
 
-    nonisolated func windowDidResize(_ notification: Notification) {
-        Task { @MainActor in self.positionPanel() }
-    }
-
     /// Developer tool (`--render-screens`): opens the popup, draws it into a PNG and logs its size
     /// next to the content's, which must match.
     func renderPanel(to file: URL) {
@@ -155,6 +152,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: file)
             print("\(file.lastPathComponent): window \(panel.frame.size), content view \(view.frame), fitting \(view.fittingSize)")
+        } else {
+            print("\(file.lastPathComponent): FAILED, window \(panel.frame), content view \(panel.contentView?.frame ?? .zero)")
         }
         closePanel()
     }
@@ -230,6 +229,27 @@ final class MenuPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     override func cancelOperation(_ sender: Any?) { AppWindows.closeMenu() }
+}
+
+/// A hosting view that resizes its window to the content's fitting size whenever the content's
+/// size changes. (sizingOptions alone left the panel at 0×0 or at its first size.)
+final class FittingHostingView<Content: View>: NSHostingView<Content> {
+    var onFit: (() -> Void)?
+    private var pending = false
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pending = false
+            let size = self.fittingSize
+            guard size.width > 0, size.height > 0, let window = self.window, window.contentLayoutRect.size != size else { return }
+            window.setContentSize(size)
+            self.onFit?()
+        }
+    }
 }
 
 /// The system popover material behind the panel's content.
