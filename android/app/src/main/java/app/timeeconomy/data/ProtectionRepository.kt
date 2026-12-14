@@ -87,6 +87,9 @@ class ProtectionRepository @Inject constructor(
         return true
     }
 
+    /** The emergency password's hash, shared with the Mac so it can check it too (rule 23). */
+    val passwordHash: String? get() = _settings.value.unlock.passwordHash
+
     /** Whether a password is set (days off then need it). */
     val hasPassword: Boolean get() = _settings.value.unlock.passwordHash != null
 

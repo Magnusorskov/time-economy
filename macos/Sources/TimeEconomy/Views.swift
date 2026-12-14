@@ -96,6 +96,14 @@ struct MenuContent: View {
                         onBuy: { model.buy(r.id, minutes: $0) }) { model.startReward(r.id) }
                 }
 
+                if !noWork, model.config.activities.contains(where: { $0.work && !$0.archived }) {
+                    Button("Forgot to start Work? Add earlier work…") {
+                        model.showLogWork = true
+                        AppWindows.openMain()
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+
                 Divider().padding(.top, 2)
                 HStack {
                     Button("Open Time Economy") { AppWindows.openMain() }
@@ -257,6 +265,8 @@ struct ActiveRow: View {
 }
 
 struct MainWindow: View {
+    @EnvironmentObject var model: AppModel
+
     var body: some View {
         TabView {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
@@ -266,6 +276,7 @@ struct MainWindow: View {
             AppearanceView().tabItem { Label("Appearance", systemImage: "paintpalette") }
         }
         .padding()
+        .sheet(isPresented: $model.showLogWork) { LogWorkSheet().environmentObject(model) }
     }
 }
 
@@ -383,10 +394,13 @@ struct HistoryView: View {
     var body: some View {
         let days = rows().mapValues { $0.filter { keeps($0) && $0.id != undoDelete?.id } }.filter { !$0.value.isEmpty }.sorted { $0.key > $1.key }
         List {
-            Picker("Show", selection: $filter) {
-                ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            HStack {
+                Picker("Show", selection: $filter) {
+                    ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Button("Add forgotten work…") { model.showLogWork = true }
             }
-            .pickerStyle(.segmented).labelsHidden()
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
                 Section {

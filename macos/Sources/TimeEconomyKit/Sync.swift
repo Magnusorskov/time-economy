@@ -302,6 +302,17 @@ public final class SyncEngine: ObservableObject {
         try await pullTable("rules") { row in self.store.applyRemote(rules: Self.rules(row)) }
         try await pullTable("sessions") { row in Self.session(row).map { self.store.applyRemote(session: $0) } }
         store.commitRemote()
+        // The phone's password hash and work start times (rule 23). One row; a missing table
+        // (migration not run yet) mustn't stop sync.
+        do {
+            if let row = try await client.changed("shared_settings", since: nil).last {
+                let shared = SharedSettings(passwordHash: row["password_hash"] as? String,
+                                            workStarts: SharedSettings.parseStarts(row["work_starts"] as? String ?? ""))
+                if store.data.sharedSettings != shared { store.update { $0.sharedSettings = shared } }
+            }
+        } catch {
+            NSLog("TimeEconomy: couldn't pull shared settings: \(error)")
+        }
     }
 
     /// Pull cursors and the shared settings history, forgotten when the account changes.

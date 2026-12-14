@@ -10,6 +10,8 @@ final class AppModel: ObservableObject {
     let sync: SyncEngine
     @Published private(set) var snapshot: Snapshot
     @Published var message: String?
+    /// Opens the "Add forgotten work" sheet in History (e.g. from the popup).
+    @Published var showLogWork = false
 
     private var ticker: Timer?
     private var lastSyncAt: Millis = 0
@@ -85,6 +87,16 @@ final class AppModel: ObservableObject {
     }
 
     /// Deletes a session from History (earning only; it syncs).
+    /// Adds today's work that ran without the timer (rule 23), behind the phone's password.
+    func logWork(start: Millis, end: Millis, password: String) -> Store.LogWorkResult {
+        let result = store.logWork(start: start, end: end, password: password)
+        if result == .added {
+            afterChange()
+            message = "Work added · \(formatMinutes(end - start))"
+        }
+        return result
+    }
+
     func deleteSession(_ id: String) {
         store.delete(id)
         afterChange()

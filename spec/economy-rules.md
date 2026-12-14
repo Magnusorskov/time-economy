@@ -96,4 +96,5 @@ session log. The reference implementation is `android/core` and its tests.
     none is set), can't end after now, must be at least a minute, and can't overlap any activity,
     reward, break or other logged work (a running session covers up to now). It counts toward
     work hours like a Work session but earns no points, so it can't buy anything. It's added on
-    the phone behind the emergency password and can be deleted like an activity.
+    the phone or the Mac behind the emergency password and can be deleted like an activity. The
+    phone shares the password hash and its start times with the Mac in `shared_settings`.

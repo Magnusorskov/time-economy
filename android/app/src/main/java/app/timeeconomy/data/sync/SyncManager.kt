@@ -61,6 +61,8 @@ class SyncManager @Inject constructor(
     private val appScope: CoroutineScope,
     private val realtime: Realtime,
     private val sharedHistory: SharedHistory,
+    private val protection: app.timeeconomy.data.ProtectionRepository,
+    private val workReminder: app.timeeconomy.data.WorkReminderRepository,
 ) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -168,6 +170,29 @@ class SyncManager @Inject constructor(
             eventDao.pruneSynced(now - 30L * 24 * 60 * 60 * 1000)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't push events; will retry", e)
+        }
+        pushShared()
+    }
+
+    /**
+     * The emergency password's hash and each weekday's work start time go up to shared_settings,
+     * so the Mac can add forgotten work with the same limits and password (rule 23). Pushed only
+     * when they changed; a failure (e.g. the table isn't there yet) is retried next sync.
+     */
+    private suspend fun pushShared() {
+        val userId = api.account.value?.userId ?: return
+        val starts = workReminder.settings.value.starts.entries.sortedBy { it.key }.joinToString(",") { "${it.key.value}=${it.value}" }
+        val row = JSONObject()
+            .put("user_id", userId)
+            .put("password_hash", protection.passwordHash ?: JSONObject.NULL)
+            .put("work_starts", starts)
+        val text = row.toString()
+        if (prefs.getString("shared_pushed", null) == text) return
+        try {
+            api.upsert("shared_settings", JSONArray().put(row))
+            prefs.edit { putString("shared_pushed", text) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't push shared settings; will retry", e)
         }
     }
 
