@@ -24,6 +24,7 @@ class TimeEconomyApp : Application() {
     @Inject lateinit var garminBridge: GarminBridge
     @Inject lateinit var appearanceRepository: app.timeeconomy.data.AppearanceRepository
     @Inject lateinit var deviceStatus: app.timeeconomy.blocker.DeviceStatus
+    @Inject lateinit var workReminder: app.timeeconomy.data.WorkReminderRepository
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +37,7 @@ class TimeEconomyApp : Application() {
         }
         syncManager.start()
         garminBridge.start()
+        workReminder.schedule()
         checkBlockerAfterUpdate()
         // The widget and tile show what's running and the balance: redraw them when sessions change.
         appScope.launch {

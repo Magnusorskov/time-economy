@@ -15,6 +15,7 @@ class SessionController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessions: SessionRepository,
     private val economy: EconomyRepository,
+    private val workReminder: app.timeeconomy.data.WorkReminderRepository,
 ) {
     /** The activity used most recently (still in the list), for one-tap "Start Coding" buttons. */
     fun lastActivity(): app.timeeconomy.core.Activity? {
@@ -31,6 +32,11 @@ class SessionController @Inject constructor(
     suspend fun startActivity(activityId: String) {
         sessions.start(SessionKind.ACTIVITY, activityId)
         SessionService.startIfNeeded(context)
+        // Work started however it was started: the "Start work?" prompt and its delay are done.
+        if (economy.live.value?.economy?.config?.activity(activityId)?.work == true) {
+            WorkReminderReceiver.cancel(context)
+            workReminder.clearDelay()
+        }
     }
 
     /** Returns false when the reward can't be started (no time left, blackout or focus cap). */

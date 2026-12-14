@@ -15,6 +15,8 @@ object Notifications {
     const val ID_SESSION = 1
     const val ID_ALERT = 2
     const val ID_BLOCKER = 3
+    const val CHANNEL_REMINDERS = "reminders"
+    const val ID_WORK_REMINDER = 4
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -27,6 +29,11 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Time warnings", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Automatic stops"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_REMINDERS, "Work reminder", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Asks whether to start work once your workday has started"
             },
         )
     }
@@ -91,6 +98,36 @@ object Notifications {
             .build()
         try {
             context.getSystemService(NotificationManager::class.java).notify(ID_BLOCKER, n)
+        } catch (_: SecurityException) {
+            // Notification permission not granted.
+        }
+    }
+
+    /** "Start work?" once the usual start time has passed: Start, a quick delay, or pick a delay. */
+    fun workReminder(context: Context, text: String) {
+        fun broadcast(code: Int, action: String, minutes: Int? = null) = PendingIntent.getBroadcast(
+            context, code,
+            Intent(context, WorkReminderReceiver::class.java).setAction(action).apply { minutes?.let { putExtra(WorkReminderReceiver.EXTRA_MINUTES, it) } },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val pick = PendingIntent.getActivity(
+            context, 4, Intent(context, WorkReminderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Start work?")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(pick)
+            .addAction(0, "Start work", broadcast(10, WorkReminderReceiver.ACTION_START))
+            .addAction(0, "In 15 min", broadcast(11, WorkReminderReceiver.ACTION_DELAY, 15))
+            .addAction(0, "Later…", pick)
+            .build()
+        try {
+            context.getSystemService(NotificationManager::class.java).notify(ID_WORK_REMINDER, n)
         } catch (_: SecurityException) {
             // Notification permission not granted.
         }
