@@ -226,10 +226,13 @@ enum class SessionKind {
     DAY_OFF,
 }
 
-/** Why a [SessionKind.DAY_OFF] was taken (its target id). */
+/**
+ * Why a [SessionKind.DAY_OFF] was taken (its target id). Fixed UUIDs, since target_id is a uuid
+ * column on the server: UUID.nameUUIDFromBytes("time-economy-seed:sick" / ":holiday").
+ */
 object DayOff {
-    const val SICK = "sick"
-    const val HOLIDAY = "holiday"
+    const val SICK = "f6f48160-0285-386a-a7d7-c3fba5422e6b"
+    const val HOLIDAY = "a1a82b20-ba24-3955-a18c-97f83febeda3"
 }
 
 /**
