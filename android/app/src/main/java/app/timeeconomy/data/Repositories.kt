@@ -236,12 +236,15 @@ class SessionRepository @Inject constructor(
     /** Stops the running session at [at], but never before it started or after now. */
     suspend fun stopRunningAt(at: Instant) {
         val running = dao.running() ?: return
+        dao.unlinkBreaks(running.id)
         val end = maxOf(minOf(at, clock.now()), Instant.ofEpochMilli(running.startMillis))
         dao.stopRunning(end.toEpochMilli())
         dao.dropShortActivities()
     }
 
+    /** Stops whatever runs because the user said so (a break won't start it again). */
     suspend fun stopRunning(at: Instant = clock.now()) {
+        dao.running()?.let { dao.unlinkBreaks(it.id) }
         dao.stopRunning(at.toEpochMilli())
         dao.dropShortActivities()
     }
@@ -263,11 +266,29 @@ class SessionRepository @Inject constructor(
         dao.insert(Session(newId(), SessionKind.BONUS, "test", now, now, points).toEntity().copy(syncedAt = now.toEpochMilli()))
     }
 
-    /** Records a work break from now for [minutes] (rule 20). Doesn't touch the running session. */
-    suspend fun startBreak(minutes: Int) {
+    /**
+     * Starts a work break now for [minutes] (rule 20). A running activity is paused for it and
+     * carries on when it ends (see [app.timeeconomy.core.BreakResume]). Returns the break's id.
+     */
+    suspend fun startBreak(minutes: Int): String {
         val now = clock.now()
-        dao.insert(Session(newId(), SessionKind.BREAK, "break", now, now.plusSeconds(minutes * 60L)).toEntity())
+        val running = dao.running()?.takeIf { it.kind == SessionKind.ACTIVITY.name && it.pausedAt == null }
+        if (running != null) dao.pause(maxOf(now.toEpochMilli(), running.startMillis))
+        val id = newId()
+        val target = running?.id ?: app.timeeconomy.core.BreakResume.NO_TARGET
+        dao.insert(Session(id, SessionKind.BREAK, target, now, now.plusSeconds(minutes * 60L)).toEntity())
+        return id
     }
+
+    /** Resumes [sessionId] at [at] when it's still the paused running session (a break ended). */
+    suspend fun resumeAfterBreak(sessionId: String, at: Instant) {
+        val running = dao.running() ?: return
+        if (running.id != sessionId) return
+        dao.resume(maxOf(at.toEpochMilli(), running.pausedAt ?: return))
+    }
+
+    /** All sessions as they are now. */
+    suspend fun all(): List<Session> = dao.all().first().map { it.toDomain() }
 
     suspend fun endBreak() = dao.endBreaks(clock.now().toEpochMilli())
 

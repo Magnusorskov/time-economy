@@ -87,31 +87,59 @@ class SessionController @Inject constructor(
         return sessions.buy(rewardId, minutes)
     }
 
-    /**
-     * Starts today's work break (rule 20): rewards may be used for its length even before the day
-     * is unlocked. A running activity stops, since a break isn't work. Once a day.
-     */
     /** What starting a break did: null when it couldn't start. */
     data class BreakStarted(
-        /** The activity that was running and got stopped, if any. */
-        val stoppedName: String? = null,
-        /** Milli-points it earned; null when it ran under a minute (and was dropped). */
-        val earnedPoints: Long? = null,
+        /** The activity that was running and got paused for the break, if any. */
+        val pausedName: String? = null,
     )
 
+    /**
+     * Starts today's work break (rule 20): rewards may be used for its length even before the day
+     * is unlocked. A running activity pauses, since a break isn't work, and carries on by itself
+     * when the break ends ([resumeAfterBreak]). Once a day.
+     */
     suspend fun startBreak(): BreakStarted? {
         val live = economy.live.value ?: return null
         val minutes = live.economy.config.rules.breakMinutes
         if (minutes <= 0 || live.snapshot.breakTakenToday || live.snapshot.onBreak != null) return null
-        val running = live.snapshot.active?.takeIf { it.session.kind == SessionKind.ACTIVITY }
-        if (running != null) sessions.stopRunning()
-        sessions.startBreak(minutes)
-        if (running == null) return BreakStarted()
-        val ranMillis = running.soFar.durationMillis
-        return BreakStarted(
-            stoppedName = live.economy.config.activity(running.session.targetId)?.name ?: "Activity",
-            earnedPoints = running.soFar.earnedPoints.takeIf { ranMillis >= 60_000 },
-        )
+        val running = live.snapshot.active?.takeIf { it.session.kind == SessionKind.ACTIVITY && !it.session.paused }
+        val id = sessions.startBreak(minutes)
+        prefs.edit().putString(KEY_LOCAL_BREAK, id).apply()
+        return BreakStarted(running?.let { live.economy.config.activity(it.session.targetId)?.name ?: "Activity" })
+    }
+
+    /**
+     * Once a break is over, carries on with the activity it paused: resumes it, or starts it again
+     * when a reward stopped it during the break (only on the device that started the break, so
+     * stopping it on purpose on this phone is respected). Called on every tick.
+     */
+    suspend fun resumeAfterBreak() {
+        val live = economy.live.value ?: return
+        val snap = live.snapshot
+        val now = snap.now
+        // Cheap check first: nothing to do unless a paused activity runs, or nothing runs shortly after a break.
+        val pausedRunning = snap.active?.session?.paused == true
+        val justAfterBreak = snap.active == null &&
+            snap.breaks.any { !it.end.isAfter(now) && java.time.Duration.between(it.end, now) < app.timeeconomy.core.BreakResume.RESTART_WITHIN }
+        if (!pausedRunning && !justAfterBreak) return
+        val action = app.timeeconomy.core.BreakResume.due(sessions.all(), now) { prefs.getString(KEY_LOCAL_BREAK, null) == it } ?: return
+        val name = live.economy.config.activity(
+            when (action) {
+                is app.timeeconomy.core.BreakResume.Action.Resume -> action.activityId
+                is app.timeeconomy.core.BreakResume.Action.Restart -> action.activityId
+            },
+        )?.name ?: "Activity"
+        when (action) {
+            is app.timeeconomy.core.BreakResume.Action.Resume -> sessions.resumeAfterBreak(action.sessionId, action.at)
+            is app.timeeconomy.core.BreakResume.Action.Restart -> {
+                if (!sessions.startRemote(action.sessionId, SessionKind.ACTIVITY, action.activityId, action.at)) return
+                SessionService.startIfNeeded(context)
+            }
+        }
+        // Only say so when it just happened (not when catching up hours later).
+        if (java.time.Duration.between(action.at, now) < java.time.Duration.ofMinutes(5)) {
+            Notifications.alert(context, "Break over", "$name is running again")
+        }
     }
 
     /** Ends the running break early. */
@@ -141,5 +169,7 @@ class SessionController @Inject constructor(
 
     private companion object {
         const val KEY_LOCAL_REWARD = "localRewardSessionId"
+        /** The last break started on this phone (see [resumeAfterBreak]). */
+        const val KEY_LOCAL_BREAK = "localBreakId"
     }
 }

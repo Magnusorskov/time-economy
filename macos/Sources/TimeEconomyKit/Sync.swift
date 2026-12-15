@@ -449,13 +449,19 @@ public final class SyncEngine: ObservableObject {
          "days": Array(w.window.days), "cap_minutes": w.capMinutes, "deleted": deleted]
     }
 
-    /// target_id is a uuid column, but a break has no target: locally it's "break", which Postgres
-    /// rejected, failing the whole sessions push. On the server a break's target is the nil UUID.
+    /// target_id is a uuid column. A break's target is the id of the activity session it paused (so
+    /// every device can resume it), or "break" locally when it paused nothing, which Postgres
+    /// rejected, failing the whole sessions push: on the server that is the nil UUID.
     static let breakRemoteTargetId = "00000000-0000-0000-0000-000000000000"
     static let breakTargetId = "break"
 
     static func remoteTargetId(_ s: Session) -> String {
-        s.kind == .BREAK ? breakRemoteTargetId : s.targetId
+        guard s.kind == .BREAK else { return s.targetId }
+        return UUID(uuidString: s.targetId) != nil ? s.targetId : breakRemoteTargetId
+    }
+
+    static func localBreakTargetId(_ remote: String) -> String {
+        remote == breakRemoteTargetId ? breakTargetId : remote.lowercased()
     }
 
     static func json(_ s: Session) -> [String: Any] {
@@ -525,7 +531,7 @@ public final class SyncEngine: ObservableObject {
     static func session(_ o: [String: Any]) -> Session? {
         guard let id = o["id"] as? String, let kind = (o["kind"] as? String).flatMap(SessionKind.init(rawValue:)),
               let target = o["target_id"] as? String, let start = (o["start_at"] as? String).flatMap(parse) else { return nil }
-        return Session(id: id.lowercased(), kind: kind, targetId: kind == .BREAK ? breakTargetId : target.lowercased(), start: start,
+        return Session(id: id.lowercased(), kind: kind, targetId: kind == .BREAK ? localBreakTargetId(target) : target.lowercased(), start: start,
                        end: (o["end_at"] as? String).flatMap(parse), minutes: o["minutes"] as? Int ?? 0,
                        deleted: o["deleted"] as? Bool ?? false,
                        pausedMillis: (o["paused_ms"] as? NSNumber)?.int64Value ?? 0,

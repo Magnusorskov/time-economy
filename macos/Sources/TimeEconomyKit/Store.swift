@@ -27,6 +27,8 @@ public struct StoredData: Codable, Sendable {
     public var sharedHistoryUploadedFor: String?
     /// The phone's emergency password hash and work start times (rule 23), once pulled.
     public var sharedSettings: SharedSettings?
+    /// The last work break started on this Mac (see `resumeAfterBreak`).
+    public var localBreakId: String?
 
     public init() {}
 }
@@ -153,8 +155,17 @@ public final class Store: ObservableObject {
         return true
     }
 
+    /// Stops whatever runs because the user said so: a break that paused it won't start it again.
+    /// (Only this Mac needs to know, so the break isn't pushed for it.)
     public func stopRunning(at time: Millis = .now()) {
-        update { Self.stopRunning(&$0, at: time) }
+        update { d in
+            for r in d.sessions where r.end == nil && !r.deleted {
+                for i in d.sessions.indices where d.sessions[i].kind == .BREAK && d.sessions[i].targetId == r.id {
+                    d.sessions[i].targetId = BreakResume.noTarget
+                }
+            }
+            Self.stopRunning(&d, at: time)
+        }
     }
 
     /// Pauses the running activity: it stops earning, and its clock freezes until resumed.
@@ -193,24 +204,51 @@ public final class Store: ObservableObject {
     }
 
     /// Starts the daily work break (rule 20): rewards open for `minutes` even while the day is
-    /// locked. A running activity stops first, like on the phone. Nil when it isn't allowed now.
+    /// locked. A running activity pauses for it and carries on when it ends (`resumeAfterBreak`),
+    /// like on the phone. Nil when it isn't allowed now.
     @discardableResult
     public func startBreak(now: Millis = .now()) -> Session? {
         let minutes = data.config.rules.breakMinutes
         let snap = snapshot(now: now)
         guard minutes > 0, snap.onBreak == nil, !snap.breakTakenToday else { return nil }
-        let session = Session(id: UUID().uuidString.lowercased(), kind: .BREAK, targetId: "break",
+        let running = data.sessions.last { $0.end == nil && $0.kind == .ACTIVITY && !$0.deleted && $0.pausedAt == nil }
+        let session = Session(id: UUID().uuidString.lowercased(), kind: .BREAK, targetId: running?.id ?? BreakResume.noTarget,
                               start: now, end: now + Millis(minutes) * 60_000)
         update { d in
-            if let i = d.sessions.lastIndex(where: { $0.end == nil && $0.kind == .ACTIVITY && !$0.deleted }) {
-                d.sessions[i].end = Self.endFor(d.sessions[i], at: now)
-                d.unsyncedSessionIds.insert(d.sessions[i].id)
-                Self.dropShortActivities(&d)
+            if let running, let i = d.sessions.firstIndex(where: { $0.id == running.id }) {
+                d.sessions[i].pausedAt = max(now, d.sessions[i].start)
+                d.unsyncedSessionIds.insert(running.id)
             }
             d.sessions.append(session)
             d.unsyncedSessionIds.insert(session.id)
+            d.localBreakId = session.id
         }
         return session
+    }
+
+    /// Once a break is over, carries on with the activity it paused: resumes it, or starts it again
+    /// when a reward stopped it during the break (only if the break started on this Mac, so a stop
+    /// on purpose here is respected). Returns what it did.
+    @discardableResult
+    public func resumeAfterBreak(now: Millis = .now()) -> BreakResume.Action? {
+        let local = data.localBreakId
+        guard let action = BreakResume.due(data.sessions, now: now, mayRestart: { $0 == local }) else { return nil }
+        switch action {
+        case let .resume(_, sessionId, _, at):
+            update { d in
+                guard let i = d.sessions.firstIndex(where: { $0.id == sessionId && $0.end == nil }),
+                      let pausedAt = d.sessions[i].pausedAt else { return }
+                d.sessions[i].pausedMillis += max(1, max(at, pausedAt) - pausedAt)
+                d.sessions[i].pausedAt = nil
+                d.unsyncedSessionIds.insert(sessionId)
+            }
+        case let .restart(_, sessionId, activityId, at):
+            update { d in
+                d.sessions.append(Session(id: sessionId, kind: .ACTIVITY, targetId: activityId, start: min(at, now)))
+                d.unsyncedSessionIds.insert(sessionId)
+            }
+        }
+        return action
     }
 
     /// Ends the running break early.

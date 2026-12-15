@@ -81,7 +81,7 @@ final class AppModel: ObservableObject {
         if store.startBreak() == nil {
             message = "Can't start a break now"
         } else if let running {
-            message = "\(running) stopped for the break"
+            message = "\(running) paused until the break ends"
         }
         afterChange()
     }
@@ -356,12 +356,25 @@ final class AppModel: ObservableObject {
         let now = Millis.now()
         snapshot = store.snapshot(now: now)
         enforce(now)
+        resumeAfterBreak(now)
         watchFront(now)
         applyWebBlocking()
         if now - lastSyncAt > 30_000 {
             lastSyncAt = now
             Task { await sync.syncNow() }
         }
+    }
+
+    /// When a work break ends, the activity it paused carries on (or starts again).
+    private func resumeAfterBreak(_ now: Millis) {
+        let active = snapshot.active
+        // Cheap check first: only a paused activity, or nothing running just after a break.
+        let justAfter = active == nil && snapshot.breaks.contains { $0.end <= now && now - $0.end < BreakResume.restartWithin }
+        guard active?.session.paused == true || justAfter, let action = store.resumeAfterBreak(now: now) else { return }
+        if now - action.at < 5 * 60_000 {
+            notify("Break over", "\(config.activity(action.activityId)?.name ?? "Activity") is running again")
+        }
+        afterChange()
     }
 
     private func enforce(_ now: Millis) {
