@@ -85,20 +85,38 @@ data class UnlockRulesForm(
     val remind: Boolean = true,
 ) {
     companion object {
-        fun from(r: Rules, today: LocalDate, reminder: WorkReminderSettings = WorkReminderSettings()) = UnlockRulesForm(
-            weekA = DayOfWeek.entries.map { formatHours(r.workMinutes[it] ?: 0) },
-            weekB = DayOfWeek.entries.map { formatHours(r.workMinutesB[it] ?: 0) },
-            alternating = r.weekAMonday != null,
+        fun from(r: Rules, today: LocalDate, reminder: WorkReminderSettings = WorkReminderSettings(), remembered: RememberedWork? = null): UnlockRulesForm {
+            val workOn = r.workMinutes.values.any { it > 0 } || r.workMinutesB.values.any { it > 0 }
+            // With Work switched off, the hours it had before come back when it's switched on.
+            val old = remembered?.takeIf { !workOn }
+            return UnlockRulesForm(
+            weekA = old?.weekA ?: DayOfWeek.entries.map { formatHours(r.workMinutes[it] ?: 0) },
+            weekB = old?.weekB ?: DayOfWeek.entries.map { formatHours(r.workMinutesB[it] ?: 0) },
+            alternating = old?.alternating ?: (r.weekAMonday != null),
             thisWeekIsB = r.isWeekB(today),
             weeklyReset = r.weeklyReset,
             breakMinutes = r.breakMinutes.takeIf { it > 0 }?.toString() ?: "30",
             productiveMinutes = r.productiveMinutesPerDay.takeIf { it > 0 }?.toString() ?: "30",
-            workOn = r.workMinutes.values.any { it > 0 } || r.workMinutesB.values.any { it > 0 },
+            workOn = workOn,
             productiveOn = r.productiveMinutesPerDay > 0,
             breakOn = r.breakMinutes > 0,
             starts = DayOfWeek.entries.map { d -> reminder.starts[d]?.let(::formatClockTime) ?: "" },
             remind = reminder.enabled,
         )
+        }
+    }
+}
+
+/** Work hours as typed before Work was switched off, kept on this device. Index 0 = Monday. */
+data class RememberedWork(val weekA: List<String>, val weekB: List<String>, val alternating: Boolean) {
+    fun encode(): String = (weekA + weekB + listOf(if (alternating) "1" else "0")).joinToString("|")
+
+    companion object {
+        fun decode(text: String?): RememberedWork? {
+            val parts = text?.split("|") ?: return null
+            if (parts.size != 15) return null
+            return RememberedWork(parts.subList(0, 7), parts.subList(7, 14), parts[14] == "1")
+        }
     }
 }
 
@@ -133,9 +151,14 @@ data class UnlockRulesScreenState(
     /** Shown once as a snackbar, e.g. after saving. */
     val message: String? = null,
 ) {
-    data class Data(val saved: Rules, val today: LocalDate, val reminder: WorkReminderSettings = WorkReminderSettings())
+    data class Data(
+        val saved: Rules,
+        val today: LocalDate,
+        val reminder: WorkReminderSettings = WorkReminderSettings(),
+        val remembered: RememberedWork? = null,
+    )
 
-    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today, it.reminder) }
+    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today, it.reminder, it.remembered) }
 
     /** The reminder as edited: on/off and the start time of each weekday that has one. */
     val parsedReminder: WorkReminderSettings?
@@ -202,12 +225,15 @@ sealed class UnlockRulesNavIntent {
 class UnlockRulesViewModel @Inject constructor(
     private val repo: ConfigRepository,
     private val reminder: WorkReminderRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
 ) : ViewModel() {
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
     private val message = MutableStateFlow<String?>(null)
+    private val prefs = context.getSharedPreferences("unlock_rules", android.content.Context.MODE_PRIVATE)
+    private val remembered = MutableStateFlow(RememberedWork.decode(prefs.getString("work", null)))
 
-    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, reminder.settings, form, message) { rules, r, f, msg ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now(), r)), f, msg)
+    val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, reminder.settings, form, message, remembered) { rules, r, f, msg, old ->
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now(), r, old)), f, msg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
@@ -217,6 +243,13 @@ class UnlockRulesViewModel @Inject constructor(
                 val s = state.value
                 val rules = s.parsed ?: return
                 val schedule = s.parsedReminder ?: return
+                val f = s.shown
+                // Switching Work off keeps its hours here, so switching it back on brings them back.
+                if (f != null && !f.workOn && f.weekA.any { (parseHours(it) ?: 0) > 0 }) {
+                    val old = RememberedWork(f.weekA, f.weekB, f.alternating)
+                    prefs.edit().putString("work", old.encode()).apply()
+                    remembered.value = old
+                }
                 viewModelScope.launch {
                     if (rules != s.data.data?.saved) repo.save(rules)
                     if (schedule != s.data.data?.reminder) reminder.save(schedule)

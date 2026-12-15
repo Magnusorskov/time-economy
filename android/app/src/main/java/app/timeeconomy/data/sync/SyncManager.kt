@@ -251,8 +251,15 @@ internal fun rulesFrom(o: JSONObject) = RulesEntity(
     weeklyReset = o.optBoolean("weekly_reset"), breakMinutes = o.optInt("break_minutes", 30), dirty = false, updatedAt = 0,
 )
 
+/**
+ * target_id is a uuid column, but a break has no target: locally it's "break", which Postgres
+ * rejected, failing the whole sessions push. On the server a break's target is the nil UUID.
+ */
+internal const val BREAK_REMOTE_TARGET_ID = "00000000-0000-0000-0000-000000000000"
+internal const val BREAK_TARGET_ID = "break"
+
 private fun SessionEntity.toJson() = JSONObject()
-    .put("id", id).put("kind", kind).put("target_id", targetId)
+    .put("id", id).put("kind", kind).put("target_id", if (kind == "BREAK") BREAK_REMOTE_TARGET_ID else targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
     .put("minutes", minutes).put("deleted", deleted)
     .put("paused_ms", pausedMillis).put("paused_at", pausedAt?.let(::iso) ?: JSONObject.NULL)
@@ -291,7 +298,8 @@ internal fun windowFrom(o: JSONObject) = WindowEntity(
 )
 
 private fun sessionFrom(o: JSONObject) = SessionEntity(
-    id = o.getString("id"), kind = o.getString("kind"), targetId = o.getString("target_id"),
+    id = o.getString("id"), kind = o.getString("kind"),
+    targetId = if (o.getString("kind") == "BREAK") BREAK_TARGET_ID else o.getString("target_id"),
     startMillis = parseMillis(o.getString("start_at")),
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
     minutes = o.optInt("minutes"), deleted = o.optBoolean("deleted"),

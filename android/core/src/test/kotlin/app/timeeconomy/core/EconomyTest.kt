@@ -381,6 +381,56 @@ class EconomyTest {
         assertEquals(943, uneven.workMinutesInWeek(weekB = false))
     }
 
+    private fun dayOff(id: String, from: String, through: String, why: String = DayOff.SICK) = Session(
+        id, SessionKind.DAY_OFF, why,
+        LocalDate.parse(from).atStartOfDay(ZONE).toInstant(),
+        LocalDate.parse(through).plusDays(1).atStartOfDay(ZONE).toInstant(),
+    )
+
+    @Test
+    fun `a day off needs no work, without changing the weekly hours`() {
+        val e = Economy(gated, ZONE)
+        val sick = listOf(dayOff("off", "2026-12-10", "2026-12-11"))
+        val thursday = e.snapshot(sick + activity("c", coding, "2026-12-10T09:00", "2026-12-10T09:30"), at("2026-12-10T10:00"))
+        assertEquals(DayOff.SICK, thursday.unlock.dayOff)
+        assertEquals(0, thursday.unlock.workNeededMillis)
+        assertTrue(thursday.unlock.unlocked)
+        assertIs<Gate.NoSession>(e.gate(youtube.id, thursday))
+        // Still needs the productive minutes.
+        assertTrue(!e.snapshot(sick, at("2026-12-11T10:00")).unlock.productiveMet)
+        assertEquals(0, e.snapshot(sick, at("2026-12-11T10:00")).unlock.workNeededMillis)
+        // The day before and after are normal days.
+        assertEquals(450 * MIN, e.snapshot(sick, at("2026-12-09T10:00")).unlock.workNeededMillis)
+        assertNull(e.snapshot(sick, at("2026-12-09T10:00")).unlock.dayOff)
+        assertEquals(450 * MIN, e.snapshot(sick, at("2026-12-14T10:00")).unlock.workNeededMillis)
+        assertEquals(450, gated.rules.workMinutesOn(LocalDate.parse("2026-12-10")))
+    }
+
+    @Test
+    fun `a missed day off doesn't eat into earlier extra work, and a planned one shows ahead`() {
+        val e = Economy(gated, ZONE)
+        // Mon: 9.5 h (2 h extra). Tue off. Wed needs 7.5 h minus the 2 h extra.
+        val sessions = listOf(
+            activity("w", work, "2026-12-07T07:00", "2026-12-07T16:30"),
+            dayOff("off", "2026-12-08", "2026-12-08", DayOff.HOLIDAY),
+        )
+        assertEquals(330 * MIN, e.snapshot(sessions, at("2026-12-09T08:00")).unlock.workNeededMillis)
+        // Planned for tomorrow: known today, but today still needs work.
+        val planned = e.snapshot(sessions, at("2026-12-07T06:00"))
+        assertEquals(DayOff.HOLIDAY, planned.daysOff[LocalDate.parse("2026-12-08")])
+        assertEquals(450 * MIN, planned.unlock.workNeededMillis)
+    }
+
+    @Test
+    fun `a deleted day off counts as a normal day again`() {
+        val e = Economy(gated, ZONE)
+        val off = dayOff("off", "2026-12-10", "2026-12-10")
+        val snap = e.snapshot(listOf(off, off.copy(deleted = true)), at("2026-12-10T10:00"))
+        assertNull(snap.unlock.dayOff)
+        assertEquals(450 * MIN, snap.unlock.workNeededMillis)
+        assertTrue(snap.settlements.none { it.session.kind == SessionKind.DAY_OFF })
+    }
+
     @Test
     fun `alternating weeks use their own hours`() {
         val ab = rules.copy(

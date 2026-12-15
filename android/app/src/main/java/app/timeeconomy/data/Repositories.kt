@@ -271,6 +271,25 @@ class SessionRepository @Inject constructor(
 
     suspend fun endBreak() = dao.endBreaks(clock.now().toEpochMilli())
 
+    /**
+     * Takes the days [from] to [through] off (rule 22): no work is needed on them. [why] is
+     * [app.timeeconomy.core.DayOff.SICK] or HOLIDAY. Days already off are left as they are.
+     */
+    suspend fun takeDaysOff(from: LocalDate, through: LocalDate, why: String) {
+        val zone = clock.zone()
+        val start = from.atStartOfDay(zone).toInstant()
+        val end = through.plusDays(1).atStartOfDay(zone).toInstant()
+        if (end <= start) return
+        dao.insert(Session(newId(), SessionKind.DAY_OFF, why, start, end).toEntity())
+    }
+
+    /** Cancels every day off that covers [day] (a range is cancelled as a whole). */
+    suspend fun cancelDayOff(day: LocalDate) {
+        val zone = clock.zone()
+        val dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        dao.daysOffEndingAfter(dayStart).filter { it.startMillis <= dayStart }.forEach { dao.delete(it.id) }
+    }
+
     suspend fun stop(id: String, at: Instant) {
         dao.stop(id, at.toEpochMilli())
         dao.dropShortActivities()

@@ -279,6 +279,17 @@ public enum SessionKind: String, Codable, Sendable {
     /// A work break the user started (rule 20): rewards may be used from start to end even before
     /// the day is unlocked. Its end is set when it starts; ending early moves it earlier.
     case BREAK
+    /// Days off (rule 22): no work is needed on the days from start (local midnight of the first
+    /// day) until end (local midnight after the last day). targetId says why: `DayOff.sick` or
+    /// `DayOff.holiday`. Taken on the phone behind the emergency password; can be deleted.
+    case DAY_OFF
+}
+
+/// Why a `.DAY_OFF` was taken (its target id). Fixed UUIDs, since target_id is a uuid column on
+/// the server (the same values as the phone's DayOff).
+public enum DayOff {
+    public static let sick = "f6f48160-0285-386a-a7d7-c3fba5422e6b"
+    public static let holiday = "a1a82b20-ba24-3955-a18c-97f83febeda3"
 }
 
 public struct Session: Codable, Hashable, Identifiable, Sendable {

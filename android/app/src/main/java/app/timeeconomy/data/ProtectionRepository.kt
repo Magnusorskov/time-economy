@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import app.timeeconomy.core.EmergencyUnlock
 import app.timeeconomy.core.EmergencyUnlockState
+import app.timeeconomy.core.PasswordHasher
 import app.timeeconomy.core.Protection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
@@ -84,6 +85,20 @@ class ProtectionRepository @Inject constructor(
         update { it.copy(unlock = next) }
         record("UNLOCK_PASSWORD")
         return true
+    }
+
+    /** Whether a password is set (days off then need it). */
+    val hasPassword: Boolean get() = _settings.value.unlock.passwordHash != null
+
+    /**
+     * Checks the password without unlocking anything, e.g. before taking a day off. True when it
+     * matches, or when no password is set.
+     */
+    fun checkPassword(password: String, action: String): Boolean {
+        val hash = _settings.value.unlock.passwordHash ?: return true.also { record(action) }
+        val ok = PasswordHasher.verify(password, hash)
+        record(if (ok) action else "${action}_WRONG_PASSWORD")
+        return ok
     }
 
     fun requestFallback() {
