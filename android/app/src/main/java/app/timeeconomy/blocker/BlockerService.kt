@@ -95,8 +95,10 @@ class BlockerService : AccessibilityService() {
     /** The website the browser in front shows; it outlasts an address bar scrolled out of sight. */
     private val site = SiteTracker()
     private var lockedRewardId: String? = null
-    /** When Close last sent the user away; the lock stays down meanwhile so Back can land. */
-    private var leavingAt = 0L
+    /** Keeps the lock down while Close or Earn time sends the user away (see [LeaveHold]). */
+    private val leaveHold = app.timeeconomy.core.LeaveHold(LEAVE_MIN_MILLIS, LEAVE_MILLIS)
+    /** Looks again when the hold ends, in case the app in front sends no event by then. */
+    private var holdRecheck: kotlinx.coroutines.Job? = null
     /** Class of the current Settings screen, e.g. "...UsageAccessSettingsActivity". */
     private var windowClass: String? = null
 
@@ -378,8 +380,12 @@ class BlockerService : AccessibilityService() {
         // A browser page that can't be read right now (address bar being typed in) keeps an
         // existing lock up rather than dropping it.
         if (fg != null && fg.packageName in BROWSER_URL_IDS && fg.url == null && overlay.isShowing) return
+        val now = System.currentTimeMillis()
+        leaveHold.seen(fg?.packageName, now)
+        val held = leaveHold.active(now)
         val block = fg?.let { Enforcer.decide(live.economy, live.snapshot, it, protectionRepository.protection.value) }
-            ?.takeIf { System.currentTimeMillis() - leavingAt > LEAVE_MILLIS }
+            ?.also { if (held) recheckAfterHold(now) }
+            ?.takeIf { !held }
         if (block == null) {
             if (overlay.isShowing) {
                 Log.d(TAG, "Lock down: ${fg?.packageName} ${fg?.url?.let(RewardMatcher::hostOf) ?: ""}")
@@ -405,6 +411,21 @@ class BlockerService : AccessibilityService() {
         bubble.hide()
         if (!overlay.isShowing) Log.d(TAG, "Lock up: ${fg?.packageName} ${fg?.url?.let(RewardMatcher::hostOf) ?: ""}")
         overlay.show(state)
+    }
+
+    /**
+     * The lock is held down while the user is sent away: look again when the hold ends, or a
+     * blocked app reopened meanwhile would stay uncovered until it happens to send an event.
+     */
+    private fun recheckAfterHold(now: Long) {
+        val at = leaveHold.endsAt(now) ?: return
+        holdRecheck?.cancel()
+        holdRecheck = scope.launch {
+            delay((at - now).coerceAtLeast(0) + 10)
+            // What's in front may have changed without an event of its own: read it again.
+            appInFront()?.let { if (it != foreground?.packageName && it !in ignored) { setForeground(it); trackUsage(foreground) } }
+            evaluate()
+        }
     }
 
     /** The reward session the pill is following, since when it's in front, and the time left last seen. */
@@ -454,9 +475,9 @@ class BlockerService : AccessibilityService() {
         )
         when (action) {
             LockOverlayAction.StartEarning -> {
+                leaveHold.start(foreground?.packageName, System.currentTimeMillis())
                 foreground = null
                 site.clear()
-                leavingAt = System.currentTimeMillis()
                 overlay.hide()
                 // A fresh task opens on Today.
                 startActivity(
@@ -493,9 +514,9 @@ class BlockerService : AccessibilityService() {
      */
     private fun leave() {
         val browser = foreground?.packageName?.takeIf { it in BROWSER_URL_IDS }
+        leaveHold.start(foreground?.packageName, System.currentTimeMillis())
         foreground = null
         site.clear()
-        leavingAt = System.currentTimeMillis()
         overlay.hide()
         if (browser == null) {
             performGlobalAction(GLOBAL_ACTION_HOME)
@@ -569,6 +590,8 @@ class BlockerService : AccessibilityService() {
 
         /** How long the lock stays down after Close or Earn time, while the user is sent away. */
         private const val LEAVE_MILLIS = 1_500L
+        /** Once home is in front, the hold ends after this, so reopening the app locks at once. */
+        private const val LEAVE_MIN_MILLIS = 300L
         private const val TAG = "Blocker"
         /** Page a browser is sent to when the lock is closed. */
         private const val LEAVE_PAGE = "https://www.google.com/"

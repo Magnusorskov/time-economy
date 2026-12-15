@@ -59,8 +59,8 @@ class PausedBlockerService : LifecycleService() {
     private var frontAt = 0L
     private var queriedTo = 0L
     private var lockedRewardId: String? = null
-    /** When the lock last sent the user away; it stays down meanwhile. */
-    private var leavingAt = 0L
+    /** Keeps the lock down while it sends the user away (see [app.timeeconomy.core.LeaveHold]). */
+    private val leaveHold = app.timeeconomy.core.LeaveHold(LEAVE_MIN_MILLIS, LEAVE_MILLIS)
     private var pendingStart: Pair<String, Long>? = null
     /** How many reminders the notification has made (one now, then every [REMIND_MILLIS]). */
     private var reminders = 0
@@ -138,7 +138,9 @@ class PausedBlockerService : LifecycleService() {
         val live = economyRepository.live.value ?: return
         val (pkg, cls) = front ?: return hide()
         val protection = protectionRepository.protection.value
-        if (protection.emergencyUnlocked || pkg == packageName || System.currentTimeMillis() - leavingAt < LEAVE_MILLIS) return hide()
+        val now = System.currentTimeMillis()
+        leaveHold.seen(pkg, now)
+        if (protection.emergencyUnlocked || pkg == packageName || leaveHold.active(now)) return hide()
         if (meter(live, pkg)) return
         val config = live.economy.config
         val state = when {
@@ -236,8 +238,8 @@ class PausedBlockerService : LifecycleService() {
     private fun home() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun leaveTo(intent: Intent) {
+        leaveHold.start(front?.first, System.currentTimeMillis())
         runCatching { startActivity(intent) }
-        leavingAt = System.currentTimeMillis()
         hide()
     }
 
@@ -261,6 +263,7 @@ class PausedBlockerService : LifecycleService() {
         private const val LOOK_BACK_MILLIS = 60 * 60_000L
         private const val OVERLAP_MILLIS = 2_000L
         private const val LEAVE_MILLIS = 1_500L
+        private const val LEAVE_MIN_MILLIS = 300L
         private const val REMIND_MILLIS = 15 * 60_000L
         private val TAMPER_CLASSES = Regex("DeviceAdmin|InstalledAppDetails|AppInfo|ApplicationDetails", RegexOption.IGNORE_CASE)
 
