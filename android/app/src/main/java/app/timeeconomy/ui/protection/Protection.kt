@@ -49,6 +49,7 @@ import app.timeeconomy.data.ProtectionRepository
 import app.timeeconomy.formatClock
 import app.timeeconomy.ui.common.BackTopBar
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Shield
 import app.timeeconomy.ui.common.AppCard
 import app.timeeconomy.ui.common.CardRow
@@ -124,6 +125,8 @@ sealed class ProtectionNavIntent {
     data object EnableDeviceAdmin : ProtectionNavIntent()
     data object OpenBatterySettings : ProtectionNavIntent()
     data object OpenNotificationSettings : ProtectionNavIntent()
+    /** Pause for banking, or switch back on when paused (see [app.timeeconomy.blocker.BankingPause]). */
+    data object BankingPause : ProtectionNavIntent()
 }
 
 @HiltViewModel
@@ -214,6 +217,9 @@ fun ProtectionScreen(viewModel: ProtectionViewModel = hiltViewModel(), onNavigat
             ProtectionNavIntent.OpenNotificationSettings -> context.startActivity(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg),
             )
+            ProtectionNavIntent.BankingPause -> context.startActivity(
+                Intent(context, app.timeeconomy.blocker.BankingPauseActivity::class.java),
+            )
         }
     }
 }
@@ -243,7 +249,11 @@ fun ProtectionScreenContent(
                 AppCard(ScreenPadding) {
                     Step(
                         "Blocker",
-                        if (data.device.blockerStuck) "Not running: switch it off and on again" else "Accessibility",
+                        when {
+                            data.device.blockerStuck -> "Not running: switch it off and on again"
+                            data.device.bankingPaused -> "Paused for banking"
+                            else -> "Accessibility"
+                        },
                         data.device.accessibilityOn,
                         enabled = !locked || data.device.blockerStuck,
                     ) {
@@ -260,6 +270,25 @@ fun ProtectionScreenContent(
                     RowDivider()
                     Step("Run in background", null, data.device.batteryUnrestricted) {
                         onNavigate(ProtectionNavIntent.OpenBatterySettings)
+                    }
+                }
+
+                // Banking apps like Nordea refuse to run while an accessibility service is on.
+                if (data.device.accessibilityOn || data.device.bankingPaused) {
+                    SectionTitle("Banking")
+                    AppCard(ScreenPadding) {
+                        CardRow(
+                            "Pause for banking",
+                            if (data.device.bankingPaused) "Paused · apps stay blocked, browsers locked" else null,
+                            Icons.Default.AccountBalance,
+                            colors.night,
+                        ) {
+                            if (data.device.bankingPaused) {
+                                Button(onClick = { onNavigate(ProtectionNavIntent.BankingPause) }) { Text("Resume") }
+                            } else {
+                                OutlinedButton(onClick = { onNavigate(ProtectionNavIntent.BankingPause) }) { Text("Pause") }
+                            }
+                        }
                     }
                 }
 

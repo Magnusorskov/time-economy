@@ -242,7 +242,7 @@ private fun AppNavigation() {
                         SuggestionsNavIntent.GoBack -> popNow { nav.popBackStack() }
                         SuggestionsNavIntent.OpenUsageAccess -> {
                             // Straight to this app's toggle where supported (let through strict mode for this visit).
-                            app.timeeconomy.blocker.UsageAccessPass.grant()
+                            app.timeeconomy.blocker.SettingsPass.grant()
                             val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
                             runCatching { context.startActivity(direct) }
                                 .onFailure { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }

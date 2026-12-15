@@ -1,6 +1,6 @@
 package app.timeeconomy.blocker
 
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.PixelFormat
 import android.view.View
 import android.view.WindowManager
@@ -16,13 +16,15 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /**
- * Full-screen lock drawn as an accessibility overlay, so it needs no "draw over other apps"
- * permission and sits above the blocked app. Must be used from the main thread.
+ * Full-screen lock over the blocked app. From the blocker it's an accessibility overlay, which
+ * needs no "draw over other apps" permission; while blocking is paused for banking it's an
+ * ordinary app overlay ([windowType]), which does. Must be used from the main thread.
  */
 class OverlayController(
-    private val service: AccessibilityService,
+    private val service: Context,
     /** Read when the lock is shown, so it matches the app's colour theme. */
     private val appearance: () -> Appearance,
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
 ) {
 
     private val windowManager = service.getSystemService(WindowManager::class.java)
@@ -92,7 +94,7 @@ class OverlayController(
     private fun params(visible: Boolean) = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        windowType,
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             (if (visible) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
         PixelFormat.OPAQUE,

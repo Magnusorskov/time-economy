@@ -17,6 +17,8 @@ object Notifications {
     const val ID_BLOCKER = 3
     const val CHANNEL_REMINDERS = "reminders"
     const val ID_WORK_REMINDER = 4
+    const val CHANNEL_PAUSE = "banking_pause"
+    const val ID_BANKING_PAUSE = 5
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -34,6 +36,11 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_REMINDERS, "Work reminder", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Asks whether to start work once your workday has started"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_PAUSE, "Banking pause", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Reminds you to switch blocking back on after a banking pause"
             },
         )
     }
@@ -101,6 +108,28 @@ object Notifications {
         } catch (_: SecurityException) {
             // Notification permission not granted.
         }
+    }
+
+    /**
+     * While blocking is paused for banking: tap to open the accessibility settings and switch it
+     * back on. [alert] makes it sound again (every 15 minutes), so a forgotten pause is noticed.
+     */
+    fun bankingPause(context: Context, since: Long, alert: Boolean): android.app.Notification {
+        val settings = app.timeeconomy.blocker.DeviceStatus(context).blockerSettingsIntent()
+        return NotificationCompat.Builder(context, CHANNEL_PAUSE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Blocking is paused")
+            .setContentText("Done banking? Tap to switch Time Economy back on.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Done banking? Tap, then switch Time Economy back on. Apps stay blocked meanwhile; browsers are locked."))
+            .setWhen(since)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(!alert)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(PendingIntent.getActivity(context, 5, settings, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
     }
 
     /** "Start work?" once the usual start time has passed: Start, a quick delay, or pick a delay. */
