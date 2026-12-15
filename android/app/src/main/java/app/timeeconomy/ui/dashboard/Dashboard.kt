@@ -389,7 +389,10 @@ fun DashboardScreenContent(
         val rewIds = data.rewards.map { it.reward.id }
         var actOrder by remember(actIds) { mutableStateOf(actIds) }
         var rewOrder by remember(rewIds) { mutableStateOf(rewIds) }
+        // The running activity is in the card at the top, so its tile is hidden (it stays in actOrder,
+        // so a drag while it runs keeps its place).
         val activities = actOrder.mapNotNull { id -> data.activities.firstOrNull { it.id == id } }
+            .filterNot { data.active?.kind == SessionKind.ACTIVITY && data.active.name == it.name }
         val rewards = rewOrder.mapNotNull { id -> data.rewards.firstOrNull { it.reward.id == id } }
         val reorder = rememberReorderableLazyGridState(listState) { from, to ->
             val a = from.key as? String ?: return@rememberReorderableLazyGridState
