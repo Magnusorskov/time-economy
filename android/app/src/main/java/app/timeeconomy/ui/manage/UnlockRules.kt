@@ -85,7 +85,7 @@ data class UnlockRulesForm(
     val remind: Boolean = true,
 ) {
     companion object {
-        fun from(r: Rules, today: LocalDate, remembered: RememberedWork? = null, reminder: WorkReminderSettings = WorkReminderSettings()): UnlockRulesForm {
+        fun from(r: Rules, today: LocalDate, reminder: WorkReminderSettings = WorkReminderSettings(), remembered: RememberedWork? = null): UnlockRulesForm {
             val workOn = r.workMinutes.values.any { it > 0 } || r.workMinutesB.values.any { it > 0 }
             // With Work switched off, the hours it had before come back when it's switched on.
             val old = remembered?.takeIf { !workOn }
@@ -154,11 +154,11 @@ data class UnlockRulesScreenState(
     data class Data(
         val saved: Rules,
         val today: LocalDate,
-        val remembered: RememberedWork? = null,
         val reminder: WorkReminderSettings = WorkReminderSettings(),
+        val remembered: RememberedWork? = null,
     )
 
-    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today, it.remembered, it.reminder) }
+    val shown: UnlockRulesForm? get() = form ?: data.data?.let { UnlockRulesForm.from(it.saved, it.today, it.reminder, it.remembered) }
 
     /** The reminder as edited: on/off and the start time of each weekday that has one. */
     val parsedReminder: WorkReminderSettings?
@@ -224,8 +224,8 @@ sealed class UnlockRulesNavIntent {
 @HiltViewModel
 class UnlockRulesViewModel @Inject constructor(
     private val repo: ConfigRepository,
-    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
     private val reminder: WorkReminderRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
 ) : ViewModel() {
     private val form = MutableStateFlow<UnlockRulesForm?>(null)
     private val message = MutableStateFlow<String?>(null)
@@ -233,7 +233,7 @@ class UnlockRulesViewModel @Inject constructor(
     private val remembered = MutableStateFlow(RememberedWork.decode(prefs.getString("work", null)))
 
     val state: StateFlow<UnlockRulesScreenState> = combine(repo.rules, reminder.settings, form, message, remembered) { rules, r, f, msg, old ->
-        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now(), old, r)), f, msg)
+        UnlockRulesScreenState(Resource.success(UnlockRulesScreenState.Data(rules, LocalDate.now(), r, old)), f, msg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UnlockRulesScreenState())
 
     fun onEvent(event: UnlockRulesEvent) {
