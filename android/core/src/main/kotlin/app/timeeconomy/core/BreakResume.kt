@@ -27,12 +27,13 @@ object BreakResume {
 
     sealed class Action {
         abstract val breakId: String
+        abstract val at: Instant
 
         /** Resume the paused session [sessionId] at [at] (the break's end). */
-        data class Resume(override val breakId: String, val sessionId: String, val activityId: String, val at: Instant) : Action()
+        data class Resume(override val breakId: String, val sessionId: String, val activityId: String, override val at: Instant) : Action()
 
         /** Start [activityId] again as session [sessionId] from [at] (the break's end). */
-        data class Restart(override val breakId: String, val sessionId: String, val activityId: String, val at: Instant) : Action()
+        data class Restart(override val breakId: String, val sessionId: String, val activityId: String, override val at: Instant) : Action()
     }
 
     /** Id of the session that carries on after break [breakId]; the same on every device. */
