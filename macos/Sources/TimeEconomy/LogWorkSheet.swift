@@ -78,6 +78,9 @@ struct LogWorkSheet: View {
         }
         .padding(20)
         .frame(width: 360)
+        // A problem found on Add (e.g. an overlap) is about those times: picking others clears it.
+        .onChange(of: from) { _, _ in error = nil }
+        .onChange(of: to) { _, _ in error = nil }
         .onAppear {
             // Suggest from where the log has a gap: after the last thing today, never before the workday start.
             let snap = model.snapshot

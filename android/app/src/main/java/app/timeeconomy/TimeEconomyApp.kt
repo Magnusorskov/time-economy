@@ -11,7 +11,6 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -43,7 +42,8 @@ class TimeEconomyApp : Application() {
         appScope.launch {
             // Includes the pause state and the look, so Pause and a new theme redraw them too.
             combine(
-                sessionRepository.sessions.map { list -> list.size to list.lastOrNull { it.end == null }?.let { it.id to it.pausedAt } },
+                // The whole list, not its size: a delete, an undo or a day off changes a session in place.
+                sessionRepository.sessions,
                 appearanceRepository.appearance,
             ) { s, a -> s to a }
                 .distinctUntilChanged()
@@ -72,6 +72,8 @@ class TimeEconomyApp : Application() {
         if (last == -1L) return
         appScope.launch {
             kotlinx.coroutines.delay(15_000)
+            // Switched off for a banking pause meanwhile: that's on purpose, and the pause has its own reminder.
+            if (app.timeeconomy.blocker.BankingPause.isPaused(this@TimeEconomyApp)) return@launch
             val (on, running) = deviceStatus.blocker()
             if ((wasOn && !on) || (on && !running)) {
                 Notifications.blockerRestart(this@TimeEconomyApp, deviceStatus.blockerSettingsIntent())

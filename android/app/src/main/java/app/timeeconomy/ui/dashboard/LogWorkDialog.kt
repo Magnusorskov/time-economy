@@ -73,7 +73,11 @@ fun LogWorkDialog(
         minutes < 1 -> WorkLog.Problem.TOO_SHORT
         else -> null
     }
-    val problem = local ?: ui.problem
+    // The times the last Add was checked with: its problem (e.g. an overlap) only shows while they're
+    // still picked, so changing a time clears it.
+    var addedFrom by rememberSaveable { mutableStateOf(-1) }
+    var addedTo by rememberSaveable { mutableStateOf(-1) }
+    val problem = local ?: ui.problem?.takeIf { from == addedFrom && to == addedTo }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -119,7 +123,11 @@ fun LogWorkDialog(
         confirmButton = {
             TextButton(
                 enabled = local == null && (!needsPassword || password.isNotEmpty()),
-                onClick = { onAdd(LocalTime.of(from / 60, from % 60), LocalTime.of(to / 60, to % 60), password) },
+                onClick = {
+                    addedFrom = from
+                    addedTo = to
+                    onAdd(LocalTime.of(from / 60, from % 60), LocalTime.of(to / 60, to % 60), password)
+                },
             ) { Text("Add work") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

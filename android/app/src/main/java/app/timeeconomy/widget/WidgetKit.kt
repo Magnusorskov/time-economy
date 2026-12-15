@@ -142,7 +142,7 @@ internal fun widgetModel(live: EconomyRepository.Live?, last: app.timeeconomy.co
         last = last?.let(::item) ?: activities.firstOrNull(),
         run = run,
         rewards = config.rewards.filter { !it.archived }.sortedBy { it.style.position }.mapNotNull { r ->
-            val left = e.spendable(r.id, snap) + snap.credit(r.id)
+            val left = e.timeLeft(r.id, snap)
             if (left < 60_000) null else WItem(r.id, r.name, iconFor(r.style, r.name, true), r.style.color?.let { Color(it) }) to left
         },
         workDay = u.workDay,

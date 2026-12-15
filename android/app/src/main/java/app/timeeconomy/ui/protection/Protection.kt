@@ -139,7 +139,15 @@ class ProtectionViewModel @Inject constructor(
     private val form = MutableStateFlow(ProtectionForm())
     private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<ProtectionScreenState> = combine(repo.settings, repo.protection, form, message) { s, _, f, msg ->
+    /** The device side (blocker on, banking pause, ...) changes outside the app: read it again every second. */
+    private val deviceTicks = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(Unit)
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+
+    val state: StateFlow<ProtectionScreenState> = combine(repo.settings, repo.protection, form, message, deviceTicks) { s, _, f, msg, _ ->
         val now = clock.now()
         val unlock = s.unlock
         val unlockedUntil = unlock.unlockedUntil

@@ -540,6 +540,13 @@ class Economy(
 
     // ---- helpers ----------------------------------------------------------------------------
 
+    /**
+     * Time of [rewardId] that's ready to use without buying more: bought time not used yet plus
+     * what's left of today's free allowances. What Today's cards and the widgets show as "left".
+     */
+    fun timeLeft(rewardId: String, snapshot: Snapshot): Long =
+        snapshot.credit(rewardId) + eligibleGrants(rewardId).sumOf { grantRemaining(it.id, snapshot) }
+
     /** Grants this reward may draw from, narrowest (fewest eligible rewards) first. */
     fun eligibleGrants(rewardId: String): List<DailyGrant> =
         config.grants.filter { rewardId in it.rewardIds }
