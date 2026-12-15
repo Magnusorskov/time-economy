@@ -278,6 +278,18 @@ extension EconomyTests {
         XCTAssertEqual(snap.unlock.workNeededMillis, 450 * MIN)
     }
 
+    func testLoggedWorkCountsAsWorkButEarnsNothing() {
+        let e = Economy(config: gated, timeZone: cph)
+        let timed = act("w", work, "2026-12-14T12:00", "2026-12-14T16:00")
+        let logged = Session(id: "l", kind: .LOGGED_WORK, targetId: work.id, start: at("2026-12-14T08:30"), end: at("2026-12-14T12:00"))
+        let snap = e.snapshot([timed, logged], now: at("2026-12-14T16:00"))
+        XCTAssertTrue(snap.unlock.workMet)
+        XCTAssertEqual(snap.points, 120 * P) // only the timed 4 hours earn
+        var deleted = logged
+        deleted.deleted = true
+        XCTAssertEqual(e.snapshot([timed, logged, deleted], now: at("2026-12-14T16:00")).unlock.workMillis, 240 * MIN)
+    }
+
     func testAlternatingWeeks() {
         var c = gated
         c.rules = Rules(workMinutes: [2: 468], weekAMonday: Day(year: 2026, month: 12, day: 14), workMinutesB: [2: 505], productiveMinutesPerDay: 30)

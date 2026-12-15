@@ -25,6 +25,8 @@ public struct StoredData: Codable, Sendable {
     public var sharedHistory: [ItemChange]?
     /// The account this Mac's own history was uploaded to the shared history for.
     public var sharedHistoryUploadedFor: String?
+    /// The phone's emergency password hash and work start times (rule 23), once pulled.
+    public var sharedSettings: SharedSettings?
 
     public init() {}
 }
@@ -220,6 +222,34 @@ public final class Store: ObservableObject {
                 d.unsyncedSessionIds.insert(d.sessions[i].id)
             }
         }
+    }
+
+    /// Today's workday start (minutes since midnight) as set on the phone, or nil.
+    public func todayStartMinute(now: Millis = .now()) -> Int? {
+        data.sharedSettings?.workStarts[WorkLog.isoWeekday(now)]
+    }
+
+    /// Adds today's work from `start` to `end` that ran without the timer (rule 23), after checking
+    /// the phone's emergency password. Returns what's wrong instead when it can't be added.
+    /// `notShared`: the phone hasn't shared its password and start times yet, so nothing is added.
+    public enum LogWorkResult: Equatable { case added, wrongPassword, notShared, problem(WorkLog.Problem) }
+
+    public func logWork(start: Millis, end: Millis, password: String, now: Millis = .now()) -> LogWorkResult {
+        guard let shared = data.sharedSettings else { return .notShared }
+        if let hash = shared.passwordHash, !PasswordHasher.verify(password, hash) {
+            log(AppEvent(type: "PROTECTION", detail: ["action": "LOG_WORK_WRONG_PASSWORD"]))
+            return .wrongPassword
+        }
+        if let p = WorkLog.check(start: start, end: end, now: now, startMinuteOfDay: todayStartMinute(now: now),
+                                 config: data.config, sessions: data.sessions) { return .problem(p) }
+        guard let session = WorkLog.session(id: UUID().uuidString.lowercased(), config: data.config, start: start, end: end)
+        else { return .problem(.noWork) }
+        update { d in
+            d.sessions.append(session)
+            d.unsyncedSessionIds.insert(session.id)
+        }
+        log(AppEvent(type: "PROTECTION", detail: ["action": "LOG_WORK"]))
+        return .added
     }
 
     /// Deletes a session (rule 18). It syncs, so other devices drop it too.

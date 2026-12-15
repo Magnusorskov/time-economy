@@ -283,6 +283,10 @@ public enum SessionKind: String, Codable, Sendable {
     /// day) until end (local midnight after the last day). targetId says why: `DayOff.sick` or
     /// `DayOff.holiday`. Taken on the phone behind the emergency password; can be deleted.
     case DAY_OFF
+    /// Work done while the timer wasn't running, added afterwards (rule 23): targetId is the Work
+    /// activity, from start to end, today and in the past. Counts as work time like a Work session
+    /// but earns no points. Added on the phone behind the emergency password; can be deleted.
+    case LOGGED_WORK
 }
 
 /// Why a `.DAY_OFF` was taken (its target id). Fixed UUIDs, since target_id is a uuid column on

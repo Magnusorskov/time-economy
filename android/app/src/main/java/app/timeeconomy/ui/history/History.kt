@@ -102,7 +102,7 @@ data class HistoryScreenState(
     ) {
         val isRefund: Boolean get() = kind == SessionKind.PURCHASE && purchasedMillis < 0
         /** Points came in: earning, or unused bought time refunded at sleep. */
-        val isEarning: Boolean get() = kind == SessionKind.ACTIVITY || kind == SessionKind.BONUS || isRefund
+        val isEarning: Boolean get() = kind == SessionKind.ACTIVITY || kind == SessionKind.LOGGED_WORK || kind == SessionKind.BONUS || isRefund
     }
 }
 
@@ -203,7 +203,7 @@ class HistoryViewModel @Inject constructor(
                         earnedPoints = list.sumOf { it.earnedPoints },
                         spentPoints = list.sumOf { it.spentPoints },
                         entries = (breakEntries + list.map { s ->
-                            val isActivity = s.session.kind == SessionKind.ACTIVITY
+                            val isActivity = s.session.kind == SessionKind.ACTIVITY || s.session.kind == SessionKind.LOGGED_WORK
                             val isBonus = s.session.kind == SessionKind.BONUS
                             HistoryScreenState.Entry(
                                 id = s.session.id,
@@ -215,7 +215,7 @@ class HistoryViewModel @Inject constructor(
                                 durationMillis = s.durationMillis,
                                 amountPoints = if (isActivity || isBonus || s.purchasedMillis < 0) s.earnedPoints else s.spentPoints,
                                 purchasedMillis = s.purchasedMillis,
-                                note = when (s.stopReason) {
+                                note = if (s.session.kind == SessionKind.LOGGED_WORK) "added afterwards" else when (s.stopReason) {
                                     StopReason.BALANCE_EXHAUSTED -> "stopped: out of time"
                                     StopReason.FOCUS_CAP_REACHED -> "stopped: focus cap"
                                     StopReason.BLACKOUT -> "stopped: sleep"
@@ -295,7 +295,7 @@ fun HistoryScreenContent(state: HistoryScreenState, onEvent: (HistoryEvent) -> U
                         AppCard(ScreenPadding) {
                             day.entries.forEachIndexed { i, entry ->
                                 if (i > 0) RowDivider()
-                                val isActivity = entry.kind == SessionKind.ACTIVITY
+                                val isActivity = entry.kind == SessionKind.ACTIVITY || entry.kind == SessionKind.LOGGED_WORK
                                 val isPurchase = entry.kind == SessionKind.PURCHASE
                                 // Unused bought time handed back when sleep started.
                                 val isRefund = isPurchase && entry.purchasedMillis < 0

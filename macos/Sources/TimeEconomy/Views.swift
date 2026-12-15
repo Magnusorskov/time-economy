@@ -98,6 +98,14 @@ struct MenuContent: View {
                         onBuy: { model.buy(r.id, minutes: $0) }) { model.startReward(r.id) }
                 }
 
+                if !noWork, model.config.activities.contains(where: { $0.work && !$0.archived }) {
+                    Button("Forgot to start Work? Add earlier work…") {
+                        model.showLogWork = true
+                        AppWindows.openMain()
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+
                 Divider().padding(.top, 2)
                 HStack {
                     Button("Open Time Economy") { AppWindows.openMain() }
@@ -261,6 +269,8 @@ struct ActiveRow: View {
 }
 
 struct MainWindow: View {
+    @EnvironmentObject var model: AppModel
+
     var body: some View {
         TabView {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
@@ -270,12 +280,13 @@ struct MainWindow: View {
             AppearanceView().tabItem { Label("Appearance", systemImage: "paintpalette") }
         }
         .padding()
+        .sheet(isPresented: $model.showLogWork) { LogWorkSheet().environmentObject(model) }
     }
 }
 
 /// "25m today" for an activity (finished sessions plus the running one); blank under a minute.
 func todayMinutes(_ id: String, _ snap: Snapshot) -> String {
-    var ms = snap.settlements.filter { $0.day == snap.today && $0.session.kind == .ACTIVITY && $0.session.targetId == id }
+    var ms = snap.settlements.filter { $0.day == snap.today && ($0.session.kind == .ACTIVITY || $0.session.kind == .LOGGED_WORK) && $0.session.targetId == id }
         .reduce(Millis(0)) { $0 + $1.durationMillis }
     if let a = snap.active, a.session.kind == .ACTIVITY, a.session.targetId == id { ms += a.session.activeMillis(snap.now) }
     return ms >= 60_000 ? "\(formatMinutes(ms)) today" : ""
@@ -332,7 +343,7 @@ struct HistoryView: View {
             if kind == .PURCHASE && s.purchasedMillis == 0 { continue }
             // A glance at a reward (under a minute, no points) is noise.
             if kind == .REWARD && s.durationMillis < 60_000 && s.spentPoints == 0 { continue }
-            let isActivity = kind == .ACTIVITY
+            let isActivity = kind == .ACTIVITY || kind == .LOGGED_WORK
             let isPurchase = kind == .PURCHASE
             // Unused bought time handed back when sleep started.
             let isRefund = isPurchase && s.purchasedMillis < 0
@@ -387,10 +398,13 @@ struct HistoryView: View {
     var body: some View {
         let days = rows().mapValues { $0.filter { keeps($0) && $0.id != undoDelete?.id } }.filter { !$0.value.isEmpty }.sorted { $0.key > $1.key }
         List {
-            Picker("Show", selection: $filter) {
-                ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            HStack {
+                Picker("Show", selection: $filter) {
+                    ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Button("Add forgotten work…") { model.showLogWork = true }
             }
-            .pickerStyle(.segmented).labelsHidden()
             if days.isEmpty { Text("No finished sessions yet.").foregroundStyle(.secondary) }
             ForEach(days, id: \.key) { day, list in
                 Section {
@@ -404,14 +418,14 @@ struct HistoryView: View {
                             Spacer()
                             coinText(r.amount).monospacedDigit().fontWeight(.medium).foregroundStyle(color(r.tone))
                             // Only earning can be deleted: deleting spending would hand the points back.
-                            if r.kind == .ACTIVITY {
+                            if r.kind == .ACTIVITY || r.kind == .LOGGED_WORK {
                                 Button { confirmDelete = r } label: { Image(systemName: "trash") }
                                     .buttonStyle(.borderless).foregroundStyle(.secondary)
                                     .help("Delete this session")
                             }
                         }
                         .contextMenu {
-                            if r.kind == .ACTIVITY { Button("Delete…", role: .destructive) { confirmDelete = r } }
+                            if r.kind == .ACTIVITY || r.kind == .LOGGED_WORK { Button("Delete…", role: .destructive) { confirmDelete = r } }
                         }
                     }
                 } header: {

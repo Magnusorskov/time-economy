@@ -118,7 +118,7 @@ class StatsViewModel @Inject constructor(
                 val byDay = l.snapshot.settlements.filter { !it.day.isBefore(from) }.groupBy { it.day }
                 val days = (0L..13L).map { from.plusDays(it) }.map { d ->
                     val list = byDay[d].orEmpty()
-                    val activities = list.filter { it.session.kind == SessionKind.ACTIVITY }
+                    val activities = list.filter { it.session.kind == SessionKind.ACTIVITY || it.session.kind == SessionKind.LOGGED_WORK }
                     StatsScreenState.DayStats(
                         date = d,
                         earned = list.sumOf { it.earnedPoints },

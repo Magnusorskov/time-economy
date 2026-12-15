@@ -90,3 +90,11 @@ session log. The reference implementation is `android/core` and its tests.
     the week, and a day off isn't a shortfall that eats earlier extra work. Days off are taken on
     the phone behind the emergency password (any day from this week's Monday on, planned ones too)
     and cancelled by deleting the session (a range is cancelled as a whole).
+23. **Logged work.** Work done while the timer wasn't running can be added afterwards as a
+    `LOGGED_WORK` session (`target_id` = the Work activity). Only today's: it can't start before
+    today's workday start time (the phone's "Starts" time for that weekday, or local midnight when
+    none is set), can't end after now, must be at least a minute, and can't overlap any activity,
+    reward, break or other logged work (a running session covers up to now). It counts toward
+    work hours like a Work session but earns no points, so it can't buy anything. It's added on
+    the phone or the Mac behind the emergency password and can be deleted like an activity. The
+    phone shares the password hash and its start times with the Mac in `shared_settings`.

@@ -178,15 +178,16 @@ class Economy(
         // earning (activities and test points) can be deleted (rule 18): spending stays, so a
         // deletion never refunds points.
         val unique = sessions.groupBy { it.id }.values
-            .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS || it.kind == SessionKind.DAY_OFF) } }.map { copies ->
+            .filter { copies -> copies.none { it.deleted && (it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.BONUS || it.kind == SessionKind.DAY_OFF || it.kind == SessionKind.LOGGED_WORK) } }.map { copies ->
             val chosen = copies.filter { it.end != null }.minByOrNull { it.end!! } ?: copies.first()
             copies.fold(chosen) { merged, c -> merged.withPauseOf(c) }
         }
         val order = compareBy<Session> { it.start }.thenBy { it.id }
-        // Purchases are instant and breaks run alongside sessions: neither takes part in the
+        // Purchases are instant, and breaks and logged work run alongside sessions (logged work
+        // is checked for overlaps when it's added): none of them takes part in the
         // single-active-session rule.
         val purchases = unique.filter { it.kind == SessionKind.PURCHASE || it.kind == SessionKind.BONUS }.map { it.copy(end = it.start) }
-        val breaks = unique.filter { (it.kind == SessionKind.BREAK || it.kind == SessionKind.DAY_OFF) && it.end != null }
+        val breaks = unique.filter { (it.kind == SessionKind.BREAK || it.kind == SessionKind.DAY_OFF || it.kind == SessionKind.LOGGED_WORK) && it.end != null }
         val timed = unique.filter { it.kind == SessionKind.ACTIVITY || it.kind == SessionKind.REWARD }.sortedWith(order)
         val trimmed = timed.mapIndexed { i, s ->
             val next = timed.getOrNull(i + 1) ?: return@mapIndexed s
@@ -360,6 +361,7 @@ class Economy(
         val day = dayOf(session.start)
         return when (session.kind) {
             SessionKind.ACTIVITY -> settleActivity(session, end, day, state)
+            SessionKind.LOGGED_WORK -> settleActivity(session, end, day, state, earns = false)
             SessionKind.REWARD -> settleReward(session, end, day, state)
             SessionKind.PURCHASE -> settlePurchase(session, day, state)
             SessionKind.BREAK, SessionKind.DAY_OFF -> Settlement(session, day, session.end ?: session.start, null) to state
@@ -439,12 +441,14 @@ class Economy(
         end: Instant,
         day: LocalDate,
         state: LedgerState,
+        /** False for logged work (rule 23): it counts as work time but earns nothing. */
+        earns: Boolean = true,
     ): Pair<Settlement, LedgerState> {
         val activity = config.activity(session.targetId)
         // Paused time earns nothing and isn't logged as work or productive time.
         val duration = session.activeMillis(end)
         // Points come in whole numbers, per full minute (rule 17).
-        val earned = activity?.earn?.pointsFor(duration / MINUTE * MINUTE)?.let { it / 1000 * 1000 } ?: 0
+        val earned = if (!earns) 0 else activity?.earn?.pointsFor(duration / MINUTE * MINUTE)?.let { it / 1000 * 1000 } ?: 0
 
         var next = state.copy(points = state.points + earned)
         if (activity?.work == true) {
