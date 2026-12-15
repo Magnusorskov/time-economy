@@ -18,6 +18,13 @@ struct BlockedInfo: Equatable {
 final class BlockedPanel {
     private var panel: NSPanel?
     private var shown: BlockedInfo?
+    /// Checks what's in front 4 times a second while the card is up, so it goes away as soon as
+    /// the tab or window is closed (the app's own check runs once a second).
+    private var watch: Timer?
+    /// Called by the watch timer.
+    var onWatch: (() -> Void)?
+
+    var isShown: Bool { shown != nil }
 
     func show(_ info: BlockedInfo, onBuy: @escaping (Int) -> Void, onClose: @escaping () -> Void) {
         guard info != shown else { return }
@@ -33,11 +40,18 @@ final class BlockedPanel {
         }
         panel.orderFrontRegardless()
         self.panel = panel
+        if watch == nil {
+            watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.onWatch?() }
+            }
+        }
     }
 
     func hide() {
         shown = nil
         panel?.orderOut(nil)
+        watch?.invalidate()
+        watch = nil
     }
 
     private func makePanel() -> NSPanel {

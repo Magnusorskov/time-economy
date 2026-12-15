@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        blockedPanel.onWatch = { [weak self] in self?.updateBlockedPanel(SiteMeter.current()) }
         Task { await sync.syncNow() }
         sync.startRealtime()
         // After sleep the socket is dead: reconnect and catch up straight away.
@@ -248,8 +249,15 @@ final class AppModel: ObservableObject {
         let now = Millis.now()
         guard case .browser(_, let url?) = front, let host = DomainMatcher.host(of: url),
               blockedDomains.contains(where: { DomainMatcher.matches(host: host, domain: $0) }) else {
-            // Just left a blocked page: keep the card up a moment to say why.
-            if !leaveTab.holdsCard(now: now) { blockedPanel.hide() }
+            // Just left a blocked page: keep the card up a moment to say why, but only while that
+            // tab still shows the blank page it was sent to. Closing the tab or window (Cmd-W),
+            // going to another site or switching apps hides it straight away.
+            let onLeftTab: Bool
+            if case .browser(_, let url?) = front { onLeftTab = url == LeaveTab.blankPage } else { onLeftTab = false }
+            if !(onLeftTab && leaveTab.holdsCard(now: now)) {
+                if blockedPanel.isShown { leaveTab.reset() }
+                blockedPanel.hide()
+            }
             return
         }
         let cost = config.reward(browsingRewardId)?.cost ?? .one
@@ -272,7 +280,7 @@ final class AppModel: ObservableObject {
         }
         // The hosts file only stops new lookups: a page (or video) already loaded keeps going behind
         // the card, so leave it.
-        if leaveTab.leave(url, now: now) { SiteMeter.leaveFrontTab(to: "about:blank") }
+        if leaveTab.leave(url, now: now) { SiteMeter.leaveFrontTab(to: LeaveTab.blankPage) }
         blockedPanel.show(info, onBuy: { [weak self] minutes in
             guard let self else { return }
             self.buy(browsingRewardId, minutes: minutes)
