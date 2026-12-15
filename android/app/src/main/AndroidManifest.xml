@@ -87,6 +87,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- "Start work?" reminder: its alarm and notification buttons, and the delay picker. -->
+        <receiver
+            android:name=".service.WorkReminderReceiver"
+            android:exported="false" />
+        <activity
+            android:name=".service.WorkReminderActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TimeEconomy.Dialog" />
         <!-- Four widget looks to pick from. The first keeps the original receiver, so placed widgets stay. -->
         <receiver
             android:name=".widget.TimeWidgetReceiver"
