@@ -277,14 +277,21 @@ internal fun rulesFrom(o: JSONObject) = RulesEntity(
 )
 
 /**
- * target_id is a uuid column, but a break has no target: locally it's "break", which Postgres
- * rejected, failing the whole sessions push. On the server a break's target is the nil UUID.
+ * target_id is a uuid column. A break's target is the id of the activity session it paused (so
+ * every device can resume it), or "break" locally when it paused nothing, which Postgres rejected,
+ * failing the whole sessions push: on the server that is the nil UUID.
  */
 internal const val BREAK_REMOTE_TARGET_ID = "00000000-0000-0000-0000-000000000000"
 internal const val BREAK_TARGET_ID = "break"
 
+private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+internal fun breakRemoteTarget(local: String) = if (UUID_PATTERN.matches(local)) local else BREAK_REMOTE_TARGET_ID
+
+internal fun breakLocalTarget(remote: String) = if (remote == BREAK_REMOTE_TARGET_ID) BREAK_TARGET_ID else remote.lowercase()
+
 private fun SessionEntity.toJson() = JSONObject()
-    .put("id", id).put("kind", kind).put("target_id", if (kind == "BREAK") BREAK_REMOTE_TARGET_ID else targetId)
+    .put("id", id).put("kind", kind).put("target_id", if (kind == "BREAK") breakRemoteTarget(targetId) else targetId)
     .put("start_at", iso(startMillis)).put("end_at", endMillis?.let(::iso) ?: JSONObject.NULL)
     .put("minutes", minutes).put("deleted", deleted)
     .put("paused_ms", pausedMillis).put("paused_at", pausedAt?.let(::iso) ?: JSONObject.NULL)
@@ -324,7 +331,7 @@ internal fun windowFrom(o: JSONObject) = WindowEntity(
 
 private fun sessionFrom(o: JSONObject) = SessionEntity(
     id = o.getString("id"), kind = o.getString("kind"),
-    targetId = if (o.getString("kind") == "BREAK") BREAK_TARGET_ID else o.getString("target_id"),
+    targetId = if (o.getString("kind") == "BREAK") breakLocalTarget(o.getString("target_id")) else o.getString("target_id"),
     startMillis = parseMillis(o.getString("start_at")),
     endMillis = if (o.isNull("end_at")) null else parseMillis(o.getString("end_at")),
     minutes = o.optInt("minutes"), deleted = o.optBoolean("deleted"),

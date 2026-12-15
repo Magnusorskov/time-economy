@@ -402,8 +402,7 @@ class DashboardViewModel @Inject constructor(
                 val started = controller.startBreak()
                 when {
                     started == null -> message.value = "Can't start a break now"
-                    started.stoppedName != null -> snackbar.value = started.stoppedName + " stopped" +
-                        (started.earnedPoints?.let { " · +${formatPoints(it)}" } ?: "")
+                    started.pausedName != null -> snackbar.value = started.pausedName + " paused until the break ends"
                 }
             }
             DashboardEvent.SnackbarShown -> snackbar.value = null

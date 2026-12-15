@@ -247,6 +247,13 @@ interface SessionDao {
     @Query("UPDATE sessions SET pausedMillis = pausedMillis + MAX(1, :now - pausedAt), pausedAt = NULL, syncedAt = NULL WHERE endMillis IS NULL AND pausedAt IS NOT NULL")
     suspend fun resume(now: Long)
 
+    /**
+     * The user stopped [sessionId] themselves: a break that paused it no longer starts it again
+     * (see BreakResume). Only this device needs to know, so it isn't pushed.
+     */
+    @Query("UPDATE sessions SET targetId = 'break' WHERE kind = 'BREAK' AND targetId = :sessionId")
+    suspend fun unlinkBreaks(sessionId: String)
+
     /** Ends a running work break early (its end was set when it started). */
     @Query("UPDATE sessions SET endMillis = :now, syncedAt = NULL WHERE kind = 'BREAK' AND startMillis <= :now AND endMillis > :now")
     suspend fun endBreaks(now: Long)

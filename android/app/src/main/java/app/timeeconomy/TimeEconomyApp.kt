@@ -24,6 +24,8 @@ class TimeEconomyApp : Application() {
     @Inject lateinit var appearanceRepository: app.timeeconomy.data.AppearanceRepository
     @Inject lateinit var deviceStatus: app.timeeconomy.blocker.DeviceStatus
     @Inject lateinit var workReminder: app.timeeconomy.data.WorkReminderRepository
+    @Inject lateinit var economyRepository: app.timeeconomy.data.EconomyRepository
+    @Inject lateinit var sessionController: app.timeeconomy.service.SessionController
 
     override fun onCreate() {
         super.onCreate()
@@ -38,6 +40,13 @@ class TimeEconomyApp : Application() {
         garminBridge.start()
         workReminder.schedule()
         checkBlockerAfterUpdate()
+        // When a work break ends, the activity it paused carries on (or starts again).
+        appScope.launch {
+            economyRepository.live.collect {
+                runCatching { sessionController.resumeAfterBreak() }
+                    .onFailure { e -> android.util.Log.w("TimeEconomyApp", "Resume after break failed", e) }
+            }
+        }
         // The widget and tile show what's running and the balance: redraw them when sessions change.
         appScope.launch {
             // Includes the pause state and the look, so Pause and a new theme redraw them too.
