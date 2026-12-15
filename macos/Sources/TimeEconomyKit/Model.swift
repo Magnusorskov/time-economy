@@ -289,10 +289,11 @@ public enum SessionKind: String, Codable, Sendable {
     case LOGGED_WORK
 }
 
-/// Why a `.DAY_OFF` was taken (its target id).
+/// Why a `.DAY_OFF` was taken (its target id). Fixed UUIDs, since target_id is a uuid column on
+/// the server (the same values as the phone's DayOff).
 public enum DayOff {
-    public static let sick = "sick"
-    public static let holiday = "holiday"
+    public static let sick = "f6f48160-0285-386a-a7d7-c3fba5422e6b"
+    public static let holiday = "a1a82b20-ba24-3955-a18c-97f83febeda3"
 }
 
 public struct Session: Codable, Hashable, Identifiable, Sendable {

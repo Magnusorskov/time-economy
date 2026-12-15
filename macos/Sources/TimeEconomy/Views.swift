@@ -67,7 +67,9 @@ struct MenuContent: View {
                 SectionLabel("Earn")
                 // With no work hours set (the Work rule switched off), Work isn't shown.
                 let noWork = model.config.rules.workMinutesInWeek(weekB: false) + model.config.rules.workMinutesInWeek(weekB: true) == 0
-                ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) }) { a in
+                // The running activity is in the card at the top, so it isn't listed again.
+                let runningId = snap.active.flatMap { $0.session.kind == .ACTIVITY ? $0.session.targetId : nil }
+                ForEach(model.config.activities.filter { !$0.archived && !($0.work && noWork) && $0.id != runningId }) { a in
                     Row(symbol: symbolFor(a.style, a.name, reward: false, work: a.work), tint: tintFor(a.style, theme.earn), title: a.name,
                         subtitle: a.work ? workLeft(snap.unlock) : todayMinutes(a.id, snap), rate: a.earn.milliPerMinute, earning: true,
                         enabled: true) { model.startActivity(a.id) }
@@ -231,7 +233,9 @@ struct ActiveRow: View {
             Circle().fill(tint).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
                 coinText(isReward ? "\(name ?? "Session") · spending"
-                         : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
+                         : active.soFar.earnedPoints == 0 && model.config.activity(active.session.targetId)?.earn.milliPerMinute == 0
+                            ? (name ?? "Session") // Work earns nothing: no "+0".
+                            : "\(name ?? "Session") · +\(formatPoints(active.soFar.earnedPoints))")
                     .font(.caption).foregroundStyle(.secondary)
                 if let stop = active.mustStopAt {
                     Text("\(formatClock(stop - now)) left").font(.title3.weight(.semibold)).monospacedDigit()
