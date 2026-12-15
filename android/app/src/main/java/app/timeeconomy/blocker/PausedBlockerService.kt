@@ -86,10 +86,13 @@ class PausedBlockerService : LifecycleService() {
     }
 
     private suspend fun run(since: Long) {
+        // Android switches the blocker off a moment after the pause starts: until it has been seen
+        // off, "running" is that, not the user switching it back on.
+        val watch = app.timeeconomy.core.ResumeWatch()
         while (lifecycleScope.isActive) {
             if (!BankingPause.isPaused(this)) break
             // Switched back on while this was asleep: the blocker takes over.
-            if (BlockerService.running) {
+            if (watch.resumed(BlockerService.running)) {
                 BankingPause.end(this)
                 break
             }

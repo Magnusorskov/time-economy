@@ -353,4 +353,28 @@ class PrepaidTest {
         assertEquals(100 * P + 65 * P - 30 * P, snap.points)
         assertEquals(10 * MIN, snap.credit(youtube.id))
     }
+
+    @Test
+    fun `time left is bought time not used yet, counted once`() {
+        // Bought 5 min, used 1: 4 left (the widget used to add the bought time twice and show 8).
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T10:00", 5),
+            use("c", youtube, "2026-12-07T10:00", "2026-12-07T10:01"),
+        )
+        val snap = e.snapshot(sessions, at("2026-12-07T10:05"))
+        assertEquals(4 * MIN, e.timeLeft(youtube.id, snap))
+        assertEquals(0, e.timeLeft(reddit.id, snap))
+    }
+
+    @Test
+    fun `time left adds today's allowance`() {
+        val withGrant = Economy(config.copy(grants = listOf(DailyGrant("g", "Daily", 30, setOf(youtube.id)))), ZONE)
+        val sessions = listOf(
+            earn("a", "2026-12-07T09:00", "2026-12-07T10:00"),
+            buy("b", youtube, "2026-12-07T10:00", 5),
+        )
+        val snap = withGrant.snapshot(sessions, at("2026-12-07T10:05"))
+        assertEquals(35 * MIN, withGrant.timeLeft(youtube.id, snap))
+    }
 }
