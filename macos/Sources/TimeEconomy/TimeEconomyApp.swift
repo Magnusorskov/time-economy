@@ -25,8 +25,20 @@ struct TimeEconomyApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var menuBar: MenuBarController?
+    private static let showPopup = Notification.Name("app.timeeconomy.mac.showPopup")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One copy only: two (e.g. a dev build next to the installed app) both write the same data
+        // file and each take menu bar room. A second copy shows the first one's popup and quits.
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0 != .current }) {
+            DistributedNotificationCenter.default().postNotificationName(Self.showPopup, object: nil, deliverImmediately: true)
+            NSApp.terminate(nil)
+            return
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Self.showPopup, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuBar?.togglePanel() }
+        }
         applyAppearanceMode()
         let model = AppModel()
         self.model = model
