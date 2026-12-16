@@ -177,6 +177,7 @@ struct AppearanceView: View {
                     ForEach(MenuBarStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
+                LabeledContent("Open from anywhere", value: MenuBarController.hotkeyLabel)
             } header: {
                 Text("Menu bar")
             }

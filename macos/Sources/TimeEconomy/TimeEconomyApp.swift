@@ -32,4 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.model = model
         menuBar = MenuBarController(model: model)
     }
+
+    /// Opening the app again (Spotlight, Launchpad, Finder) shows the popup: the menu bar item may be
+    /// hidden when the menu bar is full.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        menuBar?.togglePanel()
+        return false
+    }
 }
