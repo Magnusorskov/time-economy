@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 import TimeEconomyKit
@@ -58,6 +59,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.updateLabel() }.store(in: &bag)
         updateLabel()
 
+        registerHotkey()
         AppWindows.openMain = { [weak self] in self?.openMain() }
         AppWindows.closeMenu = { [weak self] in self?.closePanel() }
     }
@@ -130,17 +132,51 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Under the item, kept on screen, top edge fixed.
+    /// Under the item, kept on screen, top edge fixed. When macOS has hidden the item (a full menu
+    /// bar, or behind the notch), at the top right of the screen instead.
     private func positionPanel() {
-        guard let button = statusItem.button, let itemWindow = button.window else { return }
-        let item = itemWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = itemWindow.screen ?? NSScreen.main
         let size = panel.frame.size
-        var x = item.minX
-        if let visible = screen?.visibleFrame {
-            x = min(max(x, visible.minX + 4), visible.maxX - size.width - 4)
+        if let button = statusItem.button, let itemWindow = button.window, let screen = itemWindow.screen,
+           case let item = itemWindow.convertToScreen(button.convert(button.bounds, to: nil)), itemIsShown(item, on: screen) {
+            let visible = screen.visibleFrame
+            let x = min(max(item.minX, visible.minX + 4), visible.maxX - size.width - 4)
+            panel.setFrameTopLeftPoint(NSPoint(x: x, y: item.minY - 4))
+            return
         }
-        panel.setFrameTopLeftPoint(NSPoint(x: x, y: item.minY - 4))
+        guard let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        panel.setFrameTopLeftPoint(NSPoint(x: visible.maxX - size.width - 8, y: visible.maxY - 4))
+    }
+
+    /// False when the item is off screen or behind the notch.
+    private func itemIsShown(_ item: NSRect, on screen: NSScreen) -> Bool {
+        guard statusItem.isVisible, screen.frame.contains(item) else { return false }
+        guard screen.safeAreaInsets.top > 0 else { return true }
+        let sides = [screen.auxiliaryTopLeftArea, screen.auxiliaryTopRightArea].compactMap { $0 }
+        return sides.isEmpty || sides.contains { $0.insetBy(dx: -1, dy: -1).contains(item) }
+    }
+
+    /// Opens the popup (or closes it if open), wherever the item is: for the hotkey and for
+    /// opening the app again from Spotlight, Launchpad or Finder.
+    func togglePanel() {
+        if panel.isVisible { closePanel() } else { openPanel() }
+    }
+
+    // ---- hotkey: Control-Option-T opens the popup from anywhere ---------------------------------
+
+    static let hotkeyLabel = "⌃⌥T"
+    private var hotKeyRef: EventHotKeyRef?
+
+    private func registerHotkey() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, data in
+            guard let data else { return noErr }
+            let controller = Unmanaged<MenuBarController>.fromOpaque(data).takeUnretainedValue()
+            DispatchQueue.main.async { MainActor.assumeIsolated { controller.togglePanel() } }
+            return noErr
+        }, 1, &spec, me, nil)
+        let id = EventHotKeyID(signature: OSType(0x5445_484B), id: 1) // "TEHK"
+        RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
     }
 
     /// Developer tool (`--render-screens`): opens the popup, draws it into a PNG and logs its size
