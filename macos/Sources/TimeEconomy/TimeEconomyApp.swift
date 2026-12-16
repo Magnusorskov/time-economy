@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.menuBar?.togglePanel() }
         }
         applyAppearanceMode()
+        // The placeholder Settings scene can come up as an empty "Time Economy Settings" window.
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.title.hasSuffix("Settings") && !(window is NSPanel) { window.close() }
+        }
         let model = AppModel()
         self.model = model
         menuBar = MenuBarController(model: model)
